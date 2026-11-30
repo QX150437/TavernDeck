@@ -5,7 +5,7 @@ import { saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import {
   PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS, getPresetSummaryList, getPresetDetail,
   savePresetDetail, createNewPresetSafe, renameSavedPresetSafe, deleteSavedPresetSafe,
-  exportPresetFile, buildNewPromptEntry,
+  getRawPresetForExport, sanitizePresetForExport, exportPresetFile, buildNewPromptEntry,
   getPresetRegexes, savePresetRegexes, buildDefaultPresetRegex,
 } from './preset-manager.js';
 import {
@@ -48,6 +48,97 @@ async function persistPresetDetailChanges(m) {
 }
 
 export const presetsUiModule = {
+  renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type !== 'presetExport') return false;
+    const res = sanitizePresetForExport(sp.rawPayload, {
+      stripApiMeta: !!sp.stripApiMeta,
+      stripExtensionVars: !!sp.stripExtensionVars,
+      redactTextSecrets: !!sp.redactTextSecrets,
+    });
+    const autoStripped = res.removedApiFields;
+    const allRemoved = [...res.removedApiFields, ...res.removedMetaFields, ...res.removedPrivacyFields];
+    const highTextFindings = res.textFindings.filter((f) => f.severity === 'high');
+    const warnTextFindings = res.textFindings.filter((f) => f.severity !== 'high');
+
+    const removedSummaryHtml = allRemoved.length > 0
+      ? `<details class='td-attr-diff-box'>
+           <summary class='td-attr-diff-head'>
+             <span>已自动剥离 ${allRemoved.length} 项连接 / 隐私字段（原预设不受影响）</span>
+             ${autoStripped.length > 0 ? `<span class='td-mode-tag ok'>高危 ${autoStripped.length}</span>` : ''}
+           </summary>
+           <div class='td-attr-diff-list'>
+             ${allRemoved.map((p) => `<div style='font-size:11.5px;font-family:ui-monospace,monospace;color:var(--td-text-muted);'>• ${escapeHtml(p)}</div>`).join('')}
+           </div>
+         </details>`
+      : `<div class='td-setting-row' style='padding:8px 10px;'>
+           <span style='font-size:12px;color:var(--td-success);font-weight:600;'>✓ 未检测到代理网址、API Key 或私有连接配置字段</span>
+         </div>`;
+
+    const findingsHtml = res.textFindings.length > 0
+      ? `<div class='td-attr-warn-banner' style='display:flex;flex-direction:column;gap:4px;'>
+           <div>${highTextFindings.length > 0
+             ? `⚠️ 正文/脚本中检测到 ${highTextFindings.length} 处疑似密钥或 Token${sp.redactTextSecrets ? '（导出时将自动替换为 [REDACTED]）' : '（当前未启用自动脱敏，请注意风险！）'}`
+             : `ℹ️ 正文/脚本中检测到 ${warnTextFindings.length} 处疑似隐私信息（内网地址/邮箱，请确认是否可公开）`}</div>
+           <div style='display:flex;flex-direction:column;gap:2px;font-size:11.5px;font-weight:500;'>
+             ${res.textFindings.slice(0, 8).map((f) => `<div>• ${escapeHtml(f.location)} · ${escapeHtml(f.kind)} (${escapeHtml(f.preview)})${f.redacted ? ' → 已脱敏' : ''}</div>`).join('')}
+             ${res.textFindings.length > 8 ? `<div>...等共 ${res.textFindings.length} 处</div>` : ''}
+           </div>
+         </div>`
+      : '';
+
+    const jsonPreviewHtml = sp.showPreview
+      ? `<div class='td-field' style='flex:1;min-height:140px;display:flex;flex-direction:column;'>
+           <label class='td-label'>脱敏后导出 JSON 预览</label>
+           <textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:140px;font-size:11.5px;'>${escapeHtml(JSON.stringify(res.sanitized, null, 2))}</textarea>
+         </div>`
+      : '';
+
+    selectLayerEl.innerHTML = `
+      <div class='td-modal ${sp.showPreview ? 'td-modal-tall' : ''}'>
+        <div class='td-modal-head'>
+          <div class='td-modal-title'>安全导出预设 · ${escapeHtml(sp.presetName)}</div>
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
+        <div class='td-modal-body'>
+          <div style='font-size:12px;color:var(--td-text-muted);line-height:1.5;'>导出前已自动强制移除反向代理地址、代理密码、自定义接口地址/请求头与各类密钥字段，仅保留脱敏副本用于导出，不会改动酒馆内原预设。</div>
+          ${removedSummaryHtml}
+          ${findingsHtml}
+          <div class='td-field'>
+            <label class='td-label'>隐私脱敏选项</label>
+            <div class='td-setting-row'>
+              <div>
+                <div class='td-setting-title'>移除 API 来源与模型名</div>
+                <div class='td-setting-desc'>剥离 chat_completion_source 及各类 *_model 字段</div>
+              </div>
+              <input type='checkbox' class='td-checkbox' id='td-pm-exp-api-meta' ${sp.stripApiMeta ? 'checked' : ''} />
+            </div>
+            <div class='td-setting-row'>
+              <div>
+                <div class='td-setting-title'>清理预设脚本变量与个人字段</div>
+                <div class='td-setting-desc'>剥离 tavern_helper.variables 及未允许导出的脚本 data</div>
+              </div>
+              <input type='checkbox' class='td-checkbox' id='td-pm-exp-ext-vars' ${sp.stripExtensionVars ? 'checked' : ''} />
+            </div>
+            <div class='td-setting-row'>
+              <div>
+                <div class='td-setting-title'>自动脱敏正文中的疑似密钥</div>
+                <div class='td-setting-desc'>将提示词/正则/脚本正文内的 sk-、AIza、Bearer 等替换为 [REDACTED]</div>
+              </div>
+              <input type='checkbox' class='td-checkbox' id='td-pm-exp-redact-text' ${sp.redactTextSecrets ? 'checked' : ''} />
+            </div>
+          </div>
+          ${jsonPreviewHtml}
+        </div>
+        <div class='td-modal-foot'>
+          <button type='button' class='td-btn' style='margin-right:auto;' data-action='pm-exp-toggle-preview'>${sp.showPreview ? '收起 JSON' : '预览 JSON'}</button>
+          <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+          <button type='button' class='td-btn primary' data-action='pm-exp-confirm'>${ICONS.download} 确认安全导出</button>
+        </div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return true;
+  },
+
   confirmDirty(onProceed) {
     const m = state.modal;
     if (!m || m.type !== 'presetDetail' || !syncPresetDetailDirty(m)) return false;
@@ -700,7 +791,47 @@ export const presetsUiModule = {
       renameSavedPresetSafe(oldName, newName.trim()).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名预设失败', err); notify('error', err.message || String(err)); });
       return true;
     }
-    if (action === 'pm-export') { try { exportPresetFile(actionEl.getAttribute('data-name')); } catch (err) { logError('导出预设失败', err); notify('error', err.message || String(err)); } return true; }
+    if (action === 'pm-export') {
+      const name = actionEl.getAttribute('data-name');
+      try {
+        const rawPayload = getRawPresetForExport(name);
+        state.selectPopup = {
+          type: 'presetExport',
+          presetName: name,
+          rawPayload,
+          stripApiMeta: true,
+          stripExtensionVars: true,
+          redactTextSecrets: true,
+          showPreview: false,
+        };
+        uiCtx.renderSelectPopup();
+      } catch (err) {
+        logError('读取待导出预设失败', err);
+        notify('error', err.message || String(err));
+      }
+      return true;
+    }
+    if (action === 'pm-exp-toggle-preview' && state.selectPopup?.type === 'presetExport') {
+      state.selectPopup.showPreview = !state.selectPopup.showPreview;
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'pm-exp-confirm' && state.selectPopup?.type === 'presetExport') {
+      const sp = state.selectPopup;
+      try {
+        exportPresetFile(sp.presetName, {
+          stripApiMeta: !!sp.stripApiMeta,
+          stripExtensionVars: !!sp.stripExtensionVars,
+          redactTextSecrets: !!sp.redactTextSecrets,
+        });
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+      } catch (err) {
+        logError('导出预设失败', err);
+        notify('error', err.message || String(err));
+      }
+      return true;
+    }
     if (action === 'pm-delete') {
       const name = actionEl.getAttribute('data-name');
       openConfirm({
@@ -1188,6 +1319,12 @@ export const presetsUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id || '';
+
+    if (state.selectPopup?.type === 'presetExport') {
+      if (id === 'td-pm-exp-api-meta') { state.selectPopup.stripApiMeta = !!target.checked; uiCtx.renderSelectPopup(); return true; }
+      if (id === 'td-pm-exp-ext-vars') { state.selectPopup.stripExtensionVars = !!target.checked; uiCtx.renderSelectPopup(); return true; }
+      if (id === 'td-pm-exp-redact-text') { state.selectPopup.redactTextSecrets = !!target.checked; uiCtx.renderSelectPopup(); return true; }
+    }
 
     if (target.hasAttribute('data-pm-setting') && state.modal?.type === 'presetDetail') {
       const key = target.getAttribute('data-pm-setting'), ftype = target.getAttribute('data-ftype');

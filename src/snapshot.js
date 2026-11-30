@@ -9,7 +9,7 @@ import {
 } from './store.js';
 import { recordOpStep } from './dev-tools.js';
 import { refreshAllCatalogs, refreshWorldbookCatalog } from './catalog.js';
-import { PRESET_SETTING_FIELDS, getPresetRegexes, savePresetRegexes, tavernRegexToRawScript } from './preset-manager.js';
+import { PRESET_SETTING_FIELDS, getPresetRegexes, savePresetRegexes, tavernRegexToRawScript, sanitizePresetForExport } from './preset-manager.js';
 
 const MAX_AUTO_SNAPSHOTS = 10;
 
@@ -897,12 +897,13 @@ export async function exportSingleSnapshotAsStandardJson(snap) {
       const extensions = Array.isArray(fp.regexes) && fp.regexes.length > 0
         ? { regex_scripts: fp.regexes.map(tavernRegexToRawScript) }
         : {};
-      downloadJsonFile({
+      const { sanitized } = sanitizePresetForExport({
         settings: fp.settings || {},
         prompts: fp.prompts || [],
         prompts_unused: fp.prompts_unused || [],
         extensions,
-      }, `${safeName}-预设.json`);
+      });
+      downloadJsonFile(sanitized, `${safeName}-预设.json`);
       notify('success', `已导出标准预设文件「${safeName}」`);
       return;
     }

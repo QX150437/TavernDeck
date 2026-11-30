@@ -170,23 +170,298 @@ export async function deleteSavedPresetSafe(name) {
   notify('info', `已删除预设「${name}」`);
 }
 
-export function exportPresetFile(name) {
+const EXPORT_SAFE_KEYS = new Set([
+  'prompts', 'prompts_unused', 'prompt_order', 'settings', 'extensions',
+  'regex_scripts', 'tavern_helper', 'scripts', 'button', 'buttons', 'export_with',
+  'extra', 'content', 'name', 'scriptname', 'script_name', 'identifier', 'id', 'uid',
+  'role', 'enabled', 'disabled', 'marker', 'system_prompt', 'forbid_overrides',
+  'injection_position', 'injection_depth', 'injection_order', 'position', 'depth', 'order',
+  'max_context', 'max_completion_tokens', 'openai_max_context', 'openai_max_tokens',
+  'reply_count', 'n', 'should_stream', 'stream_openai', 'temperature', 'temp',
+  'top_p', 'top_k', 'min_p', 'top_a', 'repetition_penalty', 'rep_pen',
+  'frequency_penalty', 'freq_pen', 'presence_penalty', 'pres_pen', 'seed',
+  'reasoning_effort', 'request_thoughts', 'show_thoughts', 'squash_system_messages',
+  'wrap_user_messages_in_quotes', 'enable_function_calling', 'function_calling',
+  'enable_web_search', 'web_search', 'request_images', 'allow_sending_images',
+  'send_images', 'allow_sending_videos', 'character_name_prefix', 'names_behavior',
+  'continue_prefill', 'continue_postfix', 'assistant_prefill', 'assistant_impersonation',
+  'impersonation_prompt', 'wi_format', 'scenario_format', 'personality_format',
+  'new_chat_prompt', 'new_group_chat_prompt', 'new_example_chat_prompt', 'group_nudge_prompt',
+  'bias_preset_selected', 'logit_bias', 'stop_strings',
+  'find_regex', 'findregex', 'replace_string', 'replacestring', 'trim_strings', 'trimstrings',
+  'placement', 'markdownonly', 'promptonly', 'runonedit', 'run_on_edit',
+  'substituteregex', 'mindepth', 'min_depth', 'maxdepth', 'max_depth',
+  'source', 'destination', 'user_input', 'ai_output', 'slash_command', 'world_info', 'reasoning',
+]);
+
+const EXPORT_EXACT_SECRET_KEYS = new Set([
+  'reverse_proxy', 'proxy_password', 'proxies', 'custom_url',
+  'custom_include_headers', 'custom_include_body', 'custom_exclude_body',
+  'api_url', 'apiurl', 'base_url', 'baseurl',
+  'azure_base_url', 'azure_deployment_name', 'azure_api_version',
+  'vertexai_region', 'vertexai_express_project_id', 'vertexai_express_api_key',
+  'aws_region', 'aws_access_key', 'aws_secret_key',
+  'openrouter_providers', 'openrouter_middleout',
+  'api_key', 'apikey', 'secret', 'password', 'passwd', 'private_key',
+  'access_token', 'refresh_token', 'auth_token', 'bearer_token',
+  'session_id', 'cookie', 'cookies', 'authorization', 'x-api-key',
+]);
+
+const EXPORT_API_META_EXACT_KEYS = new Set([
+  'chat_completion_source', 'custom_prompt_post_processing', 'model',
+]);
+
+const EXPORT_PRIVACY_ROOT_KEYS = new Set([
+  'user_name', 'persona', 'persona_description',
+]);
+
+function isSensitiveSecretKey(key) {
+  const lower = String(key || '').toLowerCase();
+  if (!lower || EXPORT_SAFE_KEYS.has(lower)) return false;
+  if (EXPORT_EXACT_SECRET_KEYS.has(lower)) return true;
+  if (/^api[-_]?key/i.test(lower) || /[-_]api[-_]?key$/i.test(lower)) return true;
+  if (/^oai[-_]?api[-_]?key/i.test(lower)) return true;
+  if (/^proxy[-_]?(url|pass|password|key|auth|host|port)/i.test(lower)) return true;
+  if (/(password|passwd|secret|private[-_]?key|credential)/i.test(lower)) return true;
+  if (/^(azure|vertexai|aws)[-_].*(url|key|secret|project|region|deployment)/i.test(lower)) return true;
+  if (/^(auth|access|refresh|oauth)[-_]?token$/i.test(lower)) return true;
+  return false;
+}
+
+function isApiMetaKey(key) {
+  const lower = String(key || '').toLowerCase();
+  if (!lower || EXPORT_SAFE_KEYS.has(lower)) return false;
+  if (EXPORT_API_META_EXACT_KEYS.has(lower)) return true;
+  return /^[a-z0-9]+_model$/i.test(lower);
+}
+
+function maskSensitivePreview(str) {
+  const s = String(str || '').trim();
+  if (!s) return '';
+  if (s.length <= 8) return `${s.slice(0, 2)}****`;
+  return `${s.slice(0, 5)}****${s.slice(-4)}`;
+}
+
+function scanAndRedactTextValue(text, label, redactKeys) {
+  const raw = String(text || '');
+  if (!raw) return { text: raw, findings: [], redactedCount: 0 };
+
+  const findings = [];
+  let out = raw;
+  let redactedCount = 0;
+
+  const keyRules = [
+    { re: /\bsk-(?:proj-|ant-|or-v1-)?[A-Za-z0-9_-]{16,}\b/g, kind: '疑似 API Key', replace: '[REDACTED_API_KEY]' },
+    { re: /\bAIza[0-9A-Za-z_-]{20,}\b/g, kind: '疑似 Google API Key', replace: '[REDACTED_API_KEY]' },
+    { re: /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, kind: '疑似 GitHub Token', replace: '[REDACTED_TOKEN]' },
+    { re: /\b(?:xai|gsk|hf)_[A-Za-z0-9_-]{16,}\b/g, kind: '疑似服务密钥', replace: '[REDACTED_API_KEY]' },
+    { re: /\bBearer\s+[A-Za-z0-9._-]{16,}\b/gi, kind: '疑似 Bearer Token', replace: 'Bearer [REDACTED_TOKEN]' },
+  ];
+
+  keyRules.forEach((rule) => {
+    const matches = out.match(rule.re);
+    if (matches && matches.length > 0) {
+      findings.push({
+        location: label,
+        kind: rule.kind,
+        severity: 'high',
+        preview: maskSensitivePreview(matches[0]),
+        count: matches.length,
+        redacted: !!redactKeys,
+      });
+      if (redactKeys) {
+        out = out.replace(rule.re, () => {
+          redactedCount++;
+          return rule.replace;
+        });
+      }
+    }
+  });
+
+  const privateUrlMatches = raw.match(
+    /\bhttps?:\/\/(?:127\.0\.0\.1|localhost|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?[^\s"'<>]*/gi,
+  );
+  if (privateUrlMatches && privateUrlMatches.length > 0) {
+    findings.push({
+      location: label,
+      kind: '疑似本地/内网地址',
+      severity: 'warn',
+      preview: maskSensitivePreview(privateUrlMatches[0]),
+      count: privateUrlMatches.length,
+      redacted: false,
+    });
+  }
+
+  const emailMatches = raw.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g);
+  if (emailMatches && emailMatches.length > 0) {
+    findings.push({
+      location: label,
+      kind: '疑似邮箱地址',
+      severity: 'warn',
+      preview: maskSensitivePreview(emailMatches[0]),
+      count: emailMatches.length,
+      redacted: false,
+    });
+  }
+
+  return { text: out, findings, redactedCount };
+}
+
+export function getRawPresetForExport(name) {
   let payload = null;
   try {
     const pm = getST()?.getPresetManager?.('openai');
     if (pm) {
       const raw = pm.getCompletionPresetByName?.(name) || pm.getPresetSettings?.(name);
-      if (raw && typeof raw === 'object') payload = raw;
+      if (raw && typeof raw === 'object') payload = JSON.parse(JSON.stringify(raw));
     }
   } catch (e) {
-    logWarn(`从原生 PresetManager 导出预设「${name}」失败，改用助手数据`, e);
+    logWarn(`从原生 PresetManager 读取预设「${name}」失败，改用助手数据`, e);
   }
   if (!payload) {
     payload = getPresetDetail(name);
   }
+  return payload;
+}
+
+export function sanitizePresetForExport(rawPayload, options = {}) {
+  const opts = {
+    stripApiMeta: options.stripApiMeta !== false,
+    stripExtensionVars: options.stripExtensionVars !== false,
+    redactTextSecrets: options.redactTextSecrets !== false,
+  };
+  const root = JSON.parse(JSON.stringify(rawPayload || {}));
+  const removedApiFields = [];
+  const removedMetaFields = [];
+  const removedPrivacyFields = [];
+  const textFindings = [];
+  let redactedCount = 0;
+
+  const walkClean = (node, pathPrefix, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 12) return;
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => walkClean(item, `${pathPrefix}[${idx}]`, depth + 1));
+      return;
+    }
+
+    Object.keys(node).forEach((key) => {
+      const fullPath = pathPrefix ? `${pathPrefix}.${key}` : key;
+      const val = node[key];
+
+      if (isSensitiveSecretKey(key)) {
+        delete node[key];
+        removedApiFields.push(fullPath);
+        return;
+      }
+
+      if (opts.stripApiMeta && depth <= 1 && isApiMetaKey(key)) {
+        delete node[key];
+        removedMetaFields.push(fullPath);
+        return;
+      }
+
+      if (opts.stripExtensionVars && depth === 0 && EXPORT_PRIVACY_ROOT_KEYS.has(key)) {
+        delete node[key];
+        removedPrivacyFields.push(fullPath);
+        return;
+      }
+
+      if (val && typeof val === 'object') {
+        walkClean(val, fullPath, depth + 1);
+      }
+    });
+  };
+
+  walkClean(root, '', 0);
+
+  if (opts.stripExtensionVars && root.extensions && typeof root.extensions === 'object') {
+    const th = root.extensions.tavern_helper;
+    if (th && typeof th === 'object') {
+      if (Object.prototype.hasOwnProperty.call(th, 'variables')) {
+        delete th.variables;
+        removedPrivacyFields.push('extensions.tavern_helper.variables');
+      }
+      if (Object.prototype.hasOwnProperty.call(th, 'variales')) {
+        delete th.variales;
+        removedPrivacyFields.push('extensions.tavern_helper.variales');
+      }
+      const cleanScriptsData = (trees) => {
+        if (!Array.isArray(trees)) return;
+        trees.forEach((node) => {
+          if (!node || typeof node !== 'object') return;
+          if (node.type === 'folder') cleanScriptsData(node.scripts);
+          else if (node.type === 'script' && node.export_with?.data === false && node.data && Object.keys(node.data).length > 0) {
+            node.data = {};
+            removedPrivacyFields.push(`script.data (${node.name || node.id})`);
+          }
+        });
+      };
+      cleanScriptsData(th.scripts);
+    }
+  }
+
+  const processTextField = (obj, field, locLabel) => {
+    if (!obj || typeof obj[field] !== 'string' || !obj[field]) return;
+    const res = scanAndRedactTextValue(obj[field], locLabel, opts.redactTextSecrets);
+    obj[field] = res.text;
+    if (res.findings.length > 0) textFindings.push(...res.findings);
+    redactedCount += res.redactedCount;
+  };
+
+  ['prompts', 'prompts_unused'].forEach((listName) => {
+    const arr = Array.isArray(root[listName]) ? root[listName] : [];
+    const listLabel = listName === 'prompts_unused' ? '未添加池' : '提示词';
+    arr.forEach((p, idx) => {
+      if (!p || typeof p !== 'object') return;
+      const pTitle = p.name || p.id || `#${idx + 1}`;
+      processTextField(p, 'content', `${listLabel} #${idx + 1}「${pTitle}」`);
+    });
+  });
+
+  if (Array.isArray(root.extensions?.regex_scripts)) {
+    root.extensions.regex_scripts.forEach((r, idx) => {
+      if (!r || typeof r !== 'object') return;
+      const rTitle = r.scriptName || r.script_name || r.id || `#${idx + 1}`;
+      processTextField(r, 'findRegex', `预设正则 #${idx + 1}「${rTitle}」查找`);
+      processTextField(r, 'find_regex', `预设正则 #${idx + 1}「${rTitle}」查找`);
+      processTextField(r, 'replaceString', `预设正则 #${idx + 1}「${rTitle}」替换`);
+      processTextField(r, 'replace_string', `预设正则 #${idx + 1}「${rTitle}」替换`);
+    });
+  }
+
+  const scanScriptTreesText = (trees) => {
+    if (!Array.isArray(trees)) return;
+    trees.forEach((node) => {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'folder') scanScriptTreesText(node.scripts);
+      else if (node.type === 'script') {
+        processTextField(node, 'content', `预设脚本「${node.name || node.id}」`);
+      }
+    });
+  };
+  scanScriptTreesText(root.extensions?.tavern_helper?.scripts);
+
+  return {
+    sanitized: root,
+    removedApiFields,
+    removedMetaFields,
+    removedPrivacyFields,
+    textFindings,
+    redactedCount,
+  };
+}
+
+export function exportPresetFile(name, options = {}) {
+  const rawPayload = getRawPresetForExport(name);
+  const res = sanitizePresetForExport(rawPayload, options);
   const safeName = (name === 'in_use' ? (state.presetName || 'in_use') : name).replace(/[\\/:*?"<>|]/g, '_');
-  downloadJsonFile(payload, `${safeName}.json`);
-  notify('success', `已导出预设「${name}」`);
+  downloadJsonFile(res.sanitized, `${safeName}.json`);
+  const strippedTotal = res.removedApiFields.length + res.removedMetaFields.length + res.removedPrivacyFields.length;
+  const tip = strippedTotal > 0 || res.redactedCount > 0
+    ? `（已脱敏 ${strippedTotal} 项配置${res.redactedCount > 0 ? `、${res.redactedCount} 处文本密钥` : ''}）`
+    : '';
+  notify('success', `已安全导出预设「${name}」${tip}`);
+  return res;
 }
 
 export function movePromptsBatchBeforeIndex(list, fromIndices, beforeIdx) {
