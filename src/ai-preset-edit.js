@@ -898,6 +898,7 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
     uid: it.entry.uid,
     name: it.entry.name || `条目 #${it.entry.uid}`,
     enabled: !!it.entry.enabled,
+    strategyType: it.entry.strategy?.type || 'selective',
     keys: formatKeysInput(it.entry.strategy?.keys),
     content: typeof it.entry.content === 'string' ? it.entry.content : '',
   }));
@@ -934,6 +935,7 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
       sourceName: it.sourceName || it.bookName || '',
       index: it.index,
       name: e.name || `条目 #${e.uid}`,
+      strategyType: e.strategy?.type || 'selective',
       keys: formatKeysInput(e.strategy?.keys),
       enabled: !!e.enabled,
       content: typeof e.content === 'string' ? e.content : '',
@@ -946,9 +948,10 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
     '你可以修改待编辑条目（action: "update"），也可以根据需求新增世界书条目（action: "add"）。',
     '输出要求（必须严格遵守）：',
     '1. 必须输出一个合法的 JSON 对象（推荐置于 ```json ... ``` 代码块中），根结构严格包含 "entries" 数组；如需提供整体修改说明、触发策略建议、使用/配置指导信息或注意事项，请写入根字段 "summary"。',
-    '2. 格式为：{"summary": "整体说明与指导信息（可选）", "entries": [{"action": "update"|"add", "index": 原样数字index(新增填-1), "uid": 原样数字uid(新增填-1), "name": "条目标题", "enabled": true, "keys": "逗号分隔的关键词字符串", "content": "完整正文", "note": "本条目的修改说明或指导"}]}',
-    '3. 修改原条目时必须完整保留 index 与 uid；若不需更改关键词，请原样保留 keys 字段。',
-    '4. 保持 JSON 语法绝对合法：字符串内的换行必须转义为 \\n、双引号转义为 \\"，不得出现尾部多余逗号。',
+    '2. 格式为：{"summary": "整体说明与指导信息（可选）", "entries": [{"action": "update"|"add", "index": 原样数字index(新增填-1), "uid": 原样数字uid(新增填-1), "name": "条目标题", "enabled": true, "strategyType": "selective"|"constant"|"vectorized", "keys": "逗号分隔的关键词字符串", "content": "完整正文", "note": "本条目的修改说明或指导"}]}',
+    '3. strategyType 说明："selective" 为绿灯（关键词触发，默认），"constant" 为蓝灯（常驻激活，无需关键词），"vectorized" 为向量化；若需要创建或改为蓝灯/常驻条目，请将 strategyType 设为 "constant"。',
+    '4. 修改原条目时必须完整保留 index 与 uid；若不需更改触发策略或关键词，请原样保留 strategyType 与 keys 字段。',
+    '5. 保持 JSON 语法绝对合法：字符串内的换行必须转义为 \\n、双引号转义为 \\"，不得出现尾部多余逗号。',
   ].join('\n');
 
   const blocks = [`【指令需求】\n${cleanInstruction}`];
@@ -986,6 +989,16 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
         ? (byIndex.get(Number(out.index)) || byUid.get(Number(out.uid)) || (nameCands.length === 1 ? nameCands[0] : null))
         : null;
 
+    const parseStrategyType = (rawVal, fallback = 'selective') => {
+      const s = String(rawVal || '').trim().toLowerCase();
+      if (!s) return fallback;
+      if (s === 'constant' || s === 'blue' || s === '蓝灯' || s === '常驻') return 'constant';
+      if (s === 'selective' || s === 'green' || s === '绿灯' || s === '关键词') return 'selective';
+      if (s === 'vectorized' || s === 'vector' || s === '向量' || s === '向量化') return 'vectorized';
+      return fallback;
+    };
+    const rawStrategyType = out.strategyType ?? out.strategy_type ?? out.type ?? out.strategy?.type;
+
     if (!match) {
       results.push({
         index: -1,
@@ -994,8 +1007,10 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
         writeMode: 'add',
         oldContent: '',
         oldKeys: '',
+        oldStrategyType: '',
         newName: typeof out.name === 'string' && out.name.trim() ? out.name.trim() : `AI 新增世界书条目 #${results.length + 1}`,
         newEnabled: typeof out.enabled === 'boolean' ? out.enabled : true,
+        newStrategyType: parseStrategyType(rawStrategyType, 'selective'),
         newKeys: typeof out.keys === 'string' ? out.keys : '',
         newContent: typeof out.content === 'string' ? out.content : '',
         note: typeof out.note === 'string' ? out.note : '',
@@ -1004,6 +1019,7 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
       return;
     }
 
+    const oldStype = match.entry.strategy?.type || 'selective';
     results.push({
       index: match.index,
       uid: match.entry.uid,
@@ -1011,8 +1027,10 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
       writeMode: 'overwrite',
       oldContent: match.entry.content || '',
       oldKeys: formatKeysInput(match.entry.strategy?.keys),
+      oldStrategyType: oldStype,
       newName: typeof out.name === 'string' && out.name.trim() ? out.name.trim() : (match.entry.name || `条目 #${match.entry.uid}`),
       newEnabled: typeof out.enabled === 'boolean' ? out.enabled : !!match.entry.enabled,
+      newStrategyType: parseStrategyType(rawStrategyType, oldStype),
       newKeys: typeof out.keys === 'string' ? out.keys : formatKeysInput(match.entry.strategy?.keys),
       newContent: typeof out.content === 'string' ? out.content : (match.entry.content || ''),
       note: typeof out.note === 'string' ? out.note : '',

@@ -7,7 +7,6 @@ import { PRESET_SYSTEM_IDS, buildNewPromptEntry, buildDefaultPresetRegex } from 
 import { buildDefaultWorldbookEntry } from './worldbook-manager.js';
 import {
   runAiPresetEdit, runAiWorldbookEdit, stopAiGenerationRequest,
-  getAvailableApiTargets, fetchModelsForApiTarget, normalizeApiTargetValue,
 } from './ai-preset-edit.js';
 import { ICONS, uiCtx, openConfirm } from './ui-common.js';
 import {
@@ -427,52 +426,9 @@ function ensureAiSetupDefaults(ai) {
 
 function renderSharedAiApiFieldsHtml() {
   const cfg = state.store.settings.aiEditConfig || { proxyPreset: '', jailbreakPreset: '', model: '' };
-  const curApi = normalizeApiTargetValue(cfg.proxyPreset);
-  if (curApi !== String(cfg.proxyPreset || '')) cfg.proxyPreset = curApi;
-
-  const { profiles, proxies } = getAvailableApiTargets();
   const presetList = hasTH('getPresetNames') ? (callTH('getPresetNames') || []).filter((n) => n && n !== 'in_use') : [];
-  const allApiValues = new Set([...profiles.map((p) => p.value), ...proxies.map((p) => p.value)]);
-  const hasMissingApi = !!curApi && !allApiValues.has(curApi);
-
-  const profileOpts = profiles.map((p) => (
-    `<option value='${escapeHtml(p.value)}' ${p.value === curApi ? 'selected' : ''}>${escapeHtml(p.name)}${p.model ? ` (${escapeHtml(p.model)})` : ''}</option>`
-  )).join('');
-  const proxyOpts = proxies.map((p) => (
-    `<option value='${escapeHtml(p.value)}' ${p.value === curApi ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
-  )).join('');
-
-  const apiSelectHtml = [
-    `<option value='' ${!curApi ? 'selected' : ''}>（跟随酒馆当前连接）</option>`,
-    hasMissingApi ? `<option value='${escapeHtml(curApi)}' selected>${escapeHtml(curApi.replace(/^(profile|proxy):/, ''))} (未找到)</option>` : '',
-    profileOpts ? `<optgroup label='连接配置 (Connection Profiles · ${profiles.length})'>${profileOpts}</optgroup>` : '',
-    proxyOpts ? `<optgroup label='代理预设 (Proxy Presets · ${proxies.length})'>${proxyOpts}</optgroup>` : '',
-  ].join('');
-
-  const cache = (state._aiModelsCache = state._aiModelsCache || {});
-  const cachedModels = Array.isArray(cache[curApi]) ? cache[curApi] : [];
-  const curProfile = curApi.startsWith('profile:') ? profiles.find((p) => p.value === curApi) : null;
-  const curModel = String(cfg.model || '');
-  const modelList = [];
-  const pushM = (m) => { const s = String(m || '').trim(); if (s && !modelList.includes(s)) modelList.push(s); };
-  if (curProfile?.model) pushM(curProfile.model);
-  cachedModels.forEach(pushM);
-  if (curModel) pushM(curModel);
-
-  const manualMode = !!state.previewCtx?.manualModelInput;
-  const modelControlHtml = manualMode
-    ? `<div style='display:flex;gap:5px;align-items:center;min-width:0;width:100%;'>
-         <input class='td-input' id='td-ai-model' type='text' placeholder='输入模型名，留空用默认' value='${escapeHtml(curModel)}' style='flex:1;min-width:0;width:0;height:34px;' />
-         <button type='button' class='td-btn sm' style='flex-shrink:0;' data-action='ai-toggle-model-manual' title='切换回下拉列表'>列表</button>
-       </div>`
-    : `<div style='display:flex;gap:5px;align-items:center;min-width:0;width:100%;'>
-         <select class='td-select' id='td-ai-model-select' style='flex:1;min-width:0;width:0;'>
-           <option value='' ${!curModel ? 'selected' : ''}>（默认${curProfile?.model ? `: ${escapeHtml(curProfile.model)}` : ''}）</option>
-           ${modelList.map((m) => `<option value='${escapeHtml(m)}' ${m === curModel ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
-           <option value='__manual__'>✎ 手动输入模型名...</option>
-         </select>
-         <button type='button' class='td-btn sm' style='flex-shrink:0;' data-action='ai-fetch-models' title='从当前 API 拉取可用模型列表'>${state.previewCtx?.fetchingModels ? '拉取中...' : '拉取'}</button>
-       </div>`;
+  let curModel = '';
+  try { curModel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
 
   const jbOpts = [
     `<option value=''>（不使用破甲预设）</option>`,
@@ -482,12 +438,12 @@ function renderSharedAiApiFieldsHtml() {
   return `
     <div class='td-form-grid'>
       <div class='td-field'>
-        <span class='td-label' style='font-size:11.5px;'>API 连接 / 代理预设（免存 Key）</span>
-        <select class='td-select' id='td-ai-proxy-preset' style='width:100%;min-width:0;'>${apiSelectHtml}</select>
+        <span class='td-label' style='font-size:11.5px;'>API 连接</span>
+        <div class='td-input' style='height:34px;display:flex;align-items:center;font-size:12.5px;color:var(--td-text-muted);'>跟随酒馆当前连接</div>
       </div>
       <div class='td-field'>
-        <span class='td-label' style='font-size:11.5px;'>覆盖模型名（可拉取或留空默认）</span>
-        ${modelControlHtml}
+        <span class='td-label' style='font-size:11.5px;'>模型名</span>
+        <div class='td-input' style='height:34px;display:flex;align-items:center;font-size:12.5px;color:var(--td-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(curModel || '跟随酒馆当前模型')}'>${escapeHtml(curModel ? `跟随酒馆 (${curModel})` : '跟随酒馆当前模型')}</div>
       </div>
     </div>
     <div class='td-field'>
@@ -498,14 +454,10 @@ function renderSharedAiApiFieldsHtml() {
 
 export function saveSharedAiApiFieldsFromPreview(previewLayerEl) {
   const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
-  const proxyEl = previewLayerEl?.querySelector('#td-ai-proxy-preset');
+  cfg.proxyPreset = '';
+  cfg.model = '';
   const jbEl = previewLayerEl?.querySelector('#td-ai-jailbreak-preset');
-  const modelInputEl = previewLayerEl?.querySelector('#td-ai-model');
-  const modelSelEl = previewLayerEl?.querySelector('#td-ai-model-select');
-  if (proxyEl) cfg.proxyPreset = normalizeApiTargetValue(proxyEl.value);
   if (jbEl) cfg.jailbreakPreset = jbEl.value;
-  if (modelInputEl) cfg.model = modelInputEl.value;
-  else if (modelSelEl && modelSelEl.value !== '__manual__') cfg.model = modelSelEl.value;
   saveStore(state.store);
   return cfg;
 }
@@ -536,27 +488,11 @@ export function syncAiPreviewDraftInputs(previewLayerEl) {
 
 function getSharedAiSummaryText() {
   const cfg = state.store.settings.aiEditConfig || { proxyPreset: '', jailbreakPreset: '', model: '' };
-  const curApi = normalizeApiTargetValue(cfg.proxyPreset);
-  const { profiles } = getAvailableApiTargets();
-  let apiLabel = '当前连接';
-  let curProfile = null;
-  if (curApi.startsWith('profile:')) {
-    const pid = curApi.slice(8);
-    curProfile = profiles.find((p) => p.value === curApi);
-    apiLabel = curProfile ? curProfile.name : pid;
-  } else if (curApi.startsWith('proxy:')) {
-    apiLabel = curApi.slice(6);
-  }
-  let modelLabel = String(cfg.model || '').trim();
-  if (!modelLabel) {
-    if (curProfile?.model) modelLabel = curProfile.model;
-    else if (!curApi) {
-      try { modelLabel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
-    }
-  }
-  if (!modelLabel) modelLabel = '默认模型';
+  let modelLabel = '';
+  try { modelLabel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
+  if (!modelLabel) modelLabel = '当前模型';
   const jbName = String(cfg.jailbreakPreset || '').trim();
-  return jbName ? `${apiLabel} · ${modelLabel} · ${jbName}` : `${apiLabel} · ${modelLabel}`;
+  return jbName ? `跟随酒馆 · ${modelLabel} · ${jbName}` : `跟随酒馆 · ${modelLabel}`;
 }
 
 export function renderCollapsibleAiApiBoxHtml(ai) {
@@ -566,7 +502,7 @@ export function renderCollapsibleAiApiBoxHtml(ai) {
     <div class='td-ai-compact-box'>
       <div class='td-ai-compact-head'>
         <span class='td-ai-compact-summary' title='${escapeHtml(summary)}'>API：${escapeHtml(summary)}</span>
-        <button type='button' class='td-chip sm ${expanded ? 'active' : ''}' data-action='ai-toggle-api-box'>${expanded ? '收起' : '配置 API'}</button>
+        <button type='button' class='td-chip sm ${expanded ? 'active' : ''}' data-action='ai-toggle-api-box'>${expanded ? '收起' : '详情/破甲'}</button>
       </div>
       ${expanded ? renderSharedAiApiFieldsHtml() : ''}
     </div>`;
@@ -857,6 +793,14 @@ export const aiAssistantUiModule = {
                </select>
              </div>`
           : `<div class='td-field'>
+               <label class='td-label'>触发策略</label>
+               <select class='td-select' id='td-aire-stype'>
+                 <option value='selective' ${(r.newStrategyType || 'selective') === 'selective' ? 'selected' : ''}>绿灯 (关键词)</option>
+                 <option value='constant' ${r.newStrategyType === 'constant' ? 'selected' : ''}>蓝灯 (常驻)</option>
+                 <option value='vectorized' ${r.newStrategyType === 'vectorized' ? 'selected' : ''}>向量化</option>
+               </select>
+             </div>
+             <div class='td-field'>
                <label class='td-label'>主要关键词（逗号或换行分隔）</label>
                <input class='td-input' id='td-aire-keys' type='text' value='${escapeHtml(r.newKeys || '')}' />
              </div>`);
@@ -1044,6 +988,9 @@ export const aiAssistantUiModule = {
           const tagHtml = r.isAiNew
             ? "<span class='td-mode-tag ok'>AI 新增</span>"
             : (isAdd ? "<span class='td-mode-tag single'>新增写入</span>" : "<span class='td-mode-tag multi'>覆盖修改</span>");
+          const stype = r.newStrategyType || 'selective';
+          const stLabel = stype === 'constant' ? '蓝灯' : (stype === 'vectorized' ? '向量' : '绿灯');
+          const stLedCls = stype === 'constant' ? 'is-constant' : (stype === 'vectorized' ? 'is-vectorized' : 'is-selective');
           return `
             <div class='td-mgr-row ${r.accepted ? 'is-active' : ''}'>
               <div class='td-mgr-row-head is-wrap-head'>
@@ -1054,7 +1001,7 @@ export const aiAssistantUiModule = {
                   ${r.manualEdited ? "<span class='td-mode-tag multi'>已手动编辑</span>" : ''}
                   <span class='td-mgr-row-title is-wrap' style='flex:1 1 130px;' title='${escapeHtml(r.newName)}'>${escapeHtml(r.newName)}</span>
                 </div>
-                <span class='td-src-badge'>${r.newEnabled ? '开' : '关'}</span>
+                <span class='td-src-badge td-wb-badge'><span class='td-wb-led ${stLedCls}'></span><span>${stLabel} · ${r.newEnabled ? '开' : '关'}</span></span>
               </div>
               ${r.newKeys !== r.oldKeys && r.newKeys ? `<div style='font-size:11.5px;color:var(--td-single);word-break:break-word;overflow-wrap:anywhere;'>关键词：${escapeHtml(r.newKeys)}</div>` : ''}
               ${renderAiReviewNoteHtml(r, rIdx)}
@@ -1171,35 +1118,6 @@ export const aiAssistantUiModule = {
       syncAiPreviewDraftInputs(previewLayerEl);
       state.previewCtx.apiExpanded = !state.previewCtx.apiExpanded;
       uiCtx.renderPreviewModal();
-      return true;
-    }
-    if (action === 'ai-toggle-model-manual' && state.previewCtx) {
-      saveSharedAiApiFieldsFromPreview(previewLayerEl);
-      syncAiPreviewDraftInputs(previewLayerEl);
-      state.previewCtx.manualModelInput = false;
-      uiCtx.renderPreviewModal();
-      return true;
-    }
-    if (action === 'ai-fetch-models' && state.previewCtx) {
-      if (state.previewCtx.fetchingModels) return true;
-      const cfg = saveSharedAiApiFieldsFromPreview(previewLayerEl);
-      syncAiPreviewDraftInputs(previewLayerEl);
-      const apiKey = normalizeApiTargetValue(cfg.proxyPreset);
-      state.previewCtx.fetchingModels = true;
-      uiCtx.renderPreviewModal();
-      fetchModelsForApiTarget(apiKey).then(({ models }) => {
-        state.previewCtx.fetchingModels = false;
-        state._aiModelsCache = state._aiModelsCache || {};
-        state._aiModelsCache[apiKey] = models;
-        uiCtx.renderPreviewModal();
-        if (models.length > 0) notify('success', `已获取 ${models.length} 个可用模型`);
-        else notify('warning', '未拉取到模型列表，可在下拉框末尾选择「手动输入模型名」');
-      }).catch((err) => {
-        state.previewCtx.fetchingModels = false;
-        uiCtx.renderPreviewModal();
-        logWarn('拉取模型列表失败', err);
-        notify('warning', `拉取模型失败: ${err.message || err}（可手动输入模型名）`);
-      });
       return true;
     }
 
@@ -1584,6 +1502,8 @@ export const aiAssistantUiModule = {
           const roleVal = selectLayerEl?.querySelector('#td-aire-role')?.value || 'system';
           r.newRole = ['system', 'user', 'assistant'].includes(roleVal) ? roleVal : 'system';
         } else if (sp.aiType === 'wbAiEdit') {
+          const stype = selectLayerEl?.querySelector('#td-aire-stype')?.value || 'selective';
+          r.newStrategyType = ['constant', 'selective', 'vectorized'].includes(stype) ? stype : 'selective';
           r.newKeys = selectLayerEl?.querySelector('#td-aire-keys')?.value ?? '';
         }
         r.manualEdited = true;
@@ -1710,6 +1630,7 @@ export const aiAssistantUiModule = {
             const newEntry = buildDefaultWorldbookEntry({
               name: r.newName,
               enabled: r.newEnabled,
+              strategyType: r.newStrategyType || 'selective',
               keys: parseKeysInput(r.newKeys),
               content: r.newContent,
             });
@@ -1721,6 +1642,7 @@ export const aiAssistantUiModule = {
             const target = state.modal.entries?.[r.index]; if (!target) return;
             target.name = r.newName; target.enabled = r.newEnabled; target.content = r.newContent;
             target.strategy = target.strategy || { type: 'selective', keys: [], keys_secondary: { logic: 'and_any', keys: [] }, scan_depth: 'same_as_global' };
+            if (r.newStrategyType) target.strategy.type = r.newStrategyType;
             target.strategy.keys = parseKeysInput(r.newKeys);
             updated++;
           }
@@ -1757,11 +1679,7 @@ export const aiAssistantUiModule = {
       scheduleSaveAiEditDraft(state.previewCtx);
       return true;
     }
-    if (id === 'td-ai-model' && state.previewCtx) {
-      state.store.settings.aiEditConfig.model = target.value;
-      saveStore(state.store);
-      return true;
-    }
+
     if (id === 'td-ai-tpl-name' && state.previewCtx) { state.previewCtx.tplDraftName = target.value; return true; }
     if (id === 'td-ai-tpl-content' && state.previewCtx) { state.previewCtx.tplDraftContent = target.value; return true; }
     if (id === 'td-ai-ref-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) { state.previewCtx.refSearch = target.value; uiCtx.renderPreviewModal(); return true; }
@@ -1777,24 +1695,9 @@ export const aiAssistantUiModule = {
     if (handleAiRefChange(target, { syncDraftInputs: syncAiPreviewDraftInputs })) {
       return true;
     }
-    if (id === 'td-ai-proxy-preset' || id === 'td-ai-jailbreak-preset') {
+    if (id === 'td-ai-jailbreak-preset') {
       saveSharedAiApiFieldsFromPreview(uiCtx.getPreviewLayer());
       syncAiPreviewDraftInputs(uiCtx.getPreviewLayer());
-      if (id === 'td-ai-proxy-preset' && state.previewCtx) {
-        state.previewCtx.manualModelInput = false;
-        uiCtx.renderPreviewModal();
-      }
-      return true;
-    }
-    if (id === 'td-ai-model-select' && state.previewCtx) {
-      if (target.value === '__manual__') {
-        syncAiPreviewDraftInputs(uiCtx.getPreviewLayer());
-        state.previewCtx.manualModelInput = true;
-        uiCtx.renderPreviewModal();
-      } else {
-        state.store.settings.aiEditConfig.model = target.value;
-        saveStore(state.store);
-      }
       return true;
     }
     return false;

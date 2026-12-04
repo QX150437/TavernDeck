@@ -135,14 +135,6 @@ export const toolsUiModule = {
               <button type='button' class='td-btn sm danger' data-action='storage-clear-ignored-var' data-preset-key='${escapeHtml(it.presetKey)}'>清除</button>
             </div>`).join('');
 
-      const aiCacheRowsHtml = mem.aiCacheItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无 AI 模型列表缓存</div>"
-        : mem.aiCacheItems.map((it) => `
-            <div class='td-storage-row'>
-              <span style='flex:1;min-width:0;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(it.label)}'>${escapeHtml(it.label)} (${it.modelCount} 个模型 · ${formatByteSize(it.bytes)})</span>
-              <button type='button' class='td-btn sm danger' data-action='storage-del-ai-cache-item' data-api-key='${escapeHtml(it.apiKey)}'>清除</button>
-            </div>`).join('');
-
       const extraBookRowsHtml = mem.extraLoadedBooks.length === 0
         ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无已临时加载的未绑定世界书</div>"
         : mem.extraLoadedBooks.map((bookName) => `
@@ -334,13 +326,6 @@ export const toolsUiModule = {
                     <span style='flex:1;font-size:12.5px;'>待写入后端日志队列 (${mem.pendingBackendLogCount} 条)</span>
                     <button type='button' class='td-btn sm primary' data-action='storage-refresh'>立即写入</button>
                   </div>` : ''}
-                <details class='td-attr-diff-box' ${m.aiCacheOpen ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='aiCacheOpen'>
-                    <span>AI 拉取的模型列表缓存 (${mem.aiCacheEndpoints} 个接口 · ${formatByteSize(mem.aiCacheBytes)})</span>
-                    ${mem.aiCacheEndpoints > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-ai-cache'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:180px;overflow-y:auto;border-top:1px solid var(--td-border);'>${aiCacheRowsHtml}</div>
-                </details>
                 <details class='td-attr-diff-box' ${m.extraBooksOpen ? 'open' : ''}>
                   <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='extraBooksOpen'>
                     <span>已临时加载未绑定世界书索引 (${mem.extraLoadedBooksCount} 本)</span>
@@ -534,7 +519,6 @@ export const toolsUiModule = {
         mvuOpen: false,
         aiDraftsOpen: false,
         ignoredVarsOpen: false,
-        aiCacheOpen: false,
         extraBooksOpen: false,
       };
       uiCtx.renderModal();
@@ -555,7 +539,6 @@ export const toolsUiModule = {
       else if (sec === 'aiDraftsOpen') state.modal.aiDraftsOpen = !state.modal.aiDraftsOpen;
       else if (sec === 'ignoredVarsOpen') state.modal.ignoredVarsOpen = !state.modal.ignoredVarsOpen;
       else if (sec === 'mvuOpen') state.modal.mvuOpen = !state.modal.mvuOpen;
-      else if (sec === 'aiCacheOpen') state.modal.aiCacheOpen = !state.modal.aiCacheOpen;
       else if (sec === 'extraBooksOpen') state.modal.extraBooksOpen = !state.modal.extraBooksOpen;
       return true;
     }
@@ -777,21 +760,6 @@ export const toolsUiModule = {
       clearDevLogs();
       uiCtx.renderModal();
       notify('info', '运行日志已清空', { skipLog: true });
-      return true;
-    }
-    if (action === 'storage-clear-ai-cache') {
-      state._aiModelsCache = {};
-      uiCtx.renderModal();
-      notify('info', '已清空 AI 模型列表内存缓存');
-      return true;
-    }
-    if (action === 'storage-del-ai-cache-item') {
-      const apiKey = actionEl.getAttribute('data-api-key');
-      if (apiKey !== null && state._aiModelsCache && Object.prototype.hasOwnProperty.call(state._aiModelsCache, apiKey)) {
-        delete state._aiModelsCache[apiKey];
-        uiCtx.renderModal();
-        notify('info', '已清除该接口的模型列表缓存');
-      }
       return true;
     }
     if (action === 'storage-del-extra-book') {

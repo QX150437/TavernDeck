@@ -681,9 +681,9 @@ export function loadStore() {
     );
     const oldAi = (raw.settings && raw.settings.aiEditConfig) || {};
     settings.aiEditConfig = {
-      proxyPreset: typeof oldAi.proxyPreset === 'string' ? oldAi.proxyPreset : '',
+      proxyPreset: '',
       jailbreakPreset: typeof oldAi.jailbreakPreset === 'string' ? oldAi.jailbreakPreset : '',
-      model: typeof oldAi.model === 'string' ? oldAi.model : '',
+      model: '',
     };
     ensureAtLeastOneEntry(settings);
     const schemes = Array.isArray(raw.schemes) && raw.schemes.length > 0
@@ -1418,24 +1418,6 @@ export function getStorageDiagnostics(devLogCount = 0) {
     }
   } catch (e) {}
 
-  const aiCache = state._aiModelsCache && typeof state._aiModelsCache === 'object' ? state._aiModelsCache : {};
-  const aiCacheKeys = Object.keys(aiCache);
-  const aiCacheEndpoints = aiCacheKeys.length;
-  const aiCacheBytes = getUtf8ByteLength(JSON.stringify(aiCache));
-  const aiCacheItems = aiCacheKeys.map((apiKey) => {
-    const models = Array.isArray(aiCache[apiKey]) ? aiCache[apiKey] : [];
-    const label = !apiKey
-      ? '跟随酒馆当前连接'
-      : (apiKey.startsWith('profile:')
-        ? `连接配置 (${apiKey.slice(8)})`
-        : (apiKey.startsWith('proxy:') ? `代理预设 (${apiKey.slice(6)})` : apiKey));
-    return {
-      apiKey,
-      label,
-      modelCount: models.length,
-      bytes: getUtf8ByteLength(JSON.stringify(models)),
-    };
-  }).sort((a, b) => b.bytes - a.bytes);
   const devLogStats = getDevLogsStorageInfo();
   const extraLoadedBooks = Object.keys(state.extraLoadedBooks || {});
   const extraLoadedBooksCount = extraLoadedBooks.length;
@@ -1525,9 +1507,6 @@ export function getStorageDiagnostics(devLogCount = 0) {
       pendingBackendLogCount: pendingBackendLogs.length,
       extraLoadedBooksCount,
       extraLoadedBooks,
-      aiCacheEndpoints,
-      aiCacheBytes,
-      aiCacheItems,
     },
     quickCounts: {
       autoUnpinnedCount,

@@ -182,7 +182,7 @@ const HELP_TOPICS = {
       {
         heading: '配置与安全',
         items: [
-          'API 选择器直接复用酒馆已配置的 Connection Profiles 或代理预设，本扩展不额外存储 API Key。',
+          'API 连接与模型默认直接跟随酒馆当前配置，无需手动选择，本扩展不额外存储 API Key；可在顶部折叠区按需选用破甲预设。',
         ],
       },
       {
