@@ -1,11 +1,11 @@
 {
-  "display_name": "TavernDeck · 酒馆总控台",
+  "display_name": "酒馆总控台",
   "loading_order": 100,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "css": "style.css",
   "author": "TavernDeck",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "homePage": ""
 }

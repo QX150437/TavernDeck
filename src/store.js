@@ -683,7 +683,7 @@ export function loadStore() {
     settings.aiEditConfig = {
       proxyPreset: '',
       jailbreakPreset: typeof oldAi.jailbreakPreset === 'string' ? oldAi.jailbreakPreset : '',
-      model: '',
+      model: typeof oldAi.model === 'string' ? oldAi.model : '',
     };
     ensureAtLeastOneEntry(settings);
     const schemes = Array.isArray(raw.schemes) && raw.schemes.length > 0

@@ -1,7 +1,7 @@
 export const APP_NAME = 'TavernDeck';
 export const APP_SHORT = 'TD';
 export const APP_CN = '酒馆总控台';
-export const APP_VERSION = 'v1.5.5';
+export const APP_VERSION = 'v1.5.6';
 export const STORAGE_KEY = 'TavernDeck';
 export const SCHEMA_VERSION = 3;
 export const ROOT_ID = 'tavern-deck-root';
@@ -80,6 +80,8 @@ const TOAST_ICONS = {
   error: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.3' stroke-linecap='round'><circle cx='12' cy='12' r='9'/><path d='M15 9l-6 6M9 9l6 6'/></svg>",
   info: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round'><circle cx='12' cy='12' r='9'/><line x1='12' y1='16' x2='12' y2='12'/><line x1='12' y1='8' x2='12.01' y2='8'/></svg>",
 };
+
+const TOAST_COPY_ICON = "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='9' y='9' width='13' height='13' rx='2' ry='2'/><path d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/></svg>";
 
 const notifyRuntimeConfig = {
   tdToastTheme: 'panel',
@@ -185,7 +187,11 @@ export function showToastElement({
     ? `<div class='td-toast-content'><div class='td-toast-head'>${badgeHtml}<span class='td-toast-title'>${escapeHtml(title)}</span></div><div class='td-toast-msg'>${msgBody}</div></div>`
     : `<div class='td-toast-content'><div class='td-toast-msg'>${badgeHtml}${msgBody}</div></div>`;
 
-  toast.innerHTML = `<span class='td-toast-icon'>${TOAST_ICONS[k]}</span>${contentHtml}<button type='button' class='td-toast-close' aria-label='关闭'>×</button>`;
+  const copyBtnHtml = k === 'error'
+    ? `<button type='button' class='td-toast-copy' title='复制报错信息' aria-label='复制报错信息'>${TOAST_COPY_ICON}</button>`
+    : '';
+
+  toast.innerHTML = `<span class='td-toast-icon'>${TOAST_ICONS[k]}</span>${contentHtml}${copyBtnHtml}<button type='button' class='td-toast-close' aria-label='关闭'>×</button>`;
 
   const dismiss = () => {
     if (toast.dataset.tdClosing) return;
@@ -207,6 +213,34 @@ export function showToastElement({
       if (timer) clearTimeout(timer);
       timer = setTimeout(dismiss, 1400);
     }
+  });
+  toast.querySelector('.td-toast-copy')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const copyBtn = ev.currentTarget;
+    const msgEl = toast.querySelector('.td-toast-msg');
+    let plainMsg = '';
+    if (msgEl) {
+      const clone = msgEl.cloneNode(true);
+      clone.querySelectorAll('.td-toast-badge').forEach((b) => b.remove());
+      plainMsg = (clone.innerText || clone.textContent || '').trim();
+    } else {
+      plainMsg = String(message || '').trim();
+    }
+    const copyText = title ? `${title}\n${plainMsg}` : plainMsg;
+    copyToClipboard(copyText).then(() => {
+      if (copyBtn && copyBtn.isConnected) {
+        copyBtn.classList.add('is-copied');
+        copyBtn.innerHTML = TOAST_ICONS.success;
+        copyBtn.title = '已复制';
+        setTimeout(() => {
+          if (copyBtn.isConnected) {
+            copyBtn.classList.remove('is-copied');
+            copyBtn.innerHTML = TOAST_COPY_ICON;
+            copyBtn.title = '复制报错信息';
+          }
+        }, 1500);
+      }
+    }).catch(() => {});
   });
   toast.querySelector('.td-toast-close')?.addEventListener('click', (ev) => {
     ev.stopPropagation();

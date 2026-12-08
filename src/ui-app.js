@@ -118,13 +118,13 @@ export function mountExtensionSettingsPanel() {
     wrap.className = 'inline-drawer';
     wrap.innerHTML = `
       <div class='inline-drawer-toggle inline-drawer-header'>
-        <b>${APP_NAME} · ${APP_CN} ${APP_VERSION}</b>
+        <b>${APP_CN} ${APP_VERSION}</b>
         <div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div>
       </div>
       <div class='inline-drawer-content'>
-        <div style='display:flex;gap:8px;flex-wrap:wrap;padding:6px 0;'>
-          <button type='button' class='menu_button' id='td-ext-open-btn'>打开总控台</button>
-          <button type='button' class='menu_button' id='td-ext-reset-btn'>重置悬浮球与窗口</button>
+        <div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:6px 0;'>
+          <button type='button' class='menu_button' id='td-ext-open-btn' style='width:100%;margin:0;'>打开总控台</button>
+          <button type='button' class='menu_button' id='td-ext-reset-btn' style='width:100%;margin:0;'>重置悬浮球</button>
         </div>
         <small style='opacity:0.75;'>若悬浮球与顶部/魔法棒按钮均已关闭，可随时在此处打开总控台。</small>
       </div>`;

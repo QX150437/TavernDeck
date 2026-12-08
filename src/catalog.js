@@ -227,6 +227,7 @@ export async function refreshWorldbookCatalog(includeAllBooks = false) {
   state.loadingWorldbooks = true;
   try {
     const allBooks = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
+    const allBooksSet = new Set(allBooks);
     const globalSet = new Set(hasTH('getGlobalWorldbookNames') ? (callTH('getGlobalWorldbookNames') || []) : []);
     let charPrimary = null;
     const charAddSet = new Set();
@@ -257,7 +258,7 @@ export async function refreshWorldbookCatalog(includeAllBooks = false) {
     const bookMetaList = [];
     const seen = new Set();
     const pushBook = (name, scopeLabel, bound) => {
-      if (!name || seen.has(name)) return;
+      if (!name || seen.has(name) || !allBooksSet.has(name)) return;
       seen.add(name);
       const tags = [];
       if (globalSet.has(name)) tags.push('全局世界书');

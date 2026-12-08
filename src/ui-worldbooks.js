@@ -32,6 +32,134 @@ function syncWbDetailDirty(m) {
   return !!m.dirty;
 }
 
+function escapeRegExpLiteral(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildWbBatchMatcher(findText, useRegex, caseSensitive) {
+  const raw = String(findText || '');
+  if (!raw) return { regex: null, error: '' };
+  if (!useRegex) {
+    return { regex: new RegExp(escapeRegExpLiteral(raw), caseSensitive ? 'g' : 'gi'), error: '' };
+  }
+  try {
+    const m = raw.match(/^\/([\s\S]*)\/([gimsuydv]*)$/);
+    let pattern = m ? m[1] : raw;
+    let flags = m ? m[2] : '';
+    if (!flags.includes('g')) flags += 'g';
+    if (!caseSensitive && !flags.includes('i')) flags += 'i';
+    return { regex: new RegExp(pattern, flags), error: '' };
+  } catch (err) {
+    return { regex: null, error: err?.message || String(err) };
+  }
+}
+
+function countAndReplaceText(text, matcher, replaceText, useRegex) {
+  const src = String(text ?? '');
+  if (!src || !matcher) return { count: 0, next: src };
+  let count = 0;
+  const re = new RegExp(matcher.source, matcher.flags);
+  const next = src.replace(re, (...args) => {
+    count++;
+    if (!useRegex) return replaceText;
+    const full = args[0];
+    const hasGroupsObj = typeof args[args.length - 1] === 'object' && args[args.length - 1] !== null;
+    const offset = Number(hasGroupsObj ? args[args.length - 3] : args[args.length - 2]) || 0;
+    const captures = hasGroupsObj ? args.slice(1, -3) : args.slice(1, -2);
+    const groupsObj = hasGroupsObj ? args[args.length - 1] : null;
+    return String(replaceText).replace(/\$([1-9]\d*|&|\$|`|'|<([^>]+)>)/g, (tok, key, gName) => {
+      if (key === '$') return '$';
+      if (key === '&') return full;
+      if (key === '`') return src.slice(0, offset);
+      if (key === "'") return src.slice(offset + full.length);
+      if (gName) return (groupsObj && groupsObj[gName] !== undefined) ? String(groupsObj[gName]) : '';
+      const idx = Number(key) - 1;
+      return (idx >= 0 && idx < captures.length) ? String(captures[idx] ?? '') : tok;
+    });
+  });
+  return { count, next };
+}
+
+function computeWbBatchReplacePreview(m, ctx) {
+  const entries = m?.entries || [];
+  const q = (m?.query || '').trim().toLowerCase();
+  const selectedSet = m?.selectedIdx instanceof Set ? m.selectedIdx : new Set();
+  const scope = ctx.scope || 'all';
+  const fields = ctx.fields || { content: true, name: true, keys: true, secKeys: false };
+  const { regex, error } = buildWbBatchMatcher(ctx.findText, ctx.useRegex, ctx.caseSensitive);
+  if (error) return { valid: false, error, matches: [], totalHits: 0 };
+  if (!regex) return { valid: true, error: '', matches: [], totalHits: 0 };
+
+  const matches = [];
+  let totalHits = 0;
+
+  entries.forEach((entry, idx) => {
+    if (scope === 'selected' && !selectedSet.has(idx)) return;
+    if (scope === 'visible' && q) {
+      const hitQ = `#${idx + 1}`.includes(q)
+        || (entry.name || '').toLowerCase().includes(q)
+        || (entry.content || '').toLowerCase().includes(q)
+        || formatKeysInput(entry.strategy?.keys).toLowerCase().includes(q);
+      if (!hitQ) return;
+    }
+
+    const fieldTags = [];
+    let entryHits = 0;
+    let snippet = '';
+
+    if (fields.name && typeof entry.name === 'string') {
+      const r = countAndReplaceText(entry.name, regex, ctx.replaceText, ctx.useRegex);
+      if (r.count > 0) {
+        entryHits += r.count;
+        fieldTags.push(`标题×${r.count}`);
+        if (!snippet) snippet = `${entry.name} → ${r.next}`;
+      }
+    }
+    if (fields.content && typeof entry.content === 'string') {
+      const r = countAndReplaceText(entry.content, regex, ctx.replaceText, ctx.useRegex);
+      if (r.count > 0) {
+        entryHits += r.count;
+        fieldTags.push(`正文×${r.count}`);
+        if (!snippet) {
+          const line = entry.content.split('\n').find((ln) => new RegExp(regex.source, regex.flags.replace('g', '')).test(ln)) || '';
+          snippet = line.trim().slice(0, 80);
+        }
+      }
+    }
+    if (fields.keys && Array.isArray(entry.strategy?.keys)) {
+      let keyHits = 0;
+      entry.strategy.keys.forEach((k) => {
+        if (typeof k === 'string') {
+          keyHits += countAndReplaceText(k, regex, ctx.replaceText, ctx.useRegex).count;
+        }
+      });
+      if (keyHits > 0) {
+        entryHits += keyHits;
+        fieldTags.push(`主关键词×${keyHits}`);
+      }
+    }
+    if (fields.secKeys && Array.isArray(entry.strategy?.keys_secondary?.keys)) {
+      let secHits = 0;
+      entry.strategy.keys_secondary.keys.forEach((k) => {
+        if (typeof k === 'string') {
+          secHits += countAndReplaceText(k, regex, ctx.replaceText, ctx.useRegex).count;
+        }
+      });
+      if (secHits > 0) {
+        entryHits += secHits;
+        fieldTags.push(`次关键词×${secHits}`);
+      }
+    }
+
+    if (entryHits > 0) {
+      if (!ctx.excludedIndices?.has(idx)) totalHits += entryHits;
+      matches.push({ idx, entry, entryHits, fieldTags, snippet });
+    }
+  });
+
+  return { valid: true, error: '', matches, totalHits };
+}
+
 export const worldbooksUiModule = {
   confirmDirty(onProceed) {
     const m = state.modal;
@@ -215,6 +343,7 @@ export const worldbooksUiModule = {
               <button type='button' class='td-btn xs' data-action='wbd-batch-enable' data-val='1' title='开启当前筛选可见条目'>全开</button>
               <button type='button' class='td-btn xs' data-action='wbd-batch-enable' data-val='0' title='关闭当前筛选可见条目'>全关</button>
               <button type='button' class='td-btn xs warn' data-action='wbd-disable-recursion' title='一键禁止全部条目递归'>禁递归</button>
+              <button type='button' class='td-btn xs' data-action='wbd-open-batch-replace' title='批量查找并替换多个条目的名称、正文或关键词'>批量替换</button>
               <button type='button' class='td-btn xs warn' data-action='wbd-open-ai-edit'>${ICONS.sliders} AI 编辑</button>
             </div>
             <div class='td-picker-list td-scroll'>${rows || "<div class='td-group-empty'>暂无匹配的世界书条目</div>"}</div>
@@ -301,6 +430,83 @@ export const worldbooksUiModule = {
         editHistory.stack = [];
         editHistory.index = -1;
       }
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (state.previewCtx?.type === 'wbBatchReplace' && state.modal?.type === 'worldbookDetail') {
+      const ctx = state.previewCtx;
+      const m = state.modal;
+      const preview = computeWbBatchReplacePreview(m, ctx);
+      const selectedCount = m.selectedIdx instanceof Set ? m.selectedIdx.size : 0;
+      const activeMatches = preview.matches.filter((x) => !ctx.excludedIndices.has(x.idx));
+
+      const rowsHtml = !preview.valid
+        ? `<div class='td-attr-warn-banner'>正则表达式语法错误：${escapeHtml(preview.error)}</div>`
+        : (!ctx.findText
+          ? "<div class='td-group-empty'>请输入要查找的文本或正则表达式，即可实时预览命中条目</div>"
+          : (preview.matches.length === 0
+            ? "<div class='td-group-empty'>当前范围内未匹配到包含目标文本的条目</div>"
+            : preview.matches.map((mt) => {
+                const checked = !ctx.excludedIndices.has(mt.idx);
+                return `
+                  <div class='td-picker-row ${checked ? 'checked' : ''}' style='min-height:42px;padding:7px 10px;align-items:flex-start;'>
+                    <div class='td-picker-left' style='align-items:flex-start;'>
+                      <input type='checkbox' class='td-checkbox' data-action='wbr-toggle-entry' data-idx='${mt.idx}' ${checked ? 'checked' : ''} style='margin-top:2px;' />
+                      <div style='min-width:0;flex:1;display:flex;flex-direction:column;gap:3px;'>
+                        <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+                          <span class='td-idx-badge'>#${mt.idx + 1}</span>
+                          <span class='td-item-name' style='font-size:13px;font-weight:700;'>${escapeHtml(mt.entry.name || `条目 #${mt.entry.uid}`)}</span>
+                        </div>
+                        ${mt.snippet ? `<div style='font-size:11.5px;color:var(--td-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(mt.snippet)}</div>` : ''}
+                      </div>
+                    </div>
+                    <div style='display:flex;gap:4px;flex-wrap:wrap;flex-shrink:0;'>
+                      ${mt.fieldTags.map((t) => `<span class='td-mode-tag multi'>${escapeHtml(t)}</span>`).join('')}
+                    </div>
+                  </div>`;
+              }).join('')));
+
+      previewLayerEl.classList.add('is-open');
+      previewLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>批量查找与替换 · ${escapeHtml(m.bookName)}</div>
+            <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body td-picker-body' style='gap:7px;'>
+            <div class='td-form-grid' style='gap:7px;flex-shrink:0;'>
+              <div class='td-field' style='gap:3px;'>
+                <label class='td-label'>查找内容</label>
+                <input class='td-input' id='td-wbr-find' type='text' placeholder='例如：张三' value='${escapeHtml(ctx.findText)}' style='height:34px;font-size:13.5px;' />
+              </div>
+              <div class='td-field' style='gap:3px;'>
+                <label class='td-label'>替换为（留空即删除）</label>
+                <input class='td-input' id='td-wbr-replace' type='text' placeholder='例如：李四' value='${escapeHtml(ctx.replaceText)}' style='height:34px;font-size:13.5px;' />
+              </div>
+            </div>
+            <div class='td-filter-bar'>
+              <button type='button' class='td-chip ${ctx.caseSensitive ? 'active' : ''}' data-action='wbr-toggle-opt' data-opt='caseSensitive'>区分大小写</button>
+              <button type='button' class='td-chip ${ctx.useRegex ? 'active' : ''}' data-action='wbr-toggle-opt' data-opt='useRegex'>正则表达式</button>
+              <button type='button' class='td-chip ${ctx.scope === 'all' ? 'active' : ''}' data-action='wbr-set-scope' data-scope='all'>全部 (${m.entries.length})</button>
+              <button type='button' class='td-chip ${ctx.scope === 'visible' ? 'active' : ''}' data-action='wbr-set-scope' data-scope='visible'>当前可见</button>
+              ${selectedCount > 0 ? `<button type='button' class='td-chip ${ctx.scope === 'selected' ? 'active' : ''}' data-action='wbr-set-scope' data-scope='selected'>已勾选 (${selectedCount})</button>` : ''}
+            </div>
+            <div class='td-filter-bar'>
+              <span class='td-bar-label' style='width:auto;font-size:11.5px;'>替换范围：</span>
+              <button type='button' class='td-chip sm ${ctx.fields.content ? 'active' : ''}' data-action='wbr-toggle-field' data-field='content'>正文</button>
+              <button type='button' class='td-chip sm ${ctx.fields.name ? 'active' : ''}' data-action='wbr-toggle-field' data-field='name'>标题</button>
+              <button type='button' class='td-chip sm ${ctx.fields.keys ? 'active' : ''}' data-action='wbr-toggle-field' data-field='keys'>主关键词</button>
+              <button type='button' class='td-chip sm ${ctx.fields.secKeys ? 'active' : ''}' data-action='wbr-toggle-field' data-field='secKeys'>次关键词</button>
+            </div>
+            <div class='td-picker-list td-scroll' style='border:1px solid var(--td-border);border-radius:10px;padding:6px;'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot'>
+            <span style='margin-right:auto;font-size:12px;color:var(--td-text-muted);'>将替换 ${activeMatches.length} 个条目（共 ${preview.totalHits} 处）</span>
+            <button type='button' class='td-btn' data-action='close-preview'>取消</button>
+            <button type='button' class='td-btn primary' data-action='wbd-exec-batch-replace' ${!preview.valid || activeMatches.length === 0 ? 'disabled' : ''}>${ICONS.check} 执行替换 (${activeMatches.length})</button>
+          </div>
+        </div>`;
       uiCtx.syncOverlayBounds();
       return true;
     }
@@ -574,6 +780,102 @@ export const worldbooksUiModule = {
       });
       return true;
     }
+    if (action === 'wbd-open-batch-replace' && state.modal?.type === 'worldbookDetail') {
+      const m = state.modal;
+      state.previewKey = null; state.snapshotDetailId = null;
+      state.previewCtx = {
+        type: 'wbBatchReplace',
+        findText: '',
+        replaceText: '',
+        useRegex: false,
+        caseSensitive: true,
+        scope: (m.batchMode && m.selectedIdx?.size > 0) ? 'selected' : ((m.query || '').trim() ? 'visible' : 'all'),
+        fields: { content: true, name: true, keys: true, secKeys: false },
+        excludedIndices: new Set(),
+      };
+      uiCtx.renderPreviewModal();
+      return true;
+    }
+    if (state.previewCtx?.type === 'wbBatchReplace' && state.modal?.type === 'worldbookDetail') {
+      const ctx = state.previewCtx;
+      if (action === 'wbr-toggle-opt') {
+        const opt = actionEl.getAttribute('data-opt');
+        if (opt === 'useRegex' || opt === 'caseSensitive') {
+          ctx[opt] = !ctx[opt];
+          uiCtx.renderPreviewModal();
+        }
+        return true;
+      }
+      if (action === 'wbr-set-scope') {
+        ctx.scope = actionEl.getAttribute('data-scope') || 'all';
+        ctx.excludedIndices.clear();
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'wbr-toggle-field') {
+        const f = actionEl.getAttribute('data-field');
+        if (f && Object.prototype.hasOwnProperty.call(ctx.fields, f)) {
+          ctx.fields[f] = !ctx.fields[f];
+          uiCtx.renderPreviewModal();
+        }
+        return true;
+      }
+      if (action === 'wbr-toggle-entry') {
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        if (ctx.excludedIndices.has(idx)) ctx.excludedIndices.delete(idx);
+        else ctx.excludedIndices.add(idx);
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'wbd-exec-batch-replace') {
+        const preview = computeWbBatchReplacePreview(state.modal, ctx);
+        if (!preview.valid) { notify('warning', preview.error || '正则表达式无效'); return true; }
+        const { regex } = buildWbBatchMatcher(ctx.findText, ctx.useRegex, ctx.caseSensitive);
+        if (!regex) return true;
+        const activeMatches = preview.matches.filter((mt) => !ctx.excludedIndices.has(mt.idx));
+        if (activeMatches.length === 0) { notify('info', '没有可替换的条目'); return true; }
+
+        let changedEntries = 0;
+        let replacedHits = 0;
+        activeMatches.forEach(({ idx }) => {
+          const entry = state.modal.entries[idx];
+          if (!entry) return;
+          let entryChanged = false;
+          if (ctx.fields.name && typeof entry.name === 'string') {
+            const r = countAndReplaceText(entry.name, regex, ctx.replaceText, ctx.useRegex);
+            if (r.count > 0) { entry.name = r.next; replacedHits += r.count; entryChanged = true; }
+          }
+          if (ctx.fields.content && typeof entry.content === 'string') {
+            const r = countAndReplaceText(entry.content, regex, ctx.replaceText, ctx.useRegex);
+            if (r.count > 0) { entry.content = r.next; replacedHits += r.count; entryChanged = true; }
+          }
+          if (ctx.fields.keys && Array.isArray(entry.strategy?.keys)) {
+            entry.strategy.keys = entry.strategy.keys.map((k) => {
+              if (typeof k !== 'string') return k;
+              const r = countAndReplaceText(k, regex, ctx.replaceText, ctx.useRegex);
+              if (r.count > 0) { replacedHits += r.count; entryChanged = true; }
+              return r.next;
+            }).filter((k) => typeof k !== 'string' || k.trim() !== '');
+          }
+          if (ctx.fields.secKeys && Array.isArray(entry.strategy?.keys_secondary?.keys)) {
+            entry.strategy.keys_secondary.keys = entry.strategy.keys_secondary.keys.map((k) => {
+              if (typeof k !== 'string') return k;
+              const r = countAndReplaceText(k, regex, ctx.replaceText, ctx.useRegex);
+              if (r.count > 0) { replacedHits += r.count; entryChanged = true; }
+              return r.next;
+            }).filter((k) => typeof k !== 'string' || k.trim() !== '');
+          }
+          if (entryChanged) changedEntries++;
+        });
+
+        if (changedEntries > 0) state.modal.dirty = true;
+        state.previewCtx = null;
+        uiCtx.renderPreviewModal();
+        uiCtx.renderModal();
+        notify('success', `已批量替换 ${changedEntries} 个条目（共 ${replacedHits} 处），请点击「保存世界书」持久化`);
+        return true;
+      }
+    }
     if (action === 'wbd-open-ai-edit' && state.modal?.type === 'worldbookDetail') {
       state.previewKey = null; state.snapshotDetailId = null;
       state.previewCtx = createAiEditPreviewCtx('wbAiEdit');
@@ -591,6 +893,10 @@ export const worldbooksUiModule = {
     if (id === 'td-wbm-search' && state.modal?.type === 'worldbookManager') { state.modal.query = target.value; uiCtx.renderModal(); return true; }
     if (id === 'td-wbd-search' && state.modal?.type === 'worldbookDetail') { state.modal.query = target.value; uiCtx.renderModal(); return true; }
     if (id === 'td-wbd-jump-idx' && state.modal?.type === 'worldbookDetail') { state.modal.jumpVal = target.value; return true; }
+    if (state.previewCtx?.type === 'wbBatchReplace') {
+      if (id === 'td-wbr-find') { state.previewCtx.findText = target.value; uiCtx.renderPreviewModal(); return true; }
+      if (id === 'td-wbr-replace') { state.previewCtx.replaceText = target.value; uiCtx.renderPreviewModal(); return true; }
+    }
     return false;
   },
 

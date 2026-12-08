@@ -169,9 +169,17 @@ export async function fetchModelsForApiTarget(apiValue) {
   } else {
     const cc = st?.chatCompletionSettings;
     const src = cc?.chat_completion_source || '';
+    const activePx = !cc?.reverse_proxy && cc?.proxy_preset && cc.proxy_preset.toLowerCase() !== 'none'
+      ? proxies.find((p) => p.name === cc.proxy_preset)
+      : null;
     if (cc?.reverse_proxy && hasTH('getModelList')) {
       try {
         addModels(await callTH('getModelList', { apiurl: cc.reverse_proxy, key: cc.proxy_password || '' }));
+        fetchedRemote = true;
+      } catch (e) { lastErr = e; }
+    } else if (activePx?.url && hasTH('getModelList')) {
+      try {
+        addModels(await callTH('getModelList', { apiurl: activePx.url, key: activePx.password || '' }));
         fetchedRemote = true;
       } catch (e) { lastErr = e; }
     } else if (src === 'custom' && cc?.custom_url && hasTH('getModelList')) {

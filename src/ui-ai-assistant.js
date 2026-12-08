@@ -6,7 +6,7 @@ import { state, saveStore } from './store.js';
 import { PRESET_SYSTEM_IDS, buildNewPromptEntry, buildDefaultPresetRegex } from './preset-manager.js';
 import { buildDefaultWorldbookEntry } from './worldbook-manager.js';
 import {
-  runAiPresetEdit, runAiWorldbookEdit, stopAiGenerationRequest,
+  fetchModelsForApiTarget, runAiPresetEdit, runAiWorldbookEdit, stopAiGenerationRequest,
 } from './ai-preset-edit.js';
 import { ICONS, uiCtx, openConfirm } from './ui-common.js';
 import {
@@ -430,6 +430,16 @@ function renderSharedAiApiFieldsHtml() {
   let curModel = '';
   try { curModel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
 
+  const fetched = Array.isArray(state.aiFetchedModels) ? state.aiFetchedModels.slice() : [];
+  if (curModel && !fetched.includes(curModel)) fetched.unshift(curModel);
+  if (cfg.model && !fetched.includes(cfg.model)) fetched.unshift(cfg.model);
+  const fetching = !!state.aiFetchingModels;
+
+  const modelOpts = [
+    `<option value=''>${escapeHtml(curModel ? `跟随酒馆 (${curModel})` : '跟随酒馆当前模型')}</option>`,
+    ...fetched.map((m) => `<option value='${escapeHtml(m)}' ${m === cfg.model ? 'selected' : ''}>${escapeHtml(m)}</option>`),
+  ].join('');
+
   const jbOpts = [
     `<option value=''>（不使用破甲预设）</option>`,
     ...presetList.map((pn) => `<option value='${escapeHtml(pn)}' ${pn === cfg.jailbreakPreset ? 'selected' : ''}>${escapeHtml(pn)}</option>`),
@@ -443,7 +453,10 @@ function renderSharedAiApiFieldsHtml() {
       </div>
       <div class='td-field'>
         <span class='td-label' style='font-size:11.5px;'>模型名</span>
-        <div class='td-input' style='height:34px;display:flex;align-items:center;font-size:12.5px;color:var(--td-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(curModel || '跟随酒馆当前模型')}'>${escapeHtml(curModel ? `跟随酒馆 (${curModel})` : '跟随酒馆当前模型')}</div>
+        <div style='display:flex;gap:5px;align-items:center;'>
+          <select class='td-select' id='td-ai-model-select' style='flex:1;min-width:0;height:34px;font-size:12.5px;'>${modelOpts}</select>
+          <button type='button' class='td-btn sm' data-action='ai-fetch-models' style='height:34px;flex-shrink:0;' ${fetching ? 'disabled' : ''}>${fetching ? '拉取中...' : '拉取'}</button>
+        </div>
       </div>
     </div>
     <div class='td-field'>
@@ -455,7 +468,8 @@ function renderSharedAiApiFieldsHtml() {
 export function saveSharedAiApiFieldsFromPreview(previewLayerEl) {
   const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
   cfg.proxyPreset = '';
-  cfg.model = '';
+  const modelEl = previewLayerEl?.querySelector('#td-ai-model-select');
+  if (modelEl) cfg.model = modelEl.value;
   const jbEl = previewLayerEl?.querySelector('#td-ai-jailbreak-preset');
   if (jbEl) cfg.jailbreakPreset = jbEl.value;
   saveStore(state.store);
@@ -488,8 +502,10 @@ export function syncAiPreviewDraftInputs(previewLayerEl) {
 
 function getSharedAiSummaryText() {
   const cfg = state.store.settings.aiEditConfig || { proxyPreset: '', jailbreakPreset: '', model: '' };
-  let modelLabel = '';
-  try { modelLabel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
+  let modelLabel = String(cfg.model || '').trim();
+  if (!modelLabel) {
+    try { modelLabel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
+  }
   if (!modelLabel) modelLabel = '当前模型';
   const jbName = String(cfg.jailbreakPreset || '').trim();
   return jbName ? `跟随酒馆 · ${modelLabel} · ${jbName}` : `跟随酒馆 · ${modelLabel}`;
@@ -1120,6 +1136,31 @@ export const aiAssistantUiModule = {
       uiCtx.renderPreviewModal();
       return true;
     }
+    if (action === 'ai-fetch-models' && state.previewCtx) {
+      saveSharedAiApiFieldsFromPreview(previewLayerEl);
+      syncAiPreviewDraftInputs(previewLayerEl);
+      if (state.aiFetchingModels) return true;
+      state.aiFetchingModels = true;
+      uiCtx.renderPreviewModal();
+      fetchModelsForApiTarget('')
+        .then(({ models, fetchedRemote }) => {
+          state.aiFetchingModels = false;
+          state.aiFetchedModels = Array.isArray(models) ? models : [];
+          if (state.panelOpen && state.previewCtx) uiCtx.renderPreviewModal();
+          if (state.aiFetchedModels.length > 0) {
+            notify('success', `已${fetchedRemote ? '拉取' : '读取'} ${state.aiFetchedModels.length} 个可用模型`);
+          } else {
+            notify('warning', '当前连接下未获取到可用模型列表');
+          }
+        })
+        .catch((err) => {
+          state.aiFetchingModels = false;
+          if (state.panelOpen && state.previewCtx) uiCtx.renderPreviewModal();
+          logWarn('拉取当前连接模型列表失败', err);
+          notify('error', `拉取模型失败: ${err?.message || err}`);
+        });
+      return true;
+    }
 
     if (action === 'ai-toggle-tpl-box' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
       syncAiPreviewDraftInputs(previewLayerEl);
@@ -1695,9 +1736,16 @@ export const aiAssistantUiModule = {
     if (handleAiRefChange(target, { syncDraftInputs: syncAiPreviewDraftInputs })) {
       return true;
     }
-    if (id === 'td-ai-jailbreak-preset') {
-      saveSharedAiApiFieldsFromPreview(uiCtx.getPreviewLayer());
-      syncAiPreviewDraftInputs(uiCtx.getPreviewLayer());
+    if (id === 'td-ai-jailbreak-preset' || id === 'td-ai-model-select') {
+      const previewLayerEl = uiCtx.getPreviewLayer();
+      saveSharedAiApiFieldsFromPreview(previewLayerEl);
+      syncAiPreviewDraftInputs(previewLayerEl);
+      const sumEl = previewLayerEl?.querySelector('.td-ai-compact-summary');
+      if (sumEl) {
+        const sumTxt = `API：${getSharedAiSummaryText()}`;
+        sumEl.textContent = sumTxt;
+        sumEl.title = getSharedAiSummaryText();
+      }
       return true;
     }
     return false;
