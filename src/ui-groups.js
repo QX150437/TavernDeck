@@ -15,7 +15,7 @@ import {
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail } from './preset-manager.js';
-import { ICONS, uiCtx, openConfirm, readPreviewSnapshot } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
 const FILTER_LABELS = { all: '全部', enabled: '已启用', disabled: '未启用', selected: '已勾选' };
@@ -82,7 +82,7 @@ export function renderGroupItemsListHtml(group) {
     const inlineOps = [
       (!foldBadge || isOtherPreset) ? `<span class='td-src-badge'>${escapeHtml(typeBadge)}</span>` : '',
       !foldPreview && !unavailable ? `<button class='td-icon-btn' data-action='preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='预览与编辑'>${ICONS.eye}</button>` : '',
-      !foldRemove ? `<button class='td-icon-btn danger' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='从分组移除'>${ICONS.close}</button>` : '',
+      !foldRemove ? `<button class='td-icon-btn danger' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='从分组移除'>${ICONS.minusCircle}</button>` : '',
       controlBtn,
       hasAnyFolded ? `<button class='td-icon-btn ${drawerOpen ? 'is-active' : ''}' data-action='toggle-item-drawer' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='更多操作'>${ICONS.more}</button>` : '',
     ].join('');
@@ -92,7 +92,7 @@ export function renderGroupItemsListHtml(group) {
         <div class='td-item-drawer'>
           ${foldBadge && !isOtherPreset ? `<span class='td-src-badge'>类型: ${escapeHtml(typeBadge)}</span>` : ''}
           ${foldPreview && !unavailable ? `<button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.eye} 预览与编辑</button>` : ''}
-          ${foldRemove ? `<button class='td-group-menu-btn danger' style='flex:0 1 auto;' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.close} 移除</button>` : ''}
+          ${foldRemove ? `<button class='td-group-menu-btn danger' style='flex:0 1 auto;' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.minusCircle} 移出</button>` : ''}
         </div>`
       : '';
 
@@ -549,13 +549,13 @@ export const groupsUiModule = {
 
     if (action === 'new-group') { state.modal = { type: 'groupForm', groupId: null, parentId: null, name: '', mode: 'multi', memoryToggle: false, exclusiveChildren: false }; uiCtx.renderModal(); return true; }
     if (action === 'new-subgroup') {
-      e.stopPropagation(); state.activeGroupMenuId = null;
+      e.stopPropagation();
       const found = findGroupNode(getActiveScheme().groups, groupId); if (!found) return true;
       state.modal = { type: 'groupForm', groupId: null, parentId: found.group.id, parentName: found.group.name, name: '', mode: 'multi', memoryToggle: false, exclusiveChildren: false }; uiCtx.renderModal();
       return true;
     }
     if (action === 'edit-group') {
-      e.stopPropagation(); state.activeGroupMenuId = null;
+      e.stopPropagation();
       const found = findGroupNode(getActiveScheme().groups, groupId); if (!found) return true;
       state.modal = {
         type: 'groupForm',
@@ -570,12 +570,12 @@ export const groupsUiModule = {
       return true;
     }
     if (action === 'delete-group') {
-      e.stopPropagation(); state.activeGroupMenuId = null;
+      e.stopPropagation();
       const found = findGroupNode(getActiveScheme().groups, groupId); if (!found) return true;
       openConfirm({
         title: `管理分组 · ${found.group.name}`, message: '你可以选择仅「清空分组」（保留该分组结构，清空其内部条目和子分组），或「确认删除」该分组。', confirmText: '确认删除',
         extraButton: { text: '清空分组', className: 'warn', onClick: () => { clearGroupContents(groupId); uiCtx.renderMain(); } },
-        onConfirm: () => { deleteGroup(groupId); uiCtx.renderMain(); },
+        onConfirm: () => { if (state.activeGroupMenuId === groupId) state.activeGroupMenuId = null; deleteGroup(groupId); uiCtx.renderMain(); },
       });
       return true;
     }
@@ -592,12 +592,16 @@ export const groupsUiModule = {
     }
     if (action === 'toggle-multi-group') { e.stopPropagation(); const task = toggleMultiGroupAll(groupId); uiCtx.syncEntryStatesUI(); task.then(() => uiCtx.syncEntryStatesUI()); return true; }
     if (action === 'open-picker') {
-      e.stopPropagation(); state.activeGroupMenuId = null;
+      e.stopPropagation();
       const found = findGroupNode(getActiveScheme().groups, groupId); if (!found) return true;
-      const g = found.group, selectedMap = new Map();
-      (g.items || []).forEach((it) => { const cloned = cloneItemRef(it); if (cloned) selectedMap.set(cloned.key, cloned); });
-      state.modal = { type: 'picker', groupId: g.id, source: 'preset', selectedMap, query: '', filter: 'all', selectMode: 'single', rangeAnchorKey: null, rangeAction: true, controlsOpen: false };
-      uiCtx.renderModal(); refreshAllCatalogs().then(() => { if (state.modal?.type === 'picker') updatePickerList(); });
+      const g = found.group;
+      withBtnLoading(actionEl, () => {
+        const selectedMap = new Map();
+        (g.items || []).forEach((it) => { const cloned = cloneItemRef(it); if (cloned) selectedMap.set(cloned.key, cloned); });
+        state.modal = { type: 'picker', groupId: g.id, source: 'preset', selectedMap, query: '', filter: 'all', selectMode: 'single', rangeAnchorKey: null, rangeAction: true, controlsOpen: false };
+        uiCtx.renderModal();
+        return refreshAllCatalogs().then(() => { if (state.modal?.type === 'picker') updatePickerList(); });
+      }, '加载中...');
       return true;
     }
     if (action === 'toggle-entry') { e.stopPropagation(); const task = toggleEntryInGroup(groupId, itemKey); uiCtx.syncEntryStatesUI(); task.then(() => uiCtx.syncEntryStatesUI()); return true; }
@@ -664,7 +668,7 @@ export const groupsUiModule = {
         details: changeDetails,
         confirmText: '确认保存',
         confirmClass: 'primary',
-        onConfirm: () => saveEditedEntry(targetKey, fields).then((ok) => { if (ok) { uiCtx.renderMain(); uiCtx.renderPreviewModal(); if (state.modal?.type === 'picker') updatePickerList(); } }),
+        onConfirm: () => withBtnLoading(actionEl, () => saveEditedEntry(targetKey, fields).then((ok) => { if (ok) { uiCtx.renderMain(); uiCtx.renderPreviewModal(); if (state.modal?.type === 'picker') updatePickerList(); } }), '保存中...'),
       });
       return true;
     }
@@ -705,11 +709,11 @@ export const groupsUiModule = {
     if (action === 'toggle-picker-select-mode' && state.modal?.type === 'picker') { state.modal.selectMode = state.modal.selectMode === 'range' ? 'single' : 'range'; state.modal.rangeAnchorKey = null; updatePickerList(); return true; }
     if (action === 'set-picker-source' && state.modal?.type === 'picker') {
       const nextSrc = actionEl.getAttribute('data-source') || 'preset'; state.modal.source = nextSrc; state.modal.rangeAnchorKey = null;
-      if (nextSrc === 'worldbook' && state.catalog.worldbook.groups.length === 0) { updatePickerList(); refreshWorldbookCatalog(false).then(() => { if (state.modal?.type === 'picker') updatePickerList(); }); }
+      if (nextSrc === 'worldbook' && state.catalog.worldbook.groups.length === 0) { updatePickerList(); withBtnLoading(actionEl, () => refreshWorldbookCatalog(false).then(() => { if (state.modal?.type === 'picker') updatePickerList(); })); }
       else updatePickerList();
       return true;
     }
-    if (action === 'load-all-worldbooks' && state.modal?.type === 'picker') { refreshWorldbookCatalog(true).then(() => { if (state.modal?.type === 'picker') updatePickerList(); }); return true; }
+    if (action === 'load-all-worldbooks' && state.modal?.type === 'picker') { withBtnLoading(actionEl, () => refreshWorldbookCatalog(true).then(() => { if (state.modal?.type === 'picker') updatePickerList(); }), '加载中...'); return true; }
     if (action === 'toggle-pick' && state.modal?.type === 'picker') {
       const m = state.modal, item = state.catalog.byKey.get(itemKey); if (!item) return true;
       const map = m.selectedMap;

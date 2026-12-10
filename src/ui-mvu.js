@@ -10,7 +10,7 @@ import {
   syncAiPreviewDraftInputs, setAiRunBtnLoading,
 } from './ui-ai-assistant.js';
 import {
-  ICONS, uiCtx, editHistory, readPreviewSnapshot,
+  ICONS, uiCtx, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 
@@ -751,17 +751,19 @@ export const mvuUiModule = {
     const previewLayerEl = uiCtx.getPreviewLayer();
 
     if (action === 'open-mvu-viewer') {
-      const charName = hasTH('getCurrentCharacterName') ? (callTH('getCurrentCharacterName') || '') : '';
-      const hasStarred = getMvuStarredList(getMvuChatKey(charName)).length > 0;
-      state.modal = {
-        type: 'mvuViewer',
-        floor: 'latest',
-        onlyStatData: true,
-        viewMode: hasStarred ? 'starred' : 'all',
-        query: '',
-        collapsed: new Set(),
-      };
-      uiCtx.renderModal();
+      withBtnLoading(actionEl, () => {
+        const charName = hasTH('getCurrentCharacterName') ? (callTH('getCurrentCharacterName') || '') : '';
+        const hasStarred = getMvuStarredList(getMvuChatKey(charName)).length > 0;
+        state.modal = {
+          type: 'mvuViewer',
+          floor: 'latest',
+          onlyStatData: true,
+          viewMode: hasStarred ? 'starred' : 'all',
+          query: '',
+          collapsed: new Set(),
+        };
+        uiCtx.renderModal();
+      }, '加载中...');
       return true;
     }
     if (action === 'mvu-set-view' && state.modal?.type === 'mvuViewer') {
@@ -790,13 +792,18 @@ export const mvuUiModule = {
       notify('info', starred ? '已加精到本聊天重点关注' : '已取消加精');
       return true;
     }
-    if (action === 'mvu-refresh' && state.modal?.type === 'mvuViewer') { uiCtx.renderModal(); notify('success', '已刷新 MVU 楼层变量'); return true; }
+    if (action === 'mvu-refresh' && state.modal?.type === 'mvuViewer') {
+      withBtnLoading(actionEl, () => { uiCtx.renderModal(); notify('success', '已刷新 MVU 楼层变量'); });
+      return true;
+    }
     if (action === 'mvu-toggle-only-stat' && state.modal?.type === 'mvuViewer') { state.modal.onlyStatData = !state.modal.onlyStatData; state.modal.collapsed = new Set(); uiCtx.renderModal(); return true; }
     if (action === 'mvu-floor-step' && state.modal?.type === 'mvuViewer') {
-      const step = actionEl.getAttribute('data-step'), maxId = Math.max(0, state.modal._lastMsgId ?? 0);
-      if (step === 'latest') state.modal.floor = 'latest';
-      else state.modal.floor = Math.max(0, Math.min(maxId, (state.modal._resolvedFloor ?? maxId) + Number(step)));
-      uiCtx.renderModal();
+      withBtnLoading(actionEl, () => {
+        const step = actionEl.getAttribute('data-step'), maxId = Math.max(0, state.modal._lastMsgId ?? 0);
+        if (step === 'latest') state.modal.floor = 'latest';
+        else state.modal.floor = Math.max(0, Math.min(maxId, (state.modal._resolvedFloor ?? maxId) + Number(step)));
+        uiCtx.renderModal();
+      });
       return true;
     }
     if (action === 'mvu-toggle-expand-all' && state.modal?.type === 'mvuViewer') {
@@ -882,10 +889,10 @@ export const mvuUiModule = {
         notify('error', err.message || '写入路径失败');
         return true;
       }
-      saveFloorMvuData(c.floorId, nextData).then(() => {
+      withBtnLoading(actionEl, () => saveFloorMvuData(c.floorId, nextData).then(() => {
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
         notify('success', `已更新楼层 #${c.floorId} 变量「${c.displayPath}」`);
-      }).catch((err) => { logError('写入 MVU 变量失败', err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError('写入 MVU 变量失败', err); notify('error', err.message || String(err)); }), '写回中...');
       return true;
     }
     if (action === 'mvu-open-json-edit' && state.modal?.type === 'mvuViewer') {
@@ -923,10 +930,10 @@ export const mvuUiModule = {
       } else {
         nextData = parsed;
       }
-      saveFloorMvuData(c.floorId, nextData).then(() => {
+      withBtnLoading(actionEl, () => saveFloorMvuData(c.floorId, nextData).then(() => {
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
         notify('success', `已保存 JSON 到楼层 #${c.floorId}`);
-      }).catch((err) => { logError('保存 MVU JSON 失败', err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError('保存 MVU JSON 失败', err); notify('error', err.message || String(err)); }), '写回中...');
       return true;
     }
     if (action === 'mvu-open-cmd-edit' && state.modal?.type === 'mvuViewer') {
@@ -954,11 +961,11 @@ export const mvuUiModule = {
     if (action === 'mvu-cmd-preview' && state.previewCtx?.type === 'mvuCmdEdit' && state.modal?.type === 'mvuViewer') {
       const c = state.previewCtx;
       c.cmdText = previewLayerEl?.querySelector('#td-mvu-cmd-text')?.value || '';
-      parseMvuCommandsPreview(c.cmdText, state.modal._rawData).then(({ nextData, diffLines }) => {
+      withBtnLoading(actionEl, () => parseMvuCommandsPreview(c.cmdText, state.modal._rawData).then(({ nextData, diffLines }) => {
         c.previewData = nextData; c.diffLines = diffLines; c.previewedText = c.cmdText;
         uiCtx.renderPreviewModal();
         notify('success', '解析成功，请确认下方变更对比');
-      }).catch((err) => { logWarn('解析 MVU 命令失败', err); notify('warning', err.message || String(err)); });
+      }).catch((err) => { logWarn('解析 MVU 命令失败', err); notify('warning', err.message || String(err)); }), '解析中...');
       return true;
     }
     if (action === 'mvu-cmd-apply' && state.previewCtx?.type === 'mvuCmdEdit' && state.modal?.type === 'mvuViewer') {
@@ -967,10 +974,10 @@ export const mvuUiModule = {
       const ensureParsed = (c.previewData && c.previewedText === c.cmdText)
         ? Promise.resolve(c.previewData)
         : parseMvuCommandsPreview(c.cmdText, state.modal._rawData).then((r) => r.nextData);
-      ensureParsed.then((nextData) => saveFloorMvuData(c.floorId, nextData)).then(() => {
+      withBtnLoading(actionEl, () => ensureParsed.then((nextData) => saveFloorMvuData(c.floorId, nextData)).then(() => {
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
         notify('success', `已执行命令并更新楼层 #${c.floorId}`);
-      }).catch((err) => { logError('执行 MVU 命令失败', err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError('执行 MVU 命令失败', err); notify('error', err.message || String(err)); }), '写回中...');
       return true;
     }
     if (action === 'mvu-open-ai-update' && state.modal?.type === 'mvuViewer') {
@@ -1157,7 +1164,7 @@ export const mvuUiModule = {
     if (action === 'mvu-ai-reparse' && state.previewCtx?.type === 'mvuAiUpdate') {
       const ai = state.previewCtx;
       ai.replyText = previewLayerEl?.querySelector('#td-mvu-ai-reply')?.value ?? ai.replyText;
-      parseMvuCommandsPreview(ai.replyText, ai._baseData).then(({ nextData, diffLines }) => {
+      withBtnLoading(actionEl, () => parseMvuCommandsPreview(ai.replyText, ai._baseData).then(({ nextData, diffLines }) => {
         ai.previewData = nextData; ai.diffLines = diffLines; ai.parseError = '';
         uiCtx.renderPreviewModal();
         notify('success', '重新解析成功');
@@ -1165,7 +1172,7 @@ export const mvuUiModule = {
         ai.previewData = null; ai.diffLines = null; ai.parseError = err.message || String(err);
         uiCtx.renderPreviewModal();
         notify('warning', err.message || String(err));
-      });
+      }), '解析中...');
       return true;
     }
     if (action === 'mvu-ai-back' && state.previewCtx?.type === 'mvuAiUpdate') {
@@ -1186,11 +1193,11 @@ export const mvuUiModule = {
       const ensureParsed = (ai.previewData && latestReply === ai.replyText)
         ? Promise.resolve(ai.previewData)
         : parseMvuCommandsPreview(latestReply, ai._baseData).then((r) => r.nextData);
-      ensureParsed.then((nextData) => saveFloorMvuData(ai.targetFloor, nextData)).then(() => {
+      withBtnLoading(actionEl, () => ensureParsed.then((nextData) => saveFloorMvuData(ai.targetFloor, nextData)).then(() => {
         state.modal.floor = ai.targetFloor;
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
         notify('success', `已将 AI 变量更新写回楼层 #${ai.targetFloor}`);
-      }).catch((err) => { logError('写回 AI MVU 更新失败', err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError('写回 AI MVU 更新失败', err); notify('error', err.message || String(err)); }), '写回中...');
       return true;
     }
 

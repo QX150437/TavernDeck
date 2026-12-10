@@ -16,7 +16,7 @@ import {
 } from './merge-ui.js';
 import {
   ICONS, ORB_STYLE_OPTIONS, editHistory, setUiContext,
-  getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, openConfirm,
+  getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, openConfirm, withBtnLoading,
   applyPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot, scheduleEditSnapshot,
 } from './ui-common.js';
 import { handleQuickInsertClick } from './ui-snippets.js';
@@ -753,13 +753,13 @@ function handleRootClick(e) {
     return;
   }
   if (action === 'refresh') {
-    refreshAllCatalogs().then(() => {
+    withBtnLoading(actionEl, () => refreshAllCatalogs().then(() => {
       renderMain(); renderOrb(); syncTopBarUI();
       if (state.modal?.type === 'picker') updatePickerList();
       if (state.modal?.type === 'snapshots') updateSnapshotList();
       if (state.previewKey) syncPreviewStatusUi();
       notify('success', '已同步全部条目状态');
-    });
+    }));
     return;
   }
   if (action === 'close-modal') {

@@ -23,7 +23,7 @@ import {
   handleMergeUiClick, handleMergeUiInput,
 } from './merge-ui.js';
 import {
-  ICONS, uiCtx, openConfirm, editHistory, readPreviewSnapshot,
+  ICONS, uiCtx, openConfirm, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 
@@ -88,9 +88,9 @@ function getDualPaneEntriesHtml(session, side) {
           ${isPairPicked ? "<span class='td-mode-tag single'>已选</span>" : ''}
         </div>
         <div class='td-dual-row-ops'>
-          <button type='button' class='td-btn sm' data-action='dual-edit-entry' data-side='${side}' data-key='${escapeHtml(item._key)}'>编辑</button>
-          <button type='button' class='td-btn sm' data-action='dual-migrate-one' data-side='${side}' data-key='${escapeHtml(item._key)}'>迁移</button>
-          ${!(isPreset && PRESET_SYSTEM_IDS.has(d.id)) ? `<button type='button' class='td-btn sm danger' data-action='dual-delete-one' data-side='${side}' data-key='${escapeHtml(item._key)}'>删除</button>` : ''}
+          <button type='button' class='td-btn sm icon-only' data-action='dual-edit-entry' data-side='${side}' data-key='${escapeHtml(item._key)}' title='编辑条目'>${ICONS.edit}</button>
+          <button type='button' class='td-btn sm icon-only' data-action='dual-migrate-one' data-side='${side}' data-key='${escapeHtml(item._key)}' title='迁移条目'>${ICONS.arrowRightLeft}</button>
+          ${!(isPreset && PRESET_SYSTEM_IDS.has(d.id)) ? `<button type='button' class='td-btn sm icon-only danger' data-action='dual-delete-one' data-side='${side}' data-key='${escapeHtml(item._key)}' title='删除条目'>${ICONS.trash}</button>` : ''}
         </div>
       </div>`;
   }).join('');
@@ -581,54 +581,56 @@ export const mergePanelUiModule = {
     if (action === 'open-preset-merge') { state.modal = { type: 'presetMergeSelect', sourceName: '', baseName: '' }; uiCtx.renderModal(); return true; }
     if (action === 'resume-preset-merge' && state.mergeDrafts?.preset) {
       const rawDraft = state.mergeDrafts.preset;
-      try {
-        const session = hydratePresetMergeDraft(rawDraft);
-        if (rawDraft.v !== 2 && rawDraft.v !== 3) saveMergeDraft('preset', session);
-        state.modal = { type: 'presetMerge', session };
-        uiCtx.renderModal();
-        if (session._pendingCustom) {
-          const pc = session._pendingCustom;
-          if (session.v === 3) {
-            const sItem = pc.srcRef ? session.sourceEntries.find((x) => x.origRef === pc.srcRef) : null;
-            const bItem = pc.targetKey ? session.baseEntries.find((x) => x._key === pc.targetKey) : null;
-            state.previewKey = null; state.snapshotDetailId = null;
-            state.previewCtx = {
-              type: 'mergeCustom',
-              isDualV3: true,
-              targetSide: pc.targetSide || 'base',
-              targetKey: pc.targetKey || null,
-              srcKey: sItem?._key || null,
-              baseKey: bItem?._key || null,
-              srcRef: pc.srcRef || null,
-              baseRef: pc.baseRef || null,
-              entry: {
-                key: bItem?._key || sItem?._key || 'draft',
-                id: bItem?.data?.id || sItem?.data?.id || '',
-                name: pc.entryName || bItem?.data?.name || sItem?.data?.name || '条目',
-                oldPrompt: sItem ? JSON.parse(JSON.stringify(sItem.data)) : null,
-                newPrompt: bItem ? JSON.parse(JSON.stringify(bItem.data)) : null,
-                customPrompt: null,
-              },
-              contentOnly: !!pc.contentOnly,
-              syncScroll: false,
-              edited: true,
-              draft: JSON.parse(JSON.stringify(pc.draft)),
-            };
-            uiCtx.renderPreviewModal();
-          } else {
-            const entry = session.entries.find((x) => x.key === pc.entryKey);
-            if (entry) {
+      withBtnLoading(actionEl, () => {
+        try {
+          const session = hydratePresetMergeDraft(rawDraft);
+          if (rawDraft.v !== 2 && rawDraft.v !== 3) saveMergeDraft('preset', session);
+          state.modal = { type: 'presetMerge', session };
+          uiCtx.renderModal();
+          if (session._pendingCustom) {
+            const pc = session._pendingCustom;
+            if (session.v === 3) {
+              const sItem = pc.srcRef ? session.sourceEntries.find((x) => x.origRef === pc.srcRef) : null;
+              const bItem = pc.targetKey ? session.baseEntries.find((x) => x._key === pc.targetKey) : null;
               state.previewKey = null; state.snapshotDetailId = null;
-              state.previewCtx = { type: 'mergeCustom', entry, contentOnly: !!pc.contentOnly, syncScroll: false, edited: true, draft: JSON.parse(JSON.stringify(pc.draft)) };
+              state.previewCtx = {
+                type: 'mergeCustom',
+                isDualV3: true,
+                targetSide: pc.targetSide || 'base',
+                targetKey: pc.targetKey || null,
+                srcKey: sItem?._key || null,
+                baseKey: bItem?._key || null,
+                srcRef: pc.srcRef || null,
+                baseRef: pc.baseRef || null,
+                entry: {
+                  key: bItem?._key || sItem?._key || 'draft',
+                  id: bItem?.data?.id || sItem?.data?.id || '',
+                  name: pc.entryName || bItem?.data?.name || sItem?.data?.name || '条目',
+                  oldPrompt: sItem ? JSON.parse(JSON.stringify(sItem.data)) : null,
+                  newPrompt: bItem ? JSON.parse(JSON.stringify(bItem.data)) : null,
+                  customPrompt: null,
+                },
+                contentOnly: !!pc.contentOnly,
+                syncScroll: false,
+                edited: true,
+                draft: JSON.parse(JSON.stringify(pc.draft)),
+              };
               uiCtx.renderPreviewModal();
+            } else {
+              const entry = session.entries.find((x) => x.key === pc.entryKey);
+              if (entry) {
+                state.previewKey = null; state.snapshotDetailId = null;
+                state.previewCtx = { type: 'mergeCustom', entry, contentOnly: !!pc.contentOnly, syncScroll: false, edited: true, draft: JSON.parse(JSON.stringify(pc.draft)) };
+                uiCtx.renderPreviewModal();
+              }
             }
           }
+          notify('info', '已恢复上次未完成的预设缝合草稿');
+        } catch (err) {
+          logError('恢复预设缝合草稿失败', err);
+          notify('error', `恢复草稿失败（可能原预设已删除或改名）: ${err.message || err}`);
         }
-        notify('info', '已恢复上次未完成的预设缝合草稿');
-      } catch (err) {
-        logError('恢复预设缝合草稿失败', err);
-        notify('error', `恢复草稿失败（可能原预设已删除或改名）: ${err.message || err}`);
-      }
+      }, '恢复中...');
       return true;
     }
     if (action === 'discard-preset-merge-draft') { clearMergeDraft('preset'); uiCtx.renderModal(); return true; }
@@ -644,15 +646,17 @@ export const mergePanelUiModule = {
       const sourceName = srcSel ? srcSel.value : state.modal.sourceName, baseName = baseSel ? baseSel.value : state.modal.baseName;
       if (!sourceName || !baseName) { notify('warning', '请选择要缝合的两个预设'); return true; }
       if (sourceName === baseName) { notify('warning', '请选择两个不同的预设进行对比缝合'); return true; }
-      try { state.modal = { type: 'presetMerge', session: buildDualPresetSession(sourceName, baseName) }; uiCtx.renderModal(); }
-      catch (err) { logError('读取预设失败', err); notify('error', `读取预设失败: ${err.message || err}`); }
+      withBtnLoading(actionEl, () => {
+        try { state.modal = { type: 'presetMerge', session: buildDualPresetSession(sourceName, baseName) }; uiCtx.renderModal(); }
+        catch (err) { logError('读取预设失败', err); notify('error', `读取预设失败: ${err.message || err}`); }
+      }, '加载中...');
       return true;
     }
 
     if (action === 'open-wb-merge') { state.modal = { type: 'wbMergeSelect', sourceName: '', baseName: '' }; uiCtx.renderModal(); return true; }
     if (action === 'resume-wb-merge' && state.mergeDrafts?.worldbook) {
       const rawDraft = state.mergeDrafts.worldbook;
-      hydrateWbMergeDraft(rawDraft).then((session) => {
+      withBtnLoading(actionEl, () => hydrateWbMergeDraft(rawDraft).then((session) => {
         if (rawDraft.v !== 2 && rawDraft.v !== 3) saveMergeDraft('worldbook', session);
         state.modal = { type: 'wbMerge', session };
         uiCtx.renderModal();
@@ -698,7 +702,7 @@ export const mergePanelUiModule = {
       }).catch((err) => {
         logError('恢复世界书缝合草稿失败', err);
         notify('error', `恢复草稿失败（可能原世界书已删除或改名）: ${err.message || err}`);
-      });
+      }), '恢复中...');
       return true;
     }
     if (action === 'discard-wb-merge-draft') { clearMergeDraft('worldbook'); uiCtx.renderModal(); return true; }
@@ -712,8 +716,8 @@ export const mergePanelUiModule = {
       const sourceName = modalLayerEl?.querySelector('#td-wb-merge-source-select')?.value || state.modal.sourceName;
       const baseName = modalLayerEl?.querySelector('#td-wb-merge-base-select')?.value || state.modal.baseName;
       if (!sourceName || !baseName || sourceName === baseName) { notify('warning', '请选择两本不同的世界书'); return true; }
-      buildDualWorldbookSession(sourceName, baseName).then((session) => { state.modal = { type: 'wbMerge', session }; uiCtx.renderModal(); })
-        .catch((err) => { logError('读取对比世界书失败', err); notify('error', `读取世界书失败: ${err.message || err}`); });
+      withBtnLoading(actionEl, () => buildDualWorldbookSession(sourceName, baseName).then((session) => { state.modal = { type: 'wbMerge', session }; uiCtx.renderModal(); })
+        .catch((err) => { logError('读取对比世界书失败', err); notify('error', `读取世界书失败: ${err.message || err}`); }), '加载中...');
       return true;
     }
 
@@ -929,12 +933,14 @@ export const mergePanelUiModule = {
         return true;
       }
       if (action === 'dual-global-diff') {
-        const diffRes = isPreset ? computePresetGlobalDiff(session) : computeWbGlobalDiff(session);
-        session.diffMarks = diffRes.markByKey;
-        state.previewKey = null; state.snapshotDetailId = null;
-        state.previewCtx = { type: 'mergeGlobalDiff', kind: session.kind, filter: 'diff' };
-        updateDualMergeBody(session.kind);
-        uiCtx.renderPreviewModal();
+        withBtnLoading(actionEl, () => {
+          const diffRes = isPreset ? computePresetGlobalDiff(session) : computeWbGlobalDiff(session);
+          session.diffMarks = diffRes.markByKey;
+          state.previewKey = null; state.snapshotDetailId = null;
+          state.previewCtx = { type: 'mergeGlobalDiff', kind: session.kind, filter: 'diff' };
+          updateDualMergeBody(session.kind);
+          uiCtx.renderPreviewModal();
+        }, '比对中...');
         return true;
       }
       if (action === 'dual-undo') {
@@ -987,10 +993,12 @@ export const mergePanelUiModule = {
       if (action === 'dual-save-source-as') {
         const newName = window.prompt(`请输入 A 侧另存为的新${isPreset ? '预设' : '世界书'}名称：`, `${session.sourceName}-缝合版`);
         if (!newName || !newName.trim()) return true;
-        const p = isPreset ? saveDualPresetSide(session, 'source', 'new', newName.trim()) : saveDualWbSide(session, 'source', 'new', newName.trim());
-        p.then(() => (isPreset ? refreshAllCatalogs() : refreshWorldbookCatalog(false)))
-          .then(() => uiCtx.renderMain())
-          .catch((err) => { logError('另存 A 失败', err); notify('error', err.message || String(err)); });
+        withBtnLoading(actionEl, () => {
+          const p = isPreset ? saveDualPresetSide(session, 'source', 'new', newName.trim()) : saveDualWbSide(session, 'source', 'new', newName.trim());
+          return p.then(() => (isPreset ? refreshAllCatalogs() : refreshWorldbookCatalog(false)))
+            .then(() => uiCtx.renderMain())
+            .catch((err) => { logError('另存 A 失败', err); notify('error', err.message || String(err)); });
+        }, '保存中...');
         return true;
       }
       if (action === 'dual-save-base') {
@@ -1037,13 +1045,15 @@ export const mergePanelUiModule = {
       if (action === 'dual-save-base-as') {
         const newName = window.prompt(`请输入 B 侧另存为的新${isPreset ? '预设' : '世界书'}名称：`, `${session.baseName}-缝合版`);
         if (!newName || !newName.trim()) return true;
-        const p = isPreset ? saveDualPresetSide(session, 'base', 'new', newName.trim()) : saveDualWbSide(session, 'base', 'new', newName.trim());
-        p.then(() => {
-          clearMergeDraft(session.kind);
-          state.modal = null;
-          uiCtx.renderModal();
-          return isPreset ? refreshAllCatalogs() : refreshWorldbookCatalog(false);
-        }).then(() => uiCtx.renderMain()).catch((err) => { logError('另存缝合结果失败', err); notify('error', err.message || String(err)); });
+        withBtnLoading(actionEl, () => {
+          const p = isPreset ? saveDualPresetSide(session, 'base', 'new', newName.trim()) : saveDualWbSide(session, 'base', 'new', newName.trim());
+          return p.then(() => {
+            clearMergeDraft(session.kind);
+            state.modal = null;
+            uiCtx.renderModal();
+            return isPreset ? refreshAllCatalogs() : refreshWorldbookCatalog(false);
+          }).then(() => uiCtx.renderMain()).catch((err) => { logError('另存缝合结果失败', err); notify('error', err.message || String(err)); });
+        }, '保存中...');
         return true;
       }
     }

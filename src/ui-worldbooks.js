@@ -13,7 +13,7 @@ import {
   buildDefaultWorldbookEntry, disableAllRecursionInEntries,
 } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, withBtnLoading, confirmDiscardDirtyModal,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -231,11 +231,11 @@ export const worldbooksUiModule = {
               ${snap.hasCharacter ? `<button class='td-btn sm ${isCharPri ? 'primary' : ''}' data-action='wbm-toggle-char-pri' data-name='${escapeHtml(name)}'>${isCharPri ? '取消主书' : '角色主书'}</button>` : ''}
               ${snap.hasCharacter ? `<button class='td-btn sm ${isCharAdd ? 'primary' : ''}' data-action='wbm-toggle-char-add' data-name='${escapeHtml(name)}'>${isCharAdd ? '移除附加' : '角色附加'}</button>` : ''}
               <button class='td-btn sm ${isChat ? 'warn' : ''}' data-action='wbm-toggle-chat' data-name='${escapeHtml(name)}' ${!snap.inChat ? 'title="需先进入角色卡聊天"' : ''}>${isChat ? '解绑聊天' : '绑定聊天'}</button>
-              <button class='td-btn sm' data-action='wbm-open-detail' data-name='${escapeHtml(name)}'>${ICONS.edit} 条目</button>
-              <button class='td-btn sm' data-action='wbm-duplicate' data-name='${escapeHtml(name)}'>复制</button>
-              <button class='td-btn sm' data-action='wbm-rename' data-name='${escapeHtml(name)}'>重命名</button>
-              <button class='td-btn sm' data-action='wbm-export' data-name='${escapeHtml(name)}'>导出</button>
-              <button class='td-btn sm danger' data-action='wbm-delete' data-name='${escapeHtml(name)}'>删除</button>
+              <button class='td-btn sm' data-action='wbm-open-detail' data-name='${escapeHtml(name)}' title='编辑世界书条目'>${ICONS.list} 条目</button>
+              <button class='td-btn sm icon-only' data-action='wbm-duplicate' data-name='${escapeHtml(name)}' title='复制世界书'>${ICONS.copy}</button>
+              <button class='td-btn sm icon-only' data-action='wbm-rename' data-name='${escapeHtml(name)}' title='重命名世界书'>${ICONS.edit}</button>
+              <button class='td-btn sm icon-only' data-action='wbm-export' data-name='${escapeHtml(name)}' title='导出世界书'>${ICONS.download}</button>
+              <button class='td-btn sm icon-only danger' data-action='wbm-delete' data-name='${escapeHtml(name)}' title='删除世界书'>${ICONS.trash}</button>
             </div>
           </div>`;
       }).join('');
@@ -308,11 +308,11 @@ export const worldbooksUiModule = {
             </div>
             ${keysText ? `<div class='td-mgr-row-sub' style='overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>关键词: ${escapeHtml(keysText)}</div>` : ''}
             <div class='td-mgr-row-actions'>
-              <button class='td-btn sm primary' data-action='wbd-edit-content' data-idx='${idx}'>${ICONS.eye} 编辑内容</button>
-              <button class='td-btn sm' data-action='wbd-edit-entry' data-idx='${idx}'>${ICONS.edit} 完整属性</button>
-              <button class='td-btn sm' data-action='wbd-move-before' data-idx='${idx}'>移动到...</button>
-              <button class='td-btn sm' data-action='wbd-dup-entry' data-idx='${idx}'>复制</button>
-              <button class='td-btn sm danger' data-action='wbd-del-entry' data-idx='${idx}'>删除</button>
+              <button class='td-btn sm primary' data-action='wbd-edit-content' data-idx='${idx}' title='编辑条目正文'>${ICONS.fileText} 内容</button>
+              <button class='td-btn sm icon-only' data-action='wbd-edit-entry' data-idx='${idx}' title='编辑完整属性'>${ICONS.sliders}</button>
+              <button class='td-btn sm icon-only' data-action='wbd-move-before' data-idx='${idx}' title='移动到指定位置'>${ICONS.move}</button>
+              <button class='td-btn sm icon-only' data-action='wbd-dup-entry' data-idx='${idx}' title='复制条目'>${ICONS.copy}</button>
+              <button class='td-btn sm icon-only danger' data-action='wbd-del-entry' data-idx='${idx}' title='删除条目'>${ICONS.trash}</button>
             </div>
           </div>`;
       }).join('');
@@ -342,9 +342,9 @@ export const worldbooksUiModule = {
               ${batchMode ? `<button type='button' class='td-btn xs warn' data-action='wbd-batch-move'>移动所选</button>` : ''}
               <button type='button' class='td-btn xs' data-action='wbd-batch-enable' data-val='1' title='开启当前筛选可见条目'>全开</button>
               <button type='button' class='td-btn xs' data-action='wbd-batch-enable' data-val='0' title='关闭当前筛选可见条目'>全关</button>
-              <button type='button' class='td-btn xs warn' data-action='wbd-disable-recursion' title='一键禁止全部条目递归'>禁递归</button>
-              <button type='button' class='td-btn xs' data-action='wbd-open-batch-replace' title='批量查找并替换多个条目的名称、正文或关键词'>批量替换</button>
-              <button type='button' class='td-btn xs warn' data-action='wbd-open-ai-edit'>${ICONS.sliders} AI 编辑</button>
+              <button type='button' class='td-btn xs warn' data-action='wbd-disable-recursion' title='一键禁止全部条目递归'>${ICONS.ban} 禁递归</button>
+              <button type='button' class='td-btn xs' data-action='wbd-open-batch-replace' title='批量查找并替换多个条目的名称、正文或关键词'>${ICONS.replace} 批量替换</button>
+              <button type='button' class='td-btn xs warn' data-action='wbd-open-ai-edit'>${ICONS.sparkles} AI 编辑</button>
             </div>
             <div class='td-picker-list td-scroll'>${rows || "<div class='td-group-empty'>暂无匹配的世界书条目</div>"}</div>
           </div>
@@ -530,33 +530,36 @@ export const worldbooksUiModule = {
       uiCtx.renderSelectPopup();
       return true;
     }
-    if (action === 'open-worldbook-manager') { state.modal = { type: 'worldbookManager', filter: 'all', query: '' }; uiCtx.renderModal(); return true; }
+    if (action === 'open-worldbook-manager') {
+      withBtnLoading(actionEl, () => { state.modal = { type: 'worldbookManager', filter: 'all', query: '' }; uiCtx.renderModal(); }, '加载中...');
+      return true;
+    }
     if (action === 'wbm-set-filter' && state.modal?.type === 'worldbookManager') { state.modal.filter = actionEl.getAttribute('data-filter') || 'all'; uiCtx.renderModal(); return true; }
-    if (action === 'wbm-toggle-global') { toggleGlobalWorldbook(actionEl.getAttribute('data-name')).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('切换全局世界书失败', err); notify('error', err.message || String(err)); }); return true; }
-    if (action === 'wbm-toggle-char-pri') { toggleCharPrimaryWorldbook(actionEl.getAttribute('data-name')).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('切换角色卡主世界书失败', err); notify('error', err.message || String(err)); }); return true; }
-    if (action === 'wbm-toggle-char-add') { toggleCharAdditionalWorldbook(actionEl.getAttribute('data-name')).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('切换角色卡附加世界书失败', err); notify('error', err.message || String(err)); }); return true; }
+    if (action === 'wbm-toggle-global') { withBtnLoading(actionEl, () => toggleGlobalWorldbook(actionEl.getAttribute('data-name')).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('切换全局世界书失败', err); notify('error', err.message || String(err)); })); return true; }
+    if (action === 'wbm-toggle-char-pri') { withBtnLoading(actionEl, () => toggleCharPrimaryWorldbook(actionEl.getAttribute('data-name')).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('切换角色卡主世界书失败', err); notify('error', err.message || String(err)); })); return true; }
+    if (action === 'wbm-toggle-char-add') { withBtnLoading(actionEl, () => toggleCharAdditionalWorldbook(actionEl.getAttribute('data-name')).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('切换角色卡附加世界书失败', err); notify('error', err.message || String(err)); })); return true; }
     if (action === 'wbm-toggle-chat') {
       const name = actionEl.getAttribute('data-name'), snap = getWorldbookBindingsSnapshot();
-      bindChatWorldbookSafe(snap.chatBook === name ? '' : name).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('绑定/解绑聊天世界书失败', err); notify('error', err.message || String(err)); });
+      withBtnLoading(actionEl, () => bindChatWorldbookSafe(snap.chatBook === name ? '' : name).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('绑定/解绑聊天世界书失败', err); notify('error', err.message || String(err)); }));
       return true;
     }
     if (action === 'wbm-create') {
       const name = window.prompt('请输入新建世界书名称：', ''); if (!name || !name.trim()) return true;
-      createWorldbookSafe(name.trim()).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('新建世界书失败', err); notify('error', err.message || String(err)); });
+      withBtnLoading(actionEl, () => createWorldbookSafe(name.trim()).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('新建世界书失败', err); notify('error', err.message || String(err)); }), '创建中...');
       return true;
     }
     if (action === 'wbm-duplicate') {
       const src = actionEl.getAttribute('data-name'); const name = window.prompt(`复制世界书「${src}」为：`, `${src}-副本`); if (!name || !name.trim()) return true;
-      createWorldbookSafe(name.trim(), src).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制世界书失败', err); notify('error', err.message || String(err)); });
+      withBtnLoading(actionEl, () => createWorldbookSafe(name.trim(), src).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制世界书失败', err); notify('error', err.message || String(err)); }));
       return true;
     }
     if (action === 'wbm-rename') {
       const oldName = actionEl.getAttribute('data-name'); const newName = window.prompt(`重命名世界书「${oldName}」为：`, oldName);
       if (!newName || !newName.trim() || newName.trim() === oldName) return true;
-      renameWorldbookSafe(oldName, newName.trim()).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名世界书失败', err); notify('error', err.message || String(err)); });
+      withBtnLoading(actionEl, () => renameWorldbookSafe(oldName, newName.trim()).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名世界书失败', err); notify('error', err.message || String(err)); }));
       return true;
     }
-    if (action === 'wbm-export') { exportWorldbookFile(actionEl.getAttribute('data-name')).catch((err) => { logError('导出世界书失败', err); notify('error', err.message || String(err)); }); return true; }
+    if (action === 'wbm-export') { withBtnLoading(actionEl, () => exportWorldbookFile(actionEl.getAttribute('data-name')).catch((err) => { logError('导出世界书失败', err); notify('error', err.message || String(err)); })); return true; }
     if (action === 'wbm-delete') {
       const name = actionEl.getAttribute('data-name');
       openConfirm({
@@ -574,11 +577,11 @@ export const worldbooksUiModule = {
             scrollTop: modalLayerEl?.querySelector('.td-picker-list')?.scrollTop || 0,
           }
         : null;
-      callTH('getWorldbook', name).then((entries) => {
+      withBtnLoading(actionEl, () => callTH('getWorldbook', name).then((entries) => {
         const clonedEntries = (entries || []).map(cloneWorldbookEntry);
         state.modal = { type: 'worldbookDetail', bookName: name, entries: clonedEntries, savedSnapshot: serializeWbEntries(clonedEntries), query: '', dirty: false, toolsOpen: false, batchMode: false, selectedIdx: new Set(), prevManagerState };
         uiCtx.renderModal();
-      }).catch((err) => { logError(`读取世界书「${name}」失败`, err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError(`读取世界书「${name}」失败`, err); notify('error', err.message || String(err)); }), '读取中...');
       return true;
     }
     if (action === 'wbd-clear-search' && state.modal?.type === 'worldbookDetail') { state.modal.query = ''; uiCtx.renderModal(); return true; }

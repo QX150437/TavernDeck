@@ -1,7 +1,7 @@
 import { escapeHtml, notify, computeLineDiff, logError } from './utils.js';
 import { state } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
-import { saveInUseToPreset, describePresetChanges } from './preset-merge.js';
+import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import {
   PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS, getPresetSummaryList, getPresetDetail,
   savePresetDetail, createNewPresetSafe, renameSavedPresetSafe, deleteSavedPresetSafe,
@@ -9,7 +9,7 @@ import {
   getPresetRegexes, savePresetRegexes, buildDefaultPresetRegex,
 } from './preset-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, withBtnLoading, confirmDiscardDirtyModal,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -195,13 +195,13 @@ export const presetsUiModule = {
           </div>
           <div class='td-mgr-row-sub'><span>启用 ${p.enabledCount}/${p.promptCount} 条</span>${p.unusedCount > 0 ? `<span>· 未添加池 ${p.unusedCount} 条</span>` : ''}</div>
           <div class='td-mgr-row-actions'>
-            ${!p.isLoaded ? `<button class='td-btn sm primary' data-action='pm-load' data-name='${escapeHtml(p.name)}'>加载</button>` : ''}
-            ${p.isDirty ? `<button class='td-btn sm warn' data-action='pm-save-inuse-back' data-name='${escapeHtml(p.name)}'>保存实时修改</button>` : ''}
-            <button class='td-btn sm' data-action='pm-open-detail' data-name='${escapeHtml(p.name)}'>${ICONS.edit} 条目与参数</button>
-            <button class='td-btn sm' data-action='pm-duplicate' data-name='${escapeHtml(p.name)}'>复制</button>
-            <button class='td-btn sm' data-action='pm-rename' data-name='${escapeHtml(p.name)}'>重命名</button>
-            <button class='td-btn sm' data-action='pm-export' data-name='${escapeHtml(p.name)}'>导出</button>
-            <button class='td-btn sm danger' data-action='pm-delete' data-name='${escapeHtml(p.name)}'>删除</button>
+            ${!p.isLoaded ? `<button class='td-btn sm primary' data-action='pm-load' data-name='${escapeHtml(p.name)}' title='加载并启用此预设'>${ICONS.play} 加载</button>` : ''}
+            ${p.isDirty ? `<button class='td-btn sm warn' data-action='pm-save-inuse-back' data-name='${escapeHtml(p.name)}' title='将当前实时修改保存回此预设'>${ICONS.save} 保存</button>` : ''}
+            <button class='td-btn sm' data-action='pm-open-detail' data-name='${escapeHtml(p.name)}' title='编辑条目、正则与生成参数'>${ICONS.list} 条目</button>
+            <button class='td-btn sm icon-only' data-action='pm-duplicate' data-name='${escapeHtml(p.name)}' title='复制预设'>${ICONS.copy}</button>
+            <button class='td-btn sm icon-only' data-action='pm-rename' data-name='${escapeHtml(p.name)}' title='重命名预设'>${ICONS.edit}</button>
+            <button class='td-btn sm icon-only' data-action='pm-export' data-name='${escapeHtml(p.name)}' title='安全导出预设'>${ICONS.download}</button>
+            <button class='td-btn sm icon-only danger' data-action='pm-delete' data-name='${escapeHtml(p.name)}' title='删除预设'>${ICONS.trash}</button>
           </div>
         </div>`).join('');
 
@@ -209,10 +209,12 @@ export const presetsUiModule = {
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'><div class='td-modal-title'>${ICONS.layers} 预设管理 (${info.list.length})</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='presetManager' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div>
           <div class='td-modal-body td-picker-body' style='gap:7px;'>
-            <div class='td-compact-bar'>
-              <input class='td-input' id='td-pm-search' type='text' placeholder='搜索预设名称...' value='${escapeHtml(m.query || '')}' style='flex:1;min-width:110px;height:30px;font-size:12.5px;border-radius:8px;' />
-              <button class='td-btn xs' data-action='pm-save-inuse-as' style='min-height:30px;'>${ICONS.save} 另存实时预设</button>
-              <button class='td-btn xs' data-action='pm-open-detail' data-name='in_use' style='min-height:30px;'>${ICONS.sliders} 编辑实时预设</button>
+            <div class='td-mgr-topbar'>
+              <input class='td-input' id='td-pm-search' type='text' placeholder='搜索预设名称...' value='${escapeHtml(m.query || '')}' />
+            </div>
+            <div class='td-dual-btn-row'>
+              <button class='td-btn sm' data-action='pm-open-detail' data-name='in_use'>${ICONS.sliders} 编辑实时预设</button>
+              <button class='td-btn sm' data-action='pm-save-inuse-as'>${ICONS.save} 另存实时预设</button>
             </div>
             <div class='td-picker-list td-scroll'>${rowsHtml || "<div class='td-group-empty'>未找到匹配的预设</div>"}</div>
           </div>
@@ -269,11 +271,11 @@ export const presetsUiModule = {
                   ${r.find_regex ? `<span style='overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:120px;'>查找: ${escapeHtml(r.find_regex)}</span>` : ''}
                 </div>` : ''}
               <div class='td-mgr-row-actions'>
-                <button class='td-btn sm primary' data-action='pm-edit-regex-content' data-idx='${idx}'>${ICONS.eye} 编辑内容</button>
-                <button class='td-btn sm' data-action='pm-edit-regex' data-idx='${idx}'>${ICONS.edit} 属性</button>
-                <button class='td-btn sm' data-action='pm-test-regex' data-idx='${idx}'>测试</button>
-                <button class='td-btn sm' data-action='pm-move-before' data-list='regex' data-idx='${idx}'>移动到...</button>
-                <button class='td-btn sm danger' data-action='pm-del-regex' data-idx='${idx}'>删除</button>
+                <button class='td-btn sm primary' data-action='pm-edit-regex-content' data-idx='${idx}' title='编辑查找与替换正文'>${ICONS.fileText} 内容</button>
+                <button class='td-btn sm icon-only' data-action='pm-edit-regex' data-idx='${idx}' title='编辑正则属性'>${ICONS.sliders}</button>
+                <button class='td-btn sm icon-only' data-action='pm-test-regex' data-idx='${idx}' title='实时测试正则'>${ICONS.play}</button>
+                <button class='td-btn sm icon-only' data-action='pm-move-before' data-list='regex' data-idx='${idx}' title='移动到指定位置'>${ICONS.move}</button>
+                <button class='td-btn sm icon-only danger' data-action='pm-del-regex' data-idx='${idx}' title='删除正则'>${ICONS.trash}</button>
               </div>
             </div>`;
         }).join('');
@@ -294,7 +296,7 @@ export const presetsUiModule = {
             ${batchMode ? `<button type='button' class='td-btn xs warn' data-action='pm-batch-move'>移动所选</button>` : ''}
             <button type='button' class='td-btn xs' data-action='pm-open-diff-compare'>${ICONS.gitMerge} Diff 比对</button>
             <button type='button' class='td-btn xs' data-action='pm-open-var-check'>${ICONS.code} 变量检测</button>
-            <button type='button' class='td-btn xs warn' data-action='pm-open-ai-edit'>${ICONS.sliders} AI 编辑</button>
+            <button type='button' class='td-btn xs warn' data-action='pm-open-ai-edit'>${ICONS.sparkles} AI 编辑</button>
           </div>
           <div class='td-picker-list td-scroll'>${regRows || "<div class='td-group-empty'>当前预设暂无正则条目</div>"}</div>`;
       } else if (tab === 'settings') {
@@ -334,11 +336,11 @@ export const presetsUiModule = {
                 </div>
               </div>
               <div class='td-mgr-row-actions'>
-                <button class='td-btn sm primary' data-action='pm-edit-content' data-list='${listName}' data-idx='${idx}'>${ICONS.eye} 编辑内容</button>
-                <button class='td-btn sm' data-action='pm-edit-prompt' data-list='${listName}' data-idx='${idx}'>${ICONS.edit} 属性</button>
-                <button class='td-btn sm' data-action='pm-move-before' data-list='${listName}' data-idx='${idx}'>移动到...</button>
-                ${!isSys ? `<button class='td-btn sm' data-action='pm-swap-pool' data-list='${listName}' data-idx='${idx}'>${tab === 'prompts' ? '移入未添加' : '加入列表'}</button>` : ''}
-                ${!isSys ? `<button class='td-btn sm danger' data-action='pm-del-prompt' data-list='${listName}' data-idx='${idx}'>删除</button>` : ''}
+                <button class='td-btn sm primary' data-action='pm-edit-content' data-list='${listName}' data-idx='${idx}' title='编辑提示词正文'>${ICONS.fileText} 内容</button>
+                <button class='td-btn sm icon-only' data-action='pm-edit-prompt' data-list='${listName}' data-idx='${idx}' title='编辑条目属性'>${ICONS.sliders}</button>
+                <button class='td-btn sm icon-only' data-action='pm-move-before' data-list='${listName}' data-idx='${idx}' title='移动到指定位置'>${ICONS.move}</button>
+                ${!isSys ? `<button class='td-btn sm icon-only' data-action='pm-swap-pool' data-list='${listName}' data-idx='${idx}' title='${tab === 'prompts' ? '移入未添加池' : '加入主列表'}'>${ICONS.arrowRightLeft}</button>` : ''}
+                ${!isSys ? `<button class='td-btn sm icon-only danger' data-action='pm-del-prompt' data-list='${listName}' data-idx='${idx}' title='删除条目'>${ICONS.trash}</button>` : ''}
               </div>
             </div>`;
         }).join('');
@@ -360,7 +362,7 @@ export const presetsUiModule = {
             ${batchMode && tab === 'unused' ? `<button type='button' class='td-btn xs primary' data-action='pm-batch-join'>加入主列表</button>` : ''}
             <button type='button' class='td-btn xs' data-action='pm-open-diff-compare'>${ICONS.gitMerge} Diff 比对${batchMode && selectedSet.size >= 2 ? ` (${selectedSet.size})` : ''}</button>
             <button type='button' class='td-btn xs' data-action='pm-open-var-check'>${ICONS.code} 变量检测</button>
-            <button type='button' class='td-btn xs warn' data-action='pm-open-ai-edit'>${ICONS.sliders} AI 编辑</button>
+            <button type='button' class='td-btn xs warn' data-action='pm-open-ai-edit'>${ICONS.sparkles} AI 编辑</button>
           </div>
           <div class='td-picker-list td-scroll'>${rows || "<div class='td-group-empty'>暂无匹配条目</div>"}</div>`;
       }
@@ -755,8 +757,45 @@ export const presetsUiModule = {
     const modalLayerEl = uiCtx.getModalLayer();
     const previewLayerEl = uiCtx.getPreviewLayer();
 
-    if (action === 'open-preset-manager') { state.modal = { type: 'presetManager', query: '' }; uiCtx.renderModal(); return true; }
-    if (action === 'pm-load') { uiCtx.performSwitchPreset(actionEl.getAttribute('data-name')); setTimeout(() => { if (state.modal?.type === 'presetManager') uiCtx.renderModal(); }, 180); return true; }
+    if (action === 'open-preset-manager') {
+      withBtnLoading(actionEl, () => { state.modal = { type: 'presetManager', query: '' }; uiCtx.renderModal(); }, '加载中...');
+      return true;
+    }
+    if (action === 'pm-load') {
+      const nextPreset = actionEl.getAttribute('data-name');
+      if (!nextPreset) return true;
+      const doSwitch = () => withBtnLoading(actionEl, () => {
+        uiCtx.performSwitchPreset(nextPreset);
+        return new Promise((r) => setTimeout(r, 180)).then(() => { if (state.modal?.type === 'presetManager') uiCtx.renderModal(); });
+      }, '加载中...');
+      const prevName = state.presetName;
+      if (prevName && prevName !== nextPreset && hasUnsavedPresetChanges(prevName)) {
+        let diffDetails = [];
+        try {
+          diffDetails = describePresetChanges(getPresetDetail(prevName), getPresetDetail('in_use')).lines;
+        } catch (err) {}
+        openConfirm({
+          title: '检测到未保存的预设修改',
+          message: `当前预设「${prevName}」与原预设文件存在以下变动，切换至「${nextPreset}」前是否保存？`,
+          details: diffDetails,
+          confirmText: '保存并切换',
+          confirmClass: 'primary',
+          extraButton: { text: '仅切换', className: 'warn', onClick: doSwitch },
+          onConfirm: () => {
+            withBtnLoading(actionEl, () => saveInUseToPreset(prevName).then(() => {
+              uiCtx.performSwitchPreset(nextPreset);
+              return new Promise((r) => setTimeout(r, 180)).then(() => { if (state.modal?.type === 'presetManager') uiCtx.renderModal(); });
+            }).catch((err) => {
+              logError('保存预设修改失败', err);
+              notify('error', `保存失败: ${err.message || err}`);
+            }), '保存中...');
+          },
+        });
+        return true;
+      }
+      doSwitch();
+      return true;
+    }
     if (action === 'pm-save-inuse-back') {
       const name = actionEl.getAttribute('data-name');
       let diffRes = { hasChanges: false, count: 0, lines: [] };
@@ -782,33 +821,35 @@ export const presetsUiModule = {
     }
     if (action === 'pm-duplicate') {
       const src = actionEl.getAttribute('data-name'); const name = window.prompt(`复制预设「${src}」为：`, `${src}-副本`); if (!name || !name.trim()) return true;
-      createNewPresetSafe(name.trim(), src).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制预设失败', err); notify('error', err.message || String(err)); });
+      withBtnLoading(actionEl, () => createNewPresetSafe(name.trim(), src).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制预设失败', err); notify('error', err.message || String(err)); }));
       return true;
     }
     if (action === 'pm-rename') {
       const oldName = actionEl.getAttribute('data-name'); const newName = window.prompt(`重命名预设「${oldName}」为：`, oldName);
       if (!newName || !newName.trim() || newName.trim() === oldName) return true;
-      renameSavedPresetSafe(oldName, newName.trim()).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名预设失败', err); notify('error', err.message || String(err)); });
+      withBtnLoading(actionEl, () => renameSavedPresetSafe(oldName, newName.trim()).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名预设失败', err); notify('error', err.message || String(err)); }));
       return true;
     }
     if (action === 'pm-export') {
       const name = actionEl.getAttribute('data-name');
-      try {
-        const rawPayload = getRawPresetForExport(name);
-        state.selectPopup = {
-          type: 'presetExport',
-          presetName: name,
-          rawPayload,
-          stripApiMeta: true,
-          stripExtensionVars: true,
-          redactTextSecrets: true,
-          showPreview: false,
-        };
-        uiCtx.renderSelectPopup();
-      } catch (err) {
-        logError('读取待导出预设失败', err);
-        notify('error', err.message || String(err));
-      }
+      withBtnLoading(actionEl, () => {
+        try {
+          const rawPayload = getRawPresetForExport(name);
+          state.selectPopup = {
+            type: 'presetExport',
+            presetName: name,
+            rawPayload,
+            stripApiMeta: true,
+            stripExtensionVars: true,
+            redactTextSecrets: true,
+            showPreview: false,
+          };
+          uiCtx.renderSelectPopup();
+        } catch (err) {
+          logError('读取待导出预设失败', err);
+          notify('error', err.message || String(err));
+        }
+      });
       return true;
     }
     if (action === 'pm-exp-toggle-preview' && state.selectPopup?.type === 'presetExport') {
@@ -818,18 +859,20 @@ export const presetsUiModule = {
     }
     if (action === 'pm-exp-confirm' && state.selectPopup?.type === 'presetExport') {
       const sp = state.selectPopup;
-      try {
-        exportPresetFile(sp.presetName, {
-          stripApiMeta: !!sp.stripApiMeta,
-          stripExtensionVars: !!sp.stripExtensionVars,
-          redactTextSecrets: !!sp.redactTextSecrets,
-        });
-        state.selectPopup = null;
-        uiCtx.renderSelectPopup();
-      } catch (err) {
-        logError('导出预设失败', err);
-        notify('error', err.message || String(err));
-      }
+      withBtnLoading(actionEl, () => {
+        try {
+          exportPresetFile(sp.presetName, {
+            stripApiMeta: !!sp.stripApiMeta,
+            stripExtensionVars: !!sp.stripExtensionVars,
+            redactTextSecrets: !!sp.redactTextSecrets,
+          });
+          state.selectPopup = null;
+          uiCtx.renderSelectPopup();
+        } catch (err) {
+          logError('导出预设失败', err);
+          notify('error', err.message || String(err));
+        }
+      }, '导出中...');
       return true;
     }
     if (action === 'pm-delete') {
@@ -848,27 +891,28 @@ export const presetsUiModule = {
             scrollTop: modalLayerEl?.querySelector('.td-picker-list')?.scrollTop || 0,
           }
         : null;
-      try {
-        const detailData = getPresetDetail(name);
-        const regexes = getPresetRegexes(name, detailData);
-        state.modal = {
-          type: 'presetDetail',
-          presetName: name,
-          data: detailData,
-          regexes,
-          savedSnapshot: JSON.stringify(detailData),
-          savedRegexSnapshot: JSON.stringify(regexes),
-          tab: 'prompts',
-          query: '',
-          dirty: false,
-          toolsOpen: false,
-          batchMode: false,
-          selectedIdx: new Set(),
-          prevManagerState,
-        };
-        uiCtx.renderModal();
-      }
-      catch (err) { logError('读取预设详情失败', err); notify('error', err.message || String(err)); }
+      withBtnLoading(actionEl, () => {
+        try {
+          const detailData = getPresetDetail(name);
+          const regexes = getPresetRegexes(name, detailData);
+          state.modal = {
+            type: 'presetDetail',
+            presetName: name,
+            data: detailData,
+            regexes,
+            savedSnapshot: JSON.stringify(detailData),
+            savedRegexSnapshot: JSON.stringify(regexes),
+            tab: 'prompts',
+            query: '',
+            dirty: false,
+            toolsOpen: false,
+            batchMode: false,
+            selectedIdx: new Set(),
+            prevManagerState,
+          };
+          uiCtx.renderModal();
+        } catch (err) { logError('读取预设详情失败', err); notify('error', err.message || String(err)); }
+      }, '读取中...');
       return true;
     }
     if (action === 'pm-open-snapshots' && state.modal?.type === 'presetDetail') {
@@ -1211,9 +1255,11 @@ export const presetsUiModule = {
       return true;
     }
     if (action === 'pm-open-var-check' && state.modal?.type === 'presetDetail') {
-      state.previewKey = null; state.snapshotDetailId = null;
-      state.previewCtx = { type: 'pmVarCheck', tab: 'vars', filter: 'all', query: '', targetSpec: '' };
-      uiCtx.renderPreviewModal();
+      withBtnLoading(actionEl, () => {
+        state.previewKey = null; state.snapshotDetailId = null;
+        state.previewCtx = { type: 'pmVarCheck', tab: 'vars', filter: 'all', query: '', targetSpec: '' };
+        uiCtx.renderPreviewModal();
+      }, '检测中...');
       return true;
     }
     if (action === 'pm-open-ai-edit' && state.modal?.type === 'presetDetail') {
@@ -1228,20 +1274,22 @@ export const presetsUiModule = {
       const batchKeys = state.modal.batchMode && state.modal.selectedIdx?.size >= 2
         ? Array.from(state.modal.selectedIdx).sort((a, b) => a - b).map((i) => `${listName}::${i}`)
         : [];
-      state.previewCtx = {
-        type: 'pmDiffCompare',
-        step: batchKeys.length >= 2 ? 'compare' : 'select',
-        selectedKeys: batchKeys,
-        baseKey: batchKeys[0] || '',
-        pairKeyA: batchKeys[0] || '',
-        pairKeyB: batchKeys[1] || '',
-        compareMode: 'base',
-        scopeFilter: 'all',
-        search: '',
-        onlyDiffLines: false,
-        collapsedKeys: new Set(),
-      };
-      uiCtx.renderPreviewModal();
+      withBtnLoading(actionEl, () => {
+        state.previewCtx = {
+          type: 'pmDiffCompare',
+          step: batchKeys.length >= 2 ? 'compare' : 'select',
+          selectedKeys: batchKeys,
+          baseKey: batchKeys[0] || '',
+          pairKeyA: batchKeys[0] || '',
+          pairKeyB: batchKeys[1] || '',
+          compareMode: 'base',
+          scopeFilter: 'all',
+          search: '',
+          onlyDiffLines: false,
+          collapsedKeys: new Set(),
+        };
+        uiCtx.renderPreviewModal();
+      }, '比对中...');
       return true;
     }
     if (state.previewCtx?.type === 'pmDiffCompare' && state.modal?.type === 'presetDetail') {

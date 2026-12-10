@@ -445,179 +445,223 @@ export const settingsUiModule = {
     const maxW = Math.max(280, Math.round(vp.w - 8));
     const maxH = Math.max(280, Math.round(vp.h - 8));
 
+    const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
+    const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
+
     modalLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
         <div class='td-modal-head'><div class='td-modal-title'>设置 · ${APP_NAME} (${APP_CN}) ${APP_VERSION}</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='settings' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div>
         <div class='td-modal-body' style='overflow-anchor:none;'>
-          <div class='td-field'>
-            <label class='td-label'>外观与文字颜色</label>
-            <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${themeObj.swatch};'></span><div><div class='td-setting-title'>界面主题</div><div class='td-setting-desc'>当前：${escapeHtml(themeObj.name)}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='theme'>选择</button></div>
-            <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(orbSwatch)};'></span><div><div class='td-setting-title'>悬浮球颜色样式</div><div class='td-setting-desc'>当前：${escapeHtml(orbStyleLabel)}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='orbStyle'>选择</button></div>
-            <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(gColor || 'var(--td-text)')};'></span><div><div class='td-setting-title'>分组文字颜色</div><div class='td-setting-desc'>当前：${escapeHtml(gColor || '跟随主题默认')}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='groupTextColor'>选择</button></div>
-            <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(eColor || 'var(--td-text)')};'></span><div><div class='td-setting-title'>条目文字颜色</div><div class='td-setting-desc'>当前：${escapeHtml(eColor || '跟随主题默认')}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='entryTextColor'>选择</button></div>
-          </div>
+          <details class='td-storage-card td-storage-module' ${m.secAppearanceOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secAppearanceOpen'>
+              <span class='td-storage-module-title'>外观与文字颜色</span>
+              <span class='td-mode-tag multi'>${escapeHtml(themeObj.name)}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${themeObj.swatch};'></span><div><div class='td-setting-title'>界面主题</div><div class='td-setting-desc'>当前：${escapeHtml(themeObj.name)}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='theme'>选择</button></div>
+              <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(orbSwatch)};'></span><div><div class='td-setting-title'>悬浮球颜色样式</div><div class='td-setting-desc'>当前：${escapeHtml(orbStyleLabel)}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='orbStyle'>选择</button></div>
+              <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(gColor || 'var(--td-text)')};'></span><div><div class='td-setting-title'>分组文字颜色</div><div class='td-setting-desc'>当前：${escapeHtml(gColor || '跟随主题默认')}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='groupTextColor'>选择</button></div>
+              <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(eColor || 'var(--td-text)')};'></span><div><div class='td-setting-title'>条目文字颜色</div><div class='td-setting-desc'>当前：${escapeHtml(eColor || '跟随主题默认')}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='entryTextColor'>选择</button></div>
+            </div>
+          </details>
 
-          <div class='td-field'>
-            <label class='td-label'>悬浮球图标</label>
-            <div class='td-setting-row'>
-              <div style='display:flex;align-items:center;gap:10px;min-width:0;flex:1;'>
-                <div class='td-orb-preview-box'>${orbImg ? `<img class='td-orb-img ${orbFit === 'contain' ? 'fit-contain' : 'fit-cover'}' src='${escapeHtml(orbImg)}' />` : ICONS.deck}</div>
-                <div class='td-setting-title'>${orbImg ? '自定义图标' : '默认图标'}</div>
-              </div>
-              <div style='display:flex;gap:5px;flex-wrap:wrap;flex-shrink:0;'>
-                <button type='button' class='td-btn sm' data-action='trigger-orb-upload'>${ICONS.upload} 上传并裁剪</button>
-                <input type='file' id='td-orb-img-input' accept='image/*' style='display:none;' />
-                ${orbImg ? `<button type='button' class='td-btn sm danger' data-action='clear-orb-image'>恢复</button>` : ''}
+          <details class='td-storage-card td-storage-module' ${m.secOrbIconOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secOrbIconOpen'>
+              <span class='td-storage-module-title'>悬浮球图标</span>
+              <span class='td-src-badge'>${orbImg ? '自定义' : '默认'}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'>
+                <div style='display:flex;align-items:center;gap:10px;min-width:0;flex:1;'>
+                  <div class='td-orb-preview-box'>${orbImg ? `<img class='td-orb-img ${orbFit === 'contain' ? 'fit-contain' : 'fit-cover'}' src='${escapeHtml(orbImg)}' />` : ICONS.deck}</div>
+                  <div class='td-setting-title'>${orbImg ? '自定义图标' : '默认图标'}</div>
+                </div>
+                <div style='display:flex;gap:5px;flex-wrap:wrap;flex-shrink:0;'>
+                  <button type='button' class='td-btn sm' data-action='trigger-orb-upload'>${ICONS.upload} 上传并裁剪</button>
+                  <input type='file' id='td-orb-img-input' accept='image/*' style='display:none;' />
+                  ${orbImg ? `<button type='button' class='td-btn sm danger' data-action='clear-orb-image'>恢复</button>` : ''}
+                </div>
               </div>
             </div>
-          </div>
+          </details>
 
-          <div class='td-field'>
-            <label class='td-label'>插件通知优化（徽标：TD · 顶部居中）</label>
-            <div class='td-setting-row'>
-              <div style='display:flex;align-items:center;gap:10px;min-width:0;flex:1;'>
-                <span class='td-swatch' style='background:${escapeHtml(tdToastThemeObj.swatch)};'></span>
+          <details class='td-storage-card td-storage-module' ${m.secToastOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secToastOpen'>
+              <span class='td-storage-module-title'>插件通知优化（徽标：TD）</span>
+              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}'>${tdSilentToast ? '静默' : escapeHtml(tdToastThemeObj.name)}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'>
+                <div style='display:flex;align-items:center;gap:10px;min-width:0;flex:1;'>
+                  <span class='td-swatch' style='background:${escapeHtml(tdToastThemeObj.swatch)};'></span>
+                  <div>
+                    <div class='td-setting-title'>插件通知 UI 主题</div>
+                    <div class='td-setting-desc'>当前：${escapeHtml(tdToastThemeObj.name)}</div>
+                  </div>
+                </div>
+                <div style='display:flex;gap:5px;flex-shrink:0;'>
+                  <button type='button' class='td-btn sm' data-action='preview-td-toast'>测试</button>
+                  <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='tdToastTheme'>选择</button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
                 <div>
-                  <div class='td-setting-title'>插件通知 UI 主题</div>
-                  <div class='td-setting-desc'>当前：${escapeHtml(tdToastThemeObj.name)}</div>
+                  <div class='td-setting-title'>静默通知</div>
+                  <div class='td-setting-desc'>开启后仅警告和报错信息才弹窗通知，普通/成功提示仅记入运行日志</div>
                 </div>
-              </div>
-              <div style='display:flex;gap:5px;flex-shrink:0;'>
-                <button type='button' class='td-btn sm' data-action='preview-td-toast'>测试</button>
-                <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='tdToastTheme'>选择</button>
+                <button type='button' class='td-switch ${tdSilentToast ? 'on' : ''}' data-action='toggle-td-silent-toast'></button>
               </div>
             </div>
-            <div class='td-setting-row'>
-              <div>
-                <div class='td-setting-title'>静默通知</div>
-                <div class='td-setting-desc'>开启后仅警告和报错信息才弹窗通知，普通/成功提示仅记入运行日志</div>
-              </div>
-              <button type='button' class='td-switch ${tdSilentToast ? 'on' : ''}' data-action='toggle-td-silent-toast'></button>
-            </div>
-          </div>
+          </details>
 
-          <div class='td-field'>
-            <label class='td-label'>酒馆原生界面辅助</label>
-            <div class='td-setting-row'>
-              <div>
-                <div class='td-setting-title'>折叠酒馆原生预设设定区域</div>
-                <div class='td-setting-desc'>将酒馆预设下拉框下方的原生设定区域折叠，保留预设条目（可随时点横条原样展开）</div>
-              </div>
-              <button type='button' class='td-switch ${collapseNative ? 'on' : ''}' data-action='toggle-native-preset-collapse'></button>
-            </div>
-            <div class='td-setting-row'>
-              <div>
-                <div class='td-setting-title'>开关条目时重绘酒馆原生预设列表</div>
-                <div class='td-setting-desc'>关闭后，通过总控台分组开关预设条目时不触发酒馆原生列表重绘，可显著减少大型预设卡顿（状态仍实时生效）</div>
-              </div>
-              <button type='button' class='td-switch ${renderNativeOnToggle ? 'on' : ''}' data-action='toggle-render-native-on-toggle'></button>
-            </div>
-            <div class='td-setting-row'>
-              <div>
-                <div class='td-setting-title'>打开对话自动跳到底部</div>
-                <div class='td-setting-desc'>进入或切换对话时自动滚到底部，方便查看最新消息</div>
-              </div>
-              <button type='button' class='td-switch ${autoScrollBottom ? 'on' : ''}' data-action='toggle-auto-scroll-bottom'></button>
-            </div>
-            <div class='td-setting-row'>
-              <div>
-                <div class='td-setting-title'>自动滚动到新消息开头</div>
-                <div class='td-setting-desc'>收到新的酒馆正文回复消息后，把该消息滚动到视口顶部，方便直接查看</div>
-              </div>
-              <button type='button' class='td-switch ${autoScrollNewTop ? 'on' : ''}' data-action='toggle-auto-scroll-new-msg-top'></button>
-            </div>
-            <div class='td-setting-row'>
-              <div>
-                <div class='td-setting-title'>接管酒馆全部 UI 通知</div>
-                <div class='td-setting-desc'>开启后替换酒馆原生通知弹窗（徽标：ST，默认右上角以防与插件通知混淆）</div>
-              </div>
-              <button type='button' class='td-switch ${takeoverNativeToast ? 'on' : ''}' data-action='toggle-native-toast-takeover'></button>
-            </div>
-            <div class='td-setting-row' data-role='native-toast-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
-              <div style='display:flex;align-items:center;gap:10px;min-width:0;flex:1;'>
-                <span class='td-swatch' style='background:${escapeHtml(nativeToastThemeObj.swatch)};'></span>
+          <details class='td-storage-card td-storage-module' ${m.secNativeOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secNativeOpen'>
+              <span class='td-storage-module-title'>酒馆原生界面辅助</span>
+              <span class='td-src-badge'>已开 ${nativeCount}/5</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'>
                 <div>
-                  <div class='td-setting-title'>酒馆通知 UI 主题</div>
-                  <div class='td-setting-desc'>当前：${escapeHtml(nativeToastThemeObj.name)}</div>
+                  <div class='td-setting-title'>折叠酒馆原生预设设定区域</div>
+                  <div class='td-setting-desc'>将酒馆预设下拉框下方的原生设定区域折叠，保留预设条目（可随时点横条原样展开）</div>
+                </div>
+                <button type='button' class='td-switch ${collapseNative ? 'on' : ''}' data-action='toggle-native-preset-collapse'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>开关条目时重绘酒馆原生预设列表</div>
+                  <div class='td-setting-desc'>关闭后，通过总控台分组开关预设条目时不触发酒馆原生列表重绘，可显著减少大型预设卡顿（状态仍实时生效）</div>
+                </div>
+                <button type='button' class='td-switch ${renderNativeOnToggle ? 'on' : ''}' data-action='toggle-render-native-on-toggle'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>打开对话自动跳到底部</div>
+                  <div class='td-setting-desc'>进入或切换对话时自动滚到底部，方便查看最新消息</div>
+                </div>
+                <button type='button' class='td-switch ${autoScrollBottom ? 'on' : ''}' data-action='toggle-auto-scroll-bottom'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>自动滚动到新消息开头</div>
+                  <div class='td-setting-desc'>收到新的酒馆正文回复消息后，把该消息滚动到视口顶部，方便直接查看</div>
+                </div>
+                <button type='button' class='td-switch ${autoScrollNewTop ? 'on' : ''}' data-action='toggle-auto-scroll-new-msg-top'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>接管酒馆全部 UI 通知</div>
+                  <div class='td-setting-desc'>开启后替换酒馆原生通知弹窗（徽标：ST，默认右上角以防与插件通知混淆）</div>
+                </div>
+                <button type='button' class='td-switch ${takeoverNativeToast ? 'on' : ''}' data-action='toggle-native-toast-takeover'></button>
+              </div>
+              <div class='td-setting-row' data-role='native-toast-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
+                <div style='display:flex;align-items:center;gap:10px;min-width:0;flex:1;'>
+                  <span class='td-swatch' style='background:${escapeHtml(nativeToastThemeObj.swatch)};'></span>
+                  <div>
+                    <div class='td-setting-title'>酒馆通知 UI 主题</div>
+                    <div class='td-setting-desc'>当前：${escapeHtml(nativeToastThemeObj.name)}</div>
+                  </div>
+                </div>
+                <div style='display:flex;gap:5px;flex-shrink:0;'>
+                  <button type='button' class='td-btn sm' data-action='preview-native-toast'>测试</button>
+                  <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='nativeToastTheme'>选择</button>
                 </div>
               </div>
-              <div style='display:flex;gap:5px;flex-shrink:0;'>
-                <button type='button' class='td-btn sm' data-action='preview-native-toast'>测试</button>
-                <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='nativeToastTheme'>选择</button>
-              </div>
-            </div>
-            <div class='td-setting-row' data-role='native-toast-pos-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
-              <div>
-                <div class='td-setting-title'>酒馆通知显示位置</div>
-                <div class='td-setting-desc'>当前：${escapeHtml(nativeToastPosObj.name)}</div>
-              </div>
-              <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='nativeToastPosition'>选择位置</button>
-            </div>
-          </div>
-
-          <div class='td-field'>
-            <label class='td-label'>触发入口设置（至少保留一项开启）</label>
-            <div class='td-setting-row'><div><div class='td-setting-title'>悬浮球入口</div><div class='td-setting-desc'>无操作自动缩小变淡，靠边自动贴边收纳</div></div><button type='button' class='td-switch ${showOrb ? 'on' : ''}' data-action='toggle-entry-switch' data-key='showOrb'></button></div>
-            <div class='td-setting-row'><div><div class='td-setting-title'>嵌入酒馆顶部导航栏</div><div class='td-setting-desc'>在酒馆最顶部图标栏中插入总控台快捷按钮</div></div><button type='button' class='td-switch ${enableTopBar ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableTopBarButton'></button></div>
-            <div class='td-setting-row' data-role='topbar-pos-row' style='display:${enableTopBar ? 'flex' : 'none'};'><div><div class='td-setting-title'>顶部栏嵌入位置</div><div class='td-setting-desc'>当前：${escapeHtml(topPosName)}</div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='topBarPosition'>选择位置</button></div>
-            <div class='td-setting-row'><div><div class='td-setting-title'>左下角魔法棒拓展按钮</div><div class='td-setting-desc'>在魔法棒菜单中添加「总控台」快捷入口</div></div><button type='button' class='td-switch ${enableExt ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableExtButton'></button></div>
-          </div>
-
-          <div class='td-field'>
-            <label class='td-label'>按钮收纳分类设置</label>
-            <div class='td-setting-row'><div><div class='td-setting-title'>分组按钮收纳</div><div class='td-setting-desc'>默认常驻「一键开关」，其余按钮收进分组「⋯」</div></div><button type='button' class='td-switch ${collapseGrp ? 'on' : ''}' data-action='toggle-collapse-group'></button></div>
-            <div class='td-field' data-role='collapse-group-sub' style='display:${collapseGrp ? 'flex' : 'none'};padding:8px 10px;border-radius:10px;background:var(--td-surface);border:1px solid var(--td-border);'><span class='td-label'>勾选要收纳进分组「⋯」的按钮（未勾选则常驻显示）：</span><div class='td-check-pills'><button type='button' class='td-check-pill ${grpCfg.quickToggle ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='quickToggle'>一键开关</button><button type='button' class='td-check-pill ${grpCfg.add ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='add'>添加条目</button><button type='button' class='td-check-pill ${grpCfg.subgroup ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='subgroup'>添加子分组</button><button type='button' class='td-check-pill ${grpCfg.edit ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='edit'>编辑分组</button><button type='button' class='td-check-pill ${grpCfg.delete ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='delete'>删除分组</button></div></div>
-            <div class='td-setting-row'><div><div class='td-setting-title'>条目按钮收纳</div><div class='td-setting-desc'>默认常驻「预览」，其余元素收进条目「⋯」</div></div><button type='button' class='td-switch ${collapseEntry ? 'on' : ''}' data-action='toggle-collapse-entry'></button></div>
-            <div class='td-field' data-role='collapse-entry-sub' style='display:${collapseEntry ? 'flex' : 'none'};padding:8px 10px;border-radius:10px;background:var(--td-surface);border:1px solid var(--td-border);'><span class='td-label'>勾选要收纳进条目「⋯」的元素（未勾选则常驻显示）：</span><div class='td-check-pills'><button type='button' class='td-check-pill ${entryCfg.badge ? 'on' : ''}' data-action='toggle-collapsed-entry-item' data-item='badge'>来源标签</button><button type='button' class='td-check-pill ${entryCfg.preview ? 'on' : ''}' data-action='toggle-collapsed-entry-item' data-item='preview'>预览与编辑</button><button type='button' class='td-check-pill ${entryCfg.remove ? 'on' : ''}' data-action='toggle-collapsed-entry-item' data-item='remove'>移除按钮</button></div></div>
-          </div>
-
-          <div class='td-field'>
-            <label class='td-label'>交互、控制台尺寸与悬浮球</label>
-            <div class='td-setting-row'><div><div class='td-setting-title'>启用拖拽排序与嵌套</div><div class='td-setting-desc'>开启后显示左侧拖拽手柄，可拖动调序、跨组及嵌套子分组</div></div><button type='button' class='td-switch ${enableDrag ? 'on' : ''}' data-action='toggle-drag-sort'></button></div>
-
-            <div class='td-size-box'>
-              <div class='td-size-box-head'>
-                <span class='td-setting-title'>控制台窗口自定义尺寸 (px)</span>
-                <button type='button' class='td-chip' data-action='apply-panel-preset-default'>填入推荐值</button>
-              </div>
-              <div class='td-size-inputs'>
-                <div class='td-size-input-col'>
-                  <span class='td-label'>宽度 (280 ~ ${maxW})</span>
-                  <input class='td-input' id='td-panel-width-input' type='number' min='280' max='${maxW}' value='${curPanelSize.w}' />
+              <div class='td-setting-row' data-role='native-toast-pos-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
+                <div>
+                  <div class='td-setting-title'>酒馆通知显示位置</div>
+                  <div class='td-setting-desc'>当前：${escapeHtml(nativeToastPosObj.name)}</div>
                 </div>
-                <div class='td-size-input-col'>
-                  <span class='td-label'>高度 (280 ~ ${maxH})</span>
-                  <input class='td-input' id='td-panel-height-input' type='number' min='280' max='${maxH}' value='${curPanelSize.h}' />
+                <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='nativeToastPosition'>选择位置</button>
+              </div>
+            </div>
+          </details>
+
+          <details class='td-storage-card td-storage-module' ${m.secEntryOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secEntryOpen'>
+              <span class='td-storage-module-title'>触发入口设置</span>
+              <span class='td-src-badge'>已开 ${entryCount}/3</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'><div><div class='td-setting-title'>悬浮球入口</div><div class='td-setting-desc'>无操作自动缩小变淡，靠边自动贴边收纳</div></div><button type='button' class='td-switch ${showOrb ? 'on' : ''}' data-action='toggle-entry-switch' data-key='showOrb'></button></div>
+              <div class='td-setting-row'><div><div class='td-setting-title'>嵌入酒馆顶部导航栏</div><div class='td-setting-desc'>在酒馆最顶部图标栏中插入总控台快捷按钮</div></div><button type='button' class='td-switch ${enableTopBar ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableTopBarButton'></button></div>
+              <div class='td-setting-row' data-role='topbar-pos-row' style='display:${enableTopBar ? 'flex' : 'none'};'><div><div class='td-setting-title'>顶部栏嵌入位置</div><div class='td-setting-desc'>当前：${escapeHtml(topPosName)}</div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='topBarPosition'>选择位置</button></div>
+              <div class='td-setting-row'><div><div class='td-setting-title'>左下角魔法棒拓展按钮</div><div class='td-setting-desc'>在魔法棒菜单中添加「总控台」快捷入口</div></div><button type='button' class='td-switch ${enableExt ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableExtButton'></button></div>
+            </div>
+          </details>
+
+          <details class='td-storage-card td-storage-module' ${m.secCollapseOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secCollapseOpen'>
+              <span class='td-storage-module-title'>按钮收纳分类设置</span>
+              <span class='td-src-badge'>${collapseGrp || collapseEntry ? '已开启' : '未开启'}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'><div><div class='td-setting-title'>分组按钮收纳</div><div class='td-setting-desc'>默认常驻「一键开关」，其余按钮收进分组「⋯」</div></div><button type='button' class='td-switch ${collapseGrp ? 'on' : ''}' data-action='toggle-collapse-group'></button></div>
+              <div class='td-field' data-role='collapse-group-sub' style='display:${collapseGrp ? 'flex' : 'none'};padding:8px 10px;border-radius:10px;background:var(--td-bg-solid);border:1px solid var(--td-border);'><span class='td-label'>勾选要收纳进分组「⋯」的按钮（未勾选则常驻显示）：</span><div class='td-check-pills'><button type='button' class='td-check-pill ${grpCfg.quickToggle ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='quickToggle'>一键开关</button><button type='button' class='td-check-pill ${grpCfg.add ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='add'>添加条目</button><button type='button' class='td-check-pill ${grpCfg.subgroup ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='subgroup'>添加子分组</button><button type='button' class='td-check-pill ${grpCfg.edit ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='edit'>编辑分组</button><button type='button' class='td-check-pill ${grpCfg.delete ? 'on' : ''}' data-action='toggle-collapsed-group-item' data-item='delete'>删除分组</button></div></div>
+              <div class='td-setting-row'><div><div class='td-setting-title'>条目按钮收纳</div><div class='td-setting-desc'>默认常驻「预览」，其余元素收进条目「⋯」</div></div><button type='button' class='td-switch ${collapseEntry ? 'on' : ''}' data-action='toggle-collapse-entry'></button></div>
+              <div class='td-field' data-role='collapse-entry-sub' style='display:${collapseEntry ? 'flex' : 'none'};padding:8px 10px;border-radius:10px;background:var(--td-bg-solid);border:1px solid var(--td-border);'><span class='td-label'>勾选要收纳进条目「⋯」的元素（未勾选则常驻显示）：</span><div class='td-check-pills'><button type='button' class='td-check-pill ${entryCfg.badge ? 'on' : ''}' data-action='toggle-collapsed-entry-item' data-item='badge'>来源标签</button><button type='button' class='td-check-pill ${entryCfg.preview ? 'on' : ''}' data-action='toggle-collapsed-entry-item' data-item='preview'>预览与编辑</button><button type='button' class='td-check-pill ${entryCfg.remove ? 'on' : ''}' data-action='toggle-collapsed-entry-item' data-item='remove'>移除按钮</button></div></div>
+            </div>
+          </details>
+
+          <details class='td-storage-card td-storage-module' ${m.secLayoutOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secLayoutOpen'>
+              <span class='td-storage-module-title'>交互、控制台尺寸与悬浮球</span>
+              <span class='td-src-badge'>${curPanelSize.w}×${curPanelSize.h}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'><div><div class='td-setting-title'>启用拖拽排序与嵌套</div><div class='td-setting-desc'>开启后显示左侧拖拽手柄，可拖动调序、跨组及嵌套子分组</div></div><button type='button' class='td-switch ${enableDrag ? 'on' : ''}' data-action='toggle-drag-sort'></button></div>
+
+              <div class='td-size-box'>
+                <div class='td-size-box-head'>
+                  <span class='td-setting-title'>控制台窗口自定义尺寸 (px)</span>
+                  <button type='button' class='td-chip' data-action='apply-panel-preset-default'>填入推荐值</button>
                 </div>
-                <button type='button' class='td-btn primary' data-action='apply-panel-size' style='height:38px;align-self:flex-end;'>应用</button>
+                <div class='td-size-inputs'>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>宽度 (280 ~ ${maxW})</span>
+                    <input class='td-input' id='td-panel-width-input' type='number' min='280' max='${maxW}' value='${curPanelSize.w}' />
+                  </div>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>高度 (280 ~ ${maxH})</span>
+                    <input class='td-input' id='td-panel-height-input' type='number' min='280' max='${maxH}' value='${curPanelSize.h}' />
+                  </div>
+                  <button type='button' class='td-btn primary' data-action='apply-panel-size' style='height:38px;align-self:flex-end;'>应用</button>
+                </div>
+                <div class='td-setting-desc'>参考：当前屏幕 ${Math.round(vp.w)} × ${Math.round(vp.h)} px · 默认推荐 ${defPanelSize.w} × ${defPanelSize.h} px（手机建议宽度 330~380，电脑建议 460~620）</div>
               </div>
-              <div class='td-setting-desc'>参考：当前屏幕 ${Math.round(vp.w)} × ${Math.round(vp.h)} px · 默认推荐 ${defPanelSize.w} × ${defPanelSize.h} px（手机建议宽度 330~380，电脑建议 460~620）</div>
-            </div>
 
-            <div class='td-setting-row'>
-              <div>
-                <div class='td-setting-title'>解锁悬浮球大小/透明度拖动</div>
-                <div class='td-setting-desc'>防止滑动设置页时误触滑块，仅开启后允许拖动调节</div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>解锁悬浮球大小/透明度拖动</div>
+                  <div class='td-setting-desc'>防止滑动设置页时误触滑块，仅开启后允许拖动调节</div>
+                </div>
+                <button type='button' class='td-switch ${unlockOrb ? 'on' : ''}' data-action='toggle-orb-sliders-lock'></button>
               </div>
-              <button type='button' class='td-switch ${unlockOrb ? 'on' : ''}' data-action='toggle-orb-sliders-lock'></button>
+              <div class='td-slider-lock-box ${unlockOrb ? '' : 'is-locked'}' data-role='orb-sliders-box'>
+                <label class='td-label' data-role='orb-size-label'>悬浮球大小 (${orbSize}px)${unlockOrb ? '' : ' · 已锁定'}</label>
+                <input class='td-range' id='td-size-range' type='range' min='34' max='72' value='${orbSize}' ${unlockOrb ? '' : 'disabled'} />
+                <label class='td-label' data-role='opacity-label'>悬浮球透明度 (${Math.round(opacity * 100)}%)${unlockOrb ? '' : ' · 已锁定'}</label>
+                <input class='td-range' id='td-opacity-range' type='range' min='35' max='100' value='${Math.round(opacity * 100)}' ${unlockOrb ? '' : 'disabled'} />
+              </div>
             </div>
-            <div class='td-slider-lock-box ${unlockOrb ? '' : 'is-locked'}' data-role='orb-sliders-box'>
-              <label class='td-label' data-role='orb-size-label'>悬浮球大小 (${orbSize}px)${unlockOrb ? '' : ' · 已锁定'}</label>
-              <input class='td-range' id='td-size-range' type='range' min='34' max='72' value='${orbSize}' ${unlockOrb ? '' : 'disabled'} />
-              <label class='td-label' data-role='opacity-label'>悬浮球透明度 (${Math.round(opacity * 100)}%)${unlockOrb ? '' : ' · 已锁定'}</label>
-              <input class='td-range' id='td-opacity-range' type='range' min='35' max='100' value='${Math.round(opacity * 100)}' ${unlockOrb ? '' : 'disabled'} />
-            </div>
-          </div>
+          </details>
 
-          <div class='td-field'>
-            <label class='td-label'>数据备份、日志与维护</label>
-            <div style='display:flex;gap:8px;flex-wrap:wrap;'>
-              <button class='td-btn primary' data-action='open-io-center'>${ICONS.download} 导入 / 导出配置</button>
-              <button class='td-btn' data-action='open-logs'>${ICONS.code} 查看运行日志</button>
-              <button class='td-btn' data-action='reset-layout'>重置窗口与悬浮球</button>
-              <button class='td-btn danger' data-action='clear-all-data'>重置全部方案数据</button>
+          <details class='td-storage-card td-storage-module' ${m.secDataOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secDataOpen'>
+              <span class='td-storage-module-title'>数据备份、日志与维护</span>
+              <span class='td-src-badge'>Schema v${SCHEMA_VERSION}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-dual-btn-row'>
+                <button class='td-btn sm primary' data-action='open-io-center'>${ICONS.download} 导入 / 导出配置</button>
+                <button class='td-btn sm' data-action='open-logs'>${ICONS.code} 查看运行日志</button>
+                <button class='td-btn sm' data-action='reset-layout'>重置窗口与悬浮球</button>
+                <button class='td-btn sm danger' data-action='clear-all-data'>重置全部方案数据</button>
+              </div>
             </div>
-          </div>
+          </details>
+
           <div style='font-size:12px;color:var(--td-text-dim);padding-top:6px;border-top:1px solid var(--td-border);'>当前预设：${escapeHtml(state.presetName)}<br />数据持久化：酒馆全局变量 (${STORAGE_KEY} · Schema v${SCHEMA_VERSION})</div>
         </div>
         <div class='td-modal-foot'><button class='td-btn primary' data-action='close-modal'>完成</button></div>
@@ -668,6 +712,11 @@ export const settingsUiModule = {
     const selectLayerEl = uiCtx.getSelectLayer();
 
     if (action === 'open-settings') { state.modal = { type: 'settings' }; uiCtx.renderModal(); return true; }
+    if (action === 'settings-toggle-sec' && state.modal?.type === 'settings') {
+      const sec = actionEl.getAttribute('data-sec');
+      if (sec) state.modal[sec] = !state.modal[sec];
+      return true;
+    }
     if (action === 'trigger-orb-upload') { modalLayerEl?.querySelector('#td-orb-img-input')?.click(); return true; }
     if (action === 'clear-orb-image') { state.store.settings.orbImage = ''; saveStore(state.store); uiCtx.renderOrb(); uiCtx.renderModal(); notify('info', '已恢复默认悬浮球图标'); return true; }
 

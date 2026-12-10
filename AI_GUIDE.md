@@ -38,6 +38,11 @@
 5. **同步更新索引铁律**
    - 每次新增、删除、拆分模块，或新增 `modal.type` / `previewCtx.type` / `data-action` 前缀时，**必须在同一次修改中同步更新本文档下方的「模块索引表」**，保证新开对话时 AI 可以“先看索引、按需读取”。
 
+8. **UI 交互与排版一致性规范**
+   - **耗时按钮 Loading 态**：涉及异步读写、数据加载、文件导出或接口请求的按钮，必须使用 `src/ui-common.js` 导出的 `withBtnLoading` 包装，提供加载动画并防止重复点击。
+   - **按钮排版统一**：同一操作栏内的按钮保持统一尺寸（列表行统一使用 `.td-btn.sm` / `.td-btn.sm.icon-only`），双按钮或四按钮并排优先使用 `.td-dual-btn-row` 等宽网格对齐。
+   - **模块化默认折叠**：设置界面与存储管理等包含多组配置的面板，按功能模块使用 `.td-storage-module` 默认折叠展示，并在折叠头展示关键状态摘要。
+
 6. **增量补丁输出格式规范（严格校验语法与可复制性）**
    - **修改已有文件**：使用指令 `FILE:`（后接路径），配合成对的 `<<<<<<< SEARCH`、`=======`、`>>>>>>> REPLACE` 块；严禁对不存在的文件使用 `FILE:`。
    - **新建文件**：必须使用指令 `CREATE:`（后接路径），正文以 `<<<<<<< CONTENT` 起始、以 `>>>>>>> END` 结束（不可写成 `>>>>>>> CONTENT` 或省略标记）。
@@ -88,7 +93,7 @@
 | `src/ui-snippets.js` | ~210 | 常用酒馆宏/标签快捷插入与自定义模板管理（默认折叠，持久化于全局扩展字段） | `renderQuickInsertHtml`, `handleQuickInsertClick` | `data-action`: `qi-tab`, `qi-insert`, `qi-toggle-add`, `qi-fill-from-editor`, `qi-save-tpl`, `qi-del-tpl` |
 | `src/ui-editor-search.js` | ~215 | 预设与世界书条目编辑正文的下方搜索框与背景同步高亮 | `renderSearchableTextareaHtml`, `setEditorSearchQuery`, `syncEditorSearchHighlights`, `bindEditorSearchEvents`, `handleEditorSearchClick`, `handleEditorSearchInput`, `handleEditorSearchKeydown` | `data-action`: `es-prev`, `es-next`, `es-case`, `es-clear` |
 | `src/ui-preset-vars.js` | ~595 | 预设条目变量初始化检测（基准条目初始化判定、未引用变量展示、手动忽略与分类查看、一键初始化/引用与跳转） | `presetVarsUiModule`, `analyzePresetVariables` | `previewCtx.type`: `pmVarCheck`<br>`data-action`: `pm-open-var-check`, `pv-set-tab`, `pv-set-filter`, `pv-clear-search`, `pv-toggle-ignore-*`, `pv-clear-ignored`, `pv-reg-*`, `pv-ref-*`, `pv-copy-*`, `pv-jump-entry` |
-| `src/ui-common.js` | ~260 | 公共 `ICONS`、主题/颜色常量、`editHistory`（撤销/重做栈）、`uiCtx` 上下文桥接、通用确认弹窗与脏检查协调器 | `ICONS`, `THEME_OPTIONS`, `ORB_STYLE_OPTIONS`, `editHistory`, `uiCtx`, `setUiContext`, `openConfirm`, `confirmDiscardDirtyModal`, `readPreviewSnapshot`, `applyPreviewSnapshot`, `pushEditSnapshot` | — |
+| `src/ui-common.js` | ~285 | 公共 `ICONS`、主题/颜色常量、`editHistory`（撤销/重做栈）、`uiCtx` 上下文桥接、通用确认弹窗、按钮 `withBtnLoading` 与脏检查协调器 | `ICONS`, `THEME_OPTIONS`, `ORB_STYLE_OPTIONS`, `editHistory`, `uiCtx`, `setUiContext`, `openConfirm`, `withBtnLoading`, `confirmDiscardDirtyModal`, `readPreviewSnapshot`, `applyPreviewSnapshot`, `pushEditSnapshot` | — |
 | `src/ui-help.js` | ~175 | 全局 `?` 功能帮助字典与独立帮助弹窗渲染层 | `helpUiModule`, `renderHelpModal` | `state.helpTopic` · `data-action`: `open-help`, `close-help` |
 | `src/ui-drag.js` | ~325 | 视口与面板尺寸/位置计算、悬浮球贴边休眠与拖拽、面板移动/缩放、列表拖拽排序与嵌套、分组 Sticky 吸顶监听 | `getViewportRect`, `repositionUI`, `syncOverlayBounds`, `wakeOrb`, `scheduleOrbIdle`, `applyOrbVisualState`, `updateStickyGroupHeaders`, `bindDragListeners`, `unbindDragListeners` | `.td-orb`, `.td-panel`, `.td-drag-grip`, `.td-resize-handle` |
 | `src/ui-views.js` | ~115 | 通用确认窗渲染、`renderModal` / `renderPreviewModal` 注册表外壳、主面板单条目通用预览编辑壳 | `renderConfirmModal`, `renderModal`, `renderPreviewModal`, `syncPreviewStatusUi`, `updatePickerList`, `updateSnapshotList` | `previewKey`（主面板单条预览/编辑） |

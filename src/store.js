@@ -544,7 +544,7 @@ export function createDefaultStore() {
       groupTextColor: '',
       entryTextColor: '',
       collapseNativePresetSettings: false,
-      renderNativeOnToggle: false,
+      renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
       autoScrollToNewMessageTop: false,
       takeoverNativeToast: false,

@@ -409,7 +409,7 @@ export function applyItemMutations(mutations) {
     try {
       let latestPreset = null;
       if (presetMut.size > 0 && hasTH('updatePresetWith')) {
-        const renderMode = state.store?.settings?.renderNativeOnToggle ? 'debounced' : 'none';
+        const renderMode = state.store?.settings?.renderNativeOnToggle !== false ? 'debounced' : 'none';
         latestPreset = await callTH('updatePresetWith', 'in_use', (preset) => {
           if (preset && Array.isArray(preset.prompts)) {
             preset.prompts.forEach((p) => {

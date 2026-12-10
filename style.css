@@ -283,9 +283,21 @@
 .td-btn.danger:hover { background: var(--td-danger); color: #fff; }
 .td-btn.warn { background: var(--td-single-soft); border-color: transparent; color: var(--td-single); }
 .td-btn.warn:hover { background: var(--td-single); color: #fff; }
-.td-btn.sm { min-height: 27px; padding: 0 8px; font-size: 11.5px; }
+.td-btn.sm { min-height: 28px; padding: 0 8px; font-size: 11.5px; }
 .td-btn.xs { min-height: 24px; padding: 0 7px; font-size: 11px; border-radius: 7px; }
 .td-btn.xs svg { width: 12px; height: 12px; }
+.td-btn.icon-only { width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 8px; }
+.td-btn.xs.icon-only { width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; border-radius: 7px; }
+.td-dual-btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; flex-shrink: 0; }
+.td-btn.is-loading, .td-icon-btn.is-loading, .td-group-menu-btn.is-loading { opacity: 0.72; cursor: wait; pointer-events: none; }
+.td-btn.is-loading::before, .td-icon-btn.is-loading::before, .td-group-menu-btn.is-loading::before {
+  content: ''; display: inline-block; width: 12px; height: 12px;
+  border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%;
+  animation: tdSpin 0.65s linear infinite; flex-shrink: 0;
+}
+.td-btn.xs.is-loading::before { width: 10px; height: 10px; }
+.td-btn.icon-only.is-loading svg, .td-icon-btn.is-loading svg { display: none; }
+@keyframes tdSpin { to { transform: rotate(360deg); } }
 
 .td-body {
   padding: 0 10px 26px; overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1; min-height: 0;

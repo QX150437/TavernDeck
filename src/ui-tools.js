@@ -17,7 +17,7 @@ import {
 } from './store.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
 import { getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport } from './dev-tools.js';
-import { ICONS, uiCtx, formatByteSize, openConfirm } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, openConfirm, withBtnLoading } from './ui-common.js';
 
 function getIgnoredLsKeysSet() {
   const arr = state.store?.extensions?.ignoredLocalStorageKeys;
@@ -432,7 +432,7 @@ export const toolsUiModule = {
                         <div class='td-log-head'>
                           <span class='td-log-badge'>${escapeHtml(l.level)}</span>
                           <span class='td-log-main'>[${escapeHtml(l.time)}] ${escapeHtml(l.message)}</span>
-                          <button type='button' class='td-btn xs' data-action='logs-copy-one' data-lidx='${idx}' title='复制本条日志'>复制</button>
+                          <button type='button' class='td-btn xs icon-only' data-action='logs-copy-one' data-lidx='${idx}' title='复制本条日志'>${ICONS.copy}</button>
                         </div>
                         ${(l.uiContext || l.step) ? `<div class='td-log-meta'>${l.uiContext ? `界面：${escapeHtml(l.uiContext)}` : ''}${l.uiContext && l.step ? ' · ' : ''}${l.step ? `步骤：${escapeHtml(l.step)}` : ''}</div>` : ''}
                         ${hasExtra && (l.trail || l.stack) ? `
@@ -567,10 +567,10 @@ export const toolsUiModule = {
                   </div>
                 </div>
                 <div class='td-storage-actions'>
-                  <button type='button' class='td-btn sm' data-action='storage-ls-preview' data-ls-key='${escapeHtml(it.key)}' data-ls-name='${escapeHtml(it.friendlyName)}'>预览</button>
-                  <button type='button' class='td-btn sm ${isIgnored ? 'warn' : ''}' data-action='storage-ls-toggle-ignore' data-ls-key='${escapeHtml(it.key)}' data-ls-name='${escapeHtml(it.friendlyName)}'>${isIgnored ? '取消忽略' : '忽略'}</button>
-                  ${canMigrate ? `<button type='button' class='td-btn sm primary' data-action='storage-migrate-local'>迁至后端</button>` : ''}
-                  <button type='button' class='td-btn sm danger' data-action='storage-ls-delete' data-ls-key='${escapeHtml(it.key)}' data-ls-name='${escapeHtml(it.friendlyName)}' data-ls-safety='${it.safety}'>清除</button>
+                  <button type='button' class='td-btn sm icon-only' data-action='storage-ls-preview' data-ls-key='${escapeHtml(it.key)}' data-ls-name='${escapeHtml(it.friendlyName)}' title='预览存储内容'>${ICONS.eye}</button>
+                  <button type='button' class='td-btn sm icon-only ${isIgnored ? 'warn' : ''}' data-action='storage-ls-toggle-ignore' data-ls-key='${escapeHtml(it.key)}' data-ls-name='${escapeHtml(it.friendlyName)}' title='${isIgnored ? '取消忽略' : '忽略此项'}'>${isIgnored ? ICONS.eye : ICONS.eyeOff}</button>
+                  ${canMigrate ? `<button type='button' class='td-btn sm icon-only primary' data-action='storage-migrate-local' title='迁移到酒馆后端'>${ICONS.upload}</button>` : ''}
+                  <button type='button' class='td-btn sm icon-only danger' data-action='storage-ls-delete' data-ls-key='${escapeHtml(it.key)}' data-ls-name='${escapeHtml(it.friendlyName)}' data-ls-safety='${it.safety}' title='清除此项'>${ICONS.trash}</button>
                 </div>
               </div>`;
           }).join('');
@@ -667,7 +667,7 @@ export const toolsUiModule = {
                         <div class='td-log-head'>
                           <span class='td-log-badge'>${escapeHtml(l.level)}</span>
                           <span class='td-log-main'>[${escapeHtml(l.time || '')}] ${escapeHtml(l.message)}</span>
-                          <button type='button' class='td-btn xs' data-action='storage-log-copy-one' data-lidx='${idx}' title='复制本条日志'>复制</button>
+                          <button type='button' class='td-btn xs icon-only' data-action='storage-log-copy-one' data-lidx='${idx}' title='复制本条日志'>${ICONS.copy}</button>
                         </div>
                         ${(l.uiContext || l.step) ? `<div class='td-log-meta'>${l.uiContext ? `界面：${escapeHtml(l.uiContext)}` : ''}${l.uiContext && l.step ? ' · ' : ''}${l.step ? `步骤：${escapeHtml(l.step)}` : ''}</div>` : ''}
                         ${hasExtra ? `
@@ -692,28 +692,30 @@ export const toolsUiModule = {
       e.preventDefault();
     }
     if (action === 'open-storage-manager') {
-      state.modal = {
-        type: 'storageManager',
-        sec1Open: false,
-        sec2Open: false,
-        sec3Open: false,
-        sec4Open: false,
-        backendOpen: true,
-        logsOpen: true,
-        payloadsOpen: false,
-        aiTplsOpen: false,
-        quickTplsOpen: false,
-        mvuOpen: false,
-        aiDraftsOpen: false,
-        ignoredVarsOpen: false,
-        extraBooksOpen: false,
-      };
-      uiCtx.renderModal();
-      flushBackendLogQueue().then(() => { if (state.modal?.type === 'storageManager') uiCtx.renderModal(); });
+      withBtnLoading(actionEl, () => {
+        state.modal = {
+          type: 'storageManager',
+          sec1Open: false,
+          sec2Open: false,
+          sec3Open: false,
+          sec4Open: false,
+          backendOpen: true,
+          logsOpen: true,
+          payloadsOpen: false,
+          aiTplsOpen: false,
+          quickTplsOpen: false,
+          mvuOpen: false,
+          aiDraftsOpen: false,
+          ignoredVarsOpen: false,
+          extraBooksOpen: false,
+        };
+        uiCtx.renderModal();
+        return flushBackendLogQueue().then(() => { if (state.modal?.type === 'storageManager') uiCtx.renderModal(); });
+      }, '统计中...');
       return true;
     }
     if (action === 'storage-refresh' && state.modal?.type === 'storageManager') {
-      flushBackendLogQueue().then(() => { if (state.modal?.type === 'storageManager') uiCtx.renderModal(); });
+      withBtnLoading(actionEl, () => flushBackendLogQueue().then(() => { if (state.modal?.type === 'storageManager') uiCtx.renderModal(); }));
       return true;
     }
     if (action === 'storage-toggle-sec' && state.modal?.type === 'storageManager') {
@@ -736,12 +738,12 @@ export const toolsUiModule = {
     if (action === 'storage-view-log-day') {
       const date = actionEl.getAttribute('data-date');
       if (!date) return true;
-      getBackendLogDayDetail(date).then((res) => {
+      withBtnLoading(actionEl, () => getBackendLogDayDetail(date).then((res) => {
         state.previewKey = null;
         state.snapshotDetailId = null;
         state.previewCtx = { type: 'backendLogDay', date: res.date, fileName: res.fileName, logs: res.logs, missing: res.missing, filter: 'ALL' };
         uiCtx.renderPreviewModal();
-      }).catch((err) => { logError('读取后端日志文件失败', err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError('读取后端日志文件失败', err); notify('error', err.message || String(err)); }), '读取中...');
       return true;
     }
     if (action === 'storage-del-log-day') {
@@ -830,10 +832,10 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-export-backup') {
-      exportStoreData({ includeAll: true }).then((payload) => {
+      withBtnLoading(actionEl, () => exportStoreData({ includeAll: true }).then((payload) => {
         downloadJsonFile(payload, `TavernDeck-全量备份-${new Date().toISOString().slice(0, 10)}.json`);
         notify('success', '已导出全量配置与快照备份');
-      }).catch((err) => { logError('导出备份失败', err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError('导出备份失败', err); notify('error', err.message || String(err)); }), '打包中...');
       return true;
     }
     if (action === 'storage-clear-orb-img') {
@@ -948,10 +950,12 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-open-ls-manager') {
-      state.previewKey = null;
-      state.snapshotDetailId = null;
-      state.previewCtx = { type: 'localStorageManager', filter: 'all', query: '', batchMode: false, selectedKeys: new Set() };
-      uiCtx.renderPreviewModal();
+      withBtnLoading(actionEl, () => {
+        state.previewKey = null;
+        state.snapshotDetailId = null;
+        state.previewCtx = { type: 'localStorageManager', filter: 'all', query: '', batchMode: false, selectedKeys: new Set() };
+        uiCtx.renderPreviewModal();
+      }, '扫描中...');
       return true;
     }
     if (action === 'storage-ls-refresh' && state.previewCtx?.type === 'localStorageManager') {
@@ -1260,19 +1264,19 @@ export const toolsUiModule = {
     }
     if (action === 'toggle-io-exp-opt' && state.modal?.type === 'ioCenter') { const k = actionEl.getAttribute('data-key'); state.modal[k] = !state.modal[k]; actionEl.classList.toggle('on', !!state.modal[k]); return true; }
     if (action === 'export-all-json') {
-      exportStoreData({ includeAll: true }).then((payload) => {
+      withBtnLoading(actionEl, () => exportStoreData({ includeAll: true }).then((payload) => {
         downloadJsonFile(payload, `TavernDeck-全量备份-${new Date().toISOString().slice(0, 10)}.json`);
         notify('success', '已导出全量配置备份');
-      }).catch((err) => { logError('导出全部配置失败', err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError('导出全部配置失败', err); notify('error', err.message || String(err)); }), '导出中...');
       return true;
     }
     if (action === 'export-partial-json' && state.modal?.type === 'ioCenter') {
       const ids = Array.from(state.modal.selectedSchemeIds);
       if (ids.length === 0 && !state.modal.expSnapshots && !state.modal.expSettings) { notify('warning', '请至少勾选一项要导出的内容'); return true; }
-      exportStoreData({ schemeIds: ids, includeSnapshots: !!state.modal.expSnapshots, includeSettings: !!state.modal.expSettings }).then((payload) => {
+      withBtnLoading(actionEl, () => exportStoreData({ schemeIds: ids, includeSnapshots: !!state.modal.expSnapshots, includeSettings: !!state.modal.expSettings }).then((payload) => {
         downloadJsonFile(payload, `TavernDeck-局部备份-${new Date().toISOString().slice(0, 10)}.json`);
         notify('success', '已导出局部配置备份');
-      }).catch((err) => { logError('导出局部配置失败', err); notify('error', err.message || String(err)); });
+      }).catch((err) => { logError('导出局部配置失败', err); notify('error', err.message || String(err)); }), '导出中...');
       return true;
     }
     if (action === 'trigger-io-file' && state.modal?.type === 'ioCenter') { modalLayerEl?.querySelector('#td-io-file-input')?.click(); return true; }

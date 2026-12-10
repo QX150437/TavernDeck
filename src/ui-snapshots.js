@@ -6,7 +6,7 @@ import {
   computeSnapshotDiff, computeDetailedSnapshotDiff, applySnapshot,
   applySelectiveSnapshot, saveSnapshotAsNewTarget, exportSingleSnapshotAsStandardJson,
 } from './snapshot.js';
-import { ICONS, uiCtx, formatByteSize, openConfirm } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, openConfirm, withBtnLoading } from './ui-common.js';
 
 export function updateSnapshotList() {
   const modalLayerEl = uiCtx.getModalLayer();
@@ -89,15 +89,15 @@ export function updateSnapshotList() {
           ${canCompare
             ? `<button class='td-btn sm warn' data-action='compare-snapshot-with' data-snap-id='${escapeHtml(s.id)}'>与它对比</button>`
             : `<button class='td-btn sm ${isCompareBase ? 'warn' : ''}' data-action='compare-snapshot-pick' data-snap-id='${escapeHtml(s.id)}'>${isCompareBase ? '待选对比...' : '对比'}</button>`}
-          <button class='td-icon-btn ${isExpanded ? 'is-active' : ''}' data-action='toggle-snap-card-menu' data-snap-id='${escapeHtml(s.id)}' title='更多操作'>${ICONS.more}</button>
+          <button class='td-btn sm icon-only ${isExpanded ? 'is-active' : ''}' data-action='toggle-snap-card-menu' data-snap-id='${escapeHtml(s.id)}' title='更多操作'>${ICONS.more}</button>
         </div>
         ${isExpanded ? `
           <div class='td-snap-extra-actions'>
-            <button class='td-btn sm' data-action='pin-snapshot' data-snap-id='${escapeHtml(s.id)}'>${s.pinned ? '取消置顶' : '置顶'}</button>
-            <button class='td-btn sm' data-action='overwrite-snapshot' data-snap-id='${escapeHtml(s.id)}'>更新覆盖</button>
-            <button class='td-btn sm' data-action='rename-snapshot' data-snap-id='${escapeHtml(s.id)}'>${ICONS.edit} 名称/备注</button>
-            <button class='td-btn sm' data-action='export-snapshot' data-snap-id='${escapeHtml(s.id)}'>${ICONS.download} 导出</button>
-            <button class='td-btn sm danger' data-action='delete-snapshot' data-snap-id='${escapeHtml(s.id)}'>${ICONS.trash} 删除</button>
+            <button class='td-btn sm icon-only ${s.pinned ? 'primary' : ''}' data-action='pin-snapshot' data-snap-id='${escapeHtml(s.id)}' title='${s.pinned ? '取消置顶' : '置顶快照'}'>${ICONS.pin}</button>
+            <button class='td-btn sm icon-only' data-action='overwrite-snapshot' data-snap-id='${escapeHtml(s.id)}' title='用当前状态更新覆盖'>${ICONS.refresh}</button>
+            <button class='td-btn sm icon-only' data-action='rename-snapshot' data-snap-id='${escapeHtml(s.id)}' title='修改名称与备注'>${ICONS.edit}</button>
+            <button class='td-btn sm icon-only' data-action='export-snapshot' data-snap-id='${escapeHtml(s.id)}' title='导出快照'>${ICONS.download}</button>
+            <button class='td-btn sm icon-only danger' data-action='delete-snapshot' data-snap-id='${escapeHtml(s.id)}' title='删除快照'>${ICONS.trash}</button>
           </div>` : ''}
       </div>`;
   }).join('');
@@ -530,7 +530,7 @@ export const snapshotsUiModule = {
         const snapId = genId();
         sp._saving = true;
 
-        (async () => {
+        withBtnLoading(actionEl, async () => {
           let snap = null;
           if (sp.kind === 'worldbook' && m?.type === 'worldbookDetail') {
             const entries = cloneWorldbookEntries(m.entries || []);
@@ -614,7 +614,7 @@ export const snapshotsUiModule = {
             uiCtx.renderMain();
             notify('success', `已保存${sp.kind === 'worldbook' ? '世界书' : '预设'}快照「${snap.name}」`);
           }
-        })().catch((err) => {
+        }, '保存中...').catch((err) => {
           sp._saving = false;
           logError('新建快照失败', err);
           notify('error', err.message || String(err));
@@ -624,20 +624,22 @@ export const snapshotsUiModule = {
     }
 
     if (action === 'open-snapshots') {
-      state.modal = {
-        type: 'snapshots',
-        kind: 'preset',
-        targetBook: '',
-        createMode: 'state',
-        filter: 'current',
-        search: '',
-        draftName: '',
-        draftNote: '',
-        createOpen: false,
-        expandedCardId: null,
-        compareBaseId: null,
-      };
-      uiCtx.renderModal();
+      withBtnLoading(actionEl, () => {
+        state.modal = {
+          type: 'snapshots',
+          kind: 'preset',
+          targetBook: '',
+          createMode: 'state',
+          filter: 'current',
+          search: '',
+          draftName: '',
+          draftNote: '',
+          createOpen: false,
+          expandedCardId: null,
+          compareBaseId: null,
+        };
+        uiCtx.renderModal();
+      }, '加载中...');
       return true;
     }
     if (action === 'toggle-snap-create-box' && state.modal?.type === 'snapshots') {
@@ -674,7 +676,7 @@ export const snapshotsUiModule = {
       if (state.modal.kind === 'worldbook') {
         const bookName = modalLayerEl?.querySelector('#td-snap-wb-select')?.value || state.modal.targetBook;
         if (!bookName) { notify('warning', '请先选择目标世界书'); return true; }
-        captureWorldbookSnapshotData(bookName, customName, state.modal.createMode, { note: customNote })
+        withBtnLoading(actionEl, () => captureWorldbookSnapshotData(bookName, customName, state.modal.createMode, { note: customNote })
           .then((snap) => {
             state.store.snapshots = state.store.snapshots || [];
             state.store.snapshots.unshift(snap);
@@ -685,11 +687,11 @@ export const snapshotsUiModule = {
             uiCtx.renderMain();
             notify('success', `已保存世界书快照「${snap.name}」`);
           })
-          .catch((err) => { logError('创建世界书快照失败', err); notify('error', err.message || String(err)); });
+          .catch((err) => { logError('创建世界书快照失败', err); notify('error', err.message || String(err)); }), '保存中...');
         return true;
       }
 
-      captureCurrentSnapshotData(customName, state.modal.createMode, { note: customNote })
+      withBtnLoading(actionEl, () => captureCurrentSnapshotData(customName, state.modal.createMode, { note: customNote })
         .then((snap) => {
           state.store.snapshots = state.store.snapshots || [];
           state.store.snapshots.unshift(snap);
@@ -700,7 +702,7 @@ export const snapshotsUiModule = {
           uiCtx.renderMain();
           notify('success', `已保存快照「${snap.name}」`);
         })
-        .catch((err) => { logError('创建预设快照失败', err); notify('error', err.message || String(err)); });
+        .catch((err) => { logError('创建预设快照失败', err); notify('error', err.message || String(err)); }), '保存中...');
       return true;
     }
     if (action === 'undo-last-restore') {
@@ -741,10 +743,10 @@ export const snapshotsUiModule = {
     if (action === 'export-snapshot') {
       const snap = (state.store.snapshots || []).find((s) => s.id === actionEl.getAttribute('data-snap-id'));
       if (snap) {
-        exportSingleSnapshotAsStandardJson(snap).catch((err) => {
+        withBtnLoading(actionEl, () => exportSingleSnapshotAsStandardJson(snap).catch((err) => {
           logError('导出快照失败', err);
           notify('error', err.message || String(err));
-        });
+        }));
       }
       return true;
     }
@@ -769,7 +771,7 @@ export const snapshotsUiModule = {
         state.modal.compareBaseId = null;
         uiCtx.renderModal();
       }
-      computeDetailedSnapshotDiff(snap, baseSnap).then((diff) => {
+      withBtnLoading(actionEl, () => computeDetailedSnapshotDiff(snap, baseSnap).then((diff) => {
         const selectedDiffIds = new Set();
         if (!baseSnap) {
           diff.switchDiffs.forEach((d) => { if (d.restorable) selectedDiffIds.add(d.diffId); });
@@ -791,7 +793,7 @@ export const snapshotsUiModule = {
       }).catch((err) => {
         logError('计算快照差异失败', err);
         notify('error', err.message || String(err));
-      });
+      }), '计算中...');
       return true;
     }
     if (action === 'toggle-snap-diff-expand' && state.snapshotDetailCtx) {
