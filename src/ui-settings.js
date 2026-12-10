@@ -428,6 +428,7 @@ export const settingsUiModule = {
     const unlockOrb = !!s.unlockOrbSliders;
     const showOrb = s.showOrb !== false, enableExt = !!s.enableExtButton, enableTopBar = !!s.enableTopBarButton;
     const enableDrag = !!s.enableDragSort, collapseNative = !!s.collapseNativePresetSettings;
+    const renderNativeOnToggle = !!s.renderNativeOnToggle;
     const autoScrollBottom = !!s.autoScrollToBottomOnChatOpen;
     const autoScrollNewTop = !!s.autoScrollToNewMessageTop;
     const takeoverNativeToast = !!s.takeoverNativeToast;
@@ -503,6 +504,13 @@ export const settingsUiModule = {
                 <div class='td-setting-desc'>将酒馆预设下拉框下方的原生设定区域折叠，保留预设条目（可随时点横条原样展开）</div>
               </div>
               <button type='button' class='td-switch ${collapseNative ? 'on' : ''}' data-action='toggle-native-preset-collapse'></button>
+            </div>
+            <div class='td-setting-row'>
+              <div>
+                <div class='td-setting-title'>开关条目时重绘酒馆原生预设列表</div>
+                <div class='td-setting-desc'>关闭后，通过总控台分组开关预设条目时不触发酒馆原生列表重绘，可显著减少大型预设卡顿（状态仍实时生效）</div>
+              </div>
+              <button type='button' class='td-switch ${renderNativeOnToggle ? 'on' : ''}' data-action='toggle-render-native-on-toggle'></button>
             </div>
             <div class='td-setting-row'>
               <div>
@@ -753,6 +761,15 @@ export const settingsUiModule = {
       state.store.settings.collapseNativePresetSettings = nextVal;
       saveStore(state.store); actionEl.classList.toggle('on', nextVal); syncNativePresetCollapse();
       notify('info', nextVal ? '已折叠酒馆原生预设设定区域' : '已展开酒馆原生预设设定区域');
+      return true;
+    }
+    if (action === 'toggle-render-native-on-toggle') {
+      const nextVal = !state.store.settings.renderNativeOnToggle;
+      state.store.settings.renderNativeOnToggle = nextVal;
+      saveStore(state.store);
+      panelMainEl?.querySelectorAll("[data-action='toggle-render-native-on-toggle']").forEach((el) => el.classList.toggle('on', nextVal));
+      modalLayerEl?.querySelectorAll("[data-action='toggle-render-native-on-toggle']").forEach((el) => el.classList.toggle('on', nextVal));
+      notify('info', nextVal ? '已开启：开关条目时同步重绘酒馆原生预设列表' : '已关闭原生重绘：分组开关条目将跳过后台列表重绘以减少卡顿');
       return true;
     }
     if (action === 'toggle-auto-scroll-bottom') {

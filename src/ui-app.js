@@ -372,7 +372,13 @@ export function renderMain() {
       </div>
       <div class='td-drawer-actions'>
         <div class='td-stat-pill' title='${escapeHtml(activeSources.length > 0 ? `当前方案来源：${activeSources.join('、')}` : '当前方案未绑定源')}'><span>启用 <strong>${enabledPresetTotal}</strong>/${state.catalog.preset.length} · ${activeSources.length > 0 ? `已绑 ${activeSources.length} 源` : '未指定源'}</span></div>
-        <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建分组</button>
+        <div style='display:flex;align-items:center;gap:6px;flex-shrink:0;'>
+          <span style='display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--td-text-muted);' title='关闭后，通过分组开关预设条目时不重绘酒馆原生预设列表，可大幅减少大型预设卡顿'>
+            <span>原生重绘</span>
+            <button type='button' class='td-switch sm ${state.store.settings.renderNativeOnToggle ? 'on' : ''}' data-action='toggle-render-native-on-toggle'></button>
+          </span>
+          <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建分组</button>
+        </div>
       </div>
       ${activeSources.length > 0 ? `
         <div class='td-scheme-sources-row'>

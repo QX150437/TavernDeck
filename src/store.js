@@ -544,6 +544,7 @@ export function createDefaultStore() {
       groupTextColor: '',
       entryTextColor: '',
       collapseNativePresetSettings: false,
+      renderNativeOnToggle: false,
       autoScrollToBottomOnChatOpen: false,
       autoScrollToNewMessageTop: false,
       takeoverNativeToast: false,
@@ -660,6 +661,7 @@ export function loadStore() {
     }
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
+    settings.renderNativeOnToggle = !!settings.renderNativeOnToggle;
     settings.autoScrollToBottomOnChatOpen = !!settings.autoScrollToBottomOnChatOpen;
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;
     settings.takeoverNativeToast = !!settings.takeoverNativeToast;
@@ -1533,6 +1535,144 @@ export function cleanOrphanSnapshotPayloads() {
   });
   if (removed > 0) writeAllSnapshotPayloads(map);
   return removed;
+}
+
+export function getLocalStorageEntriesDiagnostics() {
+  const quotaEstimateBytes = 5 * 1024 * 1024;
+  const items = [];
+  let totalBytes = 0;
+  let tdBytes = 0;
+  let safeBytes = 0;
+  let safeCount = 0;
+  let cautionCount = 0;
+  let tdCount = 0;
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const snapIds = new Set((state.store?.snapshots || []).map((s) => s.id));
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        const val = localStorage.getItem(key) || '';
+        const bytes = getUtf8ByteLength(key) + getUtf8ByteLength(val);
+        totalBytes += bytes;
+
+        let isTd = false;
+        let safety = 'caution';
+        let category = 'setting';
+        let friendlyName = key;
+        let description = '酒馆或其他扩展的配置/界面状态，清除后可能导致对应插件或界面恢复默认设置。';
+
+        if (key === MERGE_DRAFTS_STORAGE_KEY) {
+          isTd = true;
+          safety = 'safe';
+          category = 'td';
+          friendlyName = 'TavernDeck 对比缝合草稿';
+          description = '未保存的预设/世界书对比缝合临时进度，清除后不影响已保存的预设和世界书。';
+        } else if (key === SNAPSHOT_PAYLOADS_STORAGE_KEY) {
+          isTd = true;
+          const map = readAllSnapshotPayloads();
+          const mapKeys = Object.keys(map);
+          const allOrphans = mapKeys.length === 0 || mapKeys.every((id) => !snapIds.has(id));
+          safety = allOrphans ? 'safe' : 'caution';
+          category = 'td';
+          friendlyName = 'TavernDeck 旧版快照载荷';
+          description = allOrphans
+            ? '仅包含未关联任何快照的孤儿遗留数据，可安全清除释放配额。'
+            : '旧版浏览器本地完整快照数据，建议优先点击「迁至后端」，或确认无需保留后再清除。';
+        } else if (/(?:^|[_\-.])(cache|temp|tmp|log|logs|history|draft|drafts|backup|debug|toast|scroll|recent|search|telemetry|analytics)(?:$|[_\-.])/i.test(key)
+          || /cache|temp|draft|history/i.test(key)) {
+          safety = 'safe';
+          category = 'cache';
+          description = '疑似缓存、历史记录或临时状态数据，清除后通常会自动重建，可安全释放空间。';
+        }
+
+        if (isTd) {
+          tdBytes += bytes;
+          tdCount++;
+        }
+        if (safety === 'safe') {
+          safeBytes += bytes;
+          safeCount++;
+        } else {
+          cautionCount++;
+        }
+
+        items.push({
+          key,
+          friendlyName,
+          description,
+          safety,
+          category,
+          isTd,
+          bytes,
+        });
+      }
+    }
+  } catch (e) {
+    logWarn('读取 localStorage 诊断列表失败', e);
+  }
+
+  items.sort((a, b) => b.bytes - a.bytes);
+  return {
+    quotaEstimateBytes,
+    totalBytes,
+    tdBytes,
+    otherBytes: Math.max(0, totalBytes - tdBytes),
+    safeBytes,
+    safeCount,
+    cautionCount,
+    tdCount,
+    items,
+  };
+}
+
+export function getLocalStorageItemPreview(key, maxLen = 8000) {
+  try {
+    if (typeof localStorage === 'undefined' || !key) return { exists: false, text: '', truncated: false, totalChars: 0, bytes: 0 };
+    const raw = localStorage.getItem(key);
+    if (raw === null) return { exists: false, text: '', truncated: false, totalChars: 0, bytes: 0 };
+    const bytes = getUtf8ByteLength(key) + getUtf8ByteLength(raw);
+    const truncated = raw.length > maxLen;
+    return {
+      exists: true,
+      text: truncated ? raw.slice(0, maxLen) : raw,
+      truncated,
+      totalChars: raw.length,
+      bytes,
+    };
+  } catch (e) {
+    return { exists: false, text: '', truncated: false, totalChars: 0, bytes: 0 };
+  }
+}
+
+export function deleteLocalStorageKey(key) {
+  if (typeof localStorage === 'undefined' || !key) return 0;
+  const raw = localStorage.getItem(key);
+  if (raw === null) return 0;
+  const bytes = getUtf8ByteLength(key) + getUtf8ByteLength(raw);
+  localStorage.removeItem(key);
+
+  if (key === SNAPSHOT_PAYLOADS_STORAGE_KEY) {
+    snapshotPayloadCache = {};
+    repairMissingSnapshotPayloads();
+  } else if (key === MERGE_DRAFTS_STORAGE_KEY) {
+    state.mergeDrafts = { preset: null, worldbook: null };
+  }
+  return bytes;
+}
+
+export function cleanSafeLocalStorageKeys(keys) {
+  let count = 0;
+  let freedBytes = 0;
+  (keys || []).forEach((k) => {
+    const freed = deleteLocalStorageKey(k);
+    if (freed > 0) {
+      count++;
+      freedBytes += freed;
+    }
+  });
+  return { count, freedBytes };
 }
 
 export function repairMissingSnapshotPayloads() {
