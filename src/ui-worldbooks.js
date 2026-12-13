@@ -18,6 +18,10 @@ import {
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
+import {
+  makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft,
+  saveDetailEditDraft, getDetailEditDraftsByKind, getDetailEditDraft, clearDetailEditDraft,
+} from './edit-draft.js';
 import { createAiEditPreviewCtx } from './ui-ai-assistant.js';
 
 function serializeWbEntries(entries) {
@@ -28,6 +32,9 @@ function syncWbDetailDirty(m) {
   if (!m || m.type !== 'worldbookDetail') return false;
   if (typeof m.savedSnapshot === 'string') {
     m.dirty = serializeWbEntries(m.entries) !== m.savedSnapshot;
+  }
+  if (m.dirty) {
+    saveDetailEditDraft('worldbook', m.bookName, { entries: m.entries });
   }
   return !!m.dirty;
 }
@@ -183,6 +190,7 @@ export const worldbooksUiModule = {
             .then(() => {
               m.savedSnapshot = serializeWbEntries(m.entries);
               m.dirty = false;
+              clearDetailEditDraft('worldbook', m.bookName);
               notify('success', `已保存世界书「${m.bookName}」`);
               return refreshWorldbookCatalog(false);
             })
@@ -196,7 +204,10 @@ export const worldbooksUiModule = {
             });
         },
       },
-      onConfirm: onProceed,
+      onConfirm: () => {
+        clearDetailEditDraft('worldbook', m.bookName);
+        onProceed();
+      },
     });
     return true;
   },
@@ -240,10 +251,21 @@ export const worldbooksUiModule = {
           </div>`;
       }).join('');
 
+      const detailDrafts = getDetailEditDraftsByKind('worldbook');
+      const draftsBannerHtml = detailDrafts.map((d) => `
+        <div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>
+          <span style='flex:1;min-width:140px;'>未保存编辑草稿：${escapeHtml(d.name)}</span>
+          <span style='display:flex;gap:5px;flex-shrink:0;'>
+            <button type='button' class='td-btn xs primary' data-action='wbm-resume-detail-draft' data-name='${escapeHtml(d.name)}'>继续编辑</button>
+            <button type='button' class='td-btn xs' data-action='wbm-discard-detail-draft' data-name='${escapeHtml(d.name)}'>丢弃</button>
+          </span>
+        </div>`).join('');
+
       modalLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'><div class='td-modal-title'>${ICONS.layers} 世界书管理 (${snap.allBooks.length})</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='worldbookManager' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div>
           <div class='td-modal-body td-picker-body' style='gap:7px;'>
+            ${draftsBannerHtml}
             <div class='td-compact-bar'>
               <input class='td-input' id='td-wbm-search' type='text' placeholder='搜索世界书名称...' value='${escapeHtml(m.query || '')}' style='flex:1;min-width:110px;height:30px;font-size:12.5px;border-radius:8px;' />
               <button class='td-btn sm primary' data-action='wbm-create' style='min-height:30px;'>${ICONS.plus} 新建</button>
@@ -360,6 +382,7 @@ export const worldbooksUiModule = {
   renderPreview(previewLayerEl) {
     if (state.previewCtx?.type === 'wbContentEdit' && state.modal?.type === 'worldbookDetail') {
       const e = state.previewCtx.entry;
+      const draftBanner = renderEntryDraftBannerHtml(makeEntryDraftKey('wbContent', state.modal.bookName, e.uid ?? state.previewCtx.idx));
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
@@ -368,6 +391,7 @@ export const worldbooksUiModule = {
             <div style='display:flex;gap:4px;'><button class='td-icon-btn' data-action='preview-undo' title='撤销 (后退)' disabled>${ICONS.undo}</button><button class='td-icon-btn' data-action='preview-redo' title='重做 (前进)' disabled>${ICONS.redo}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div>
           </div>
           <div class='td-modal-body'>
+            ${draftBanner}
             <div class='td-field'><label class='td-label'>条目标题</label><input class='td-input' id='td-edit-name' type='text' value='${escapeHtml(e.name || '')}' /></div>
             <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:0;'><label class='td-label'>条目正文（支持撤销/重做）</label>${renderQuickInsertHtml('td-edit-content')}${renderSearchableTextareaHtml({ id: 'td-edit-content', value: e.content || '', minHeight: '200px' })}</div>
           </div>
@@ -532,6 +556,36 @@ export const worldbooksUiModule = {
     }
     if (action === 'open-worldbook-manager') {
       withBtnLoading(actionEl, () => { state.modal = { type: 'worldbookManager', filter: 'all', query: '' }; uiCtx.renderModal(); }, '加载中...');
+      return true;
+    }
+    if (action === 'wbm-discard-detail-draft') {
+      const name = actionEl.getAttribute('data-name') || '';
+      clearDetailEditDraft('worldbook', name);
+      uiCtx.renderModal();
+      notify('info', '已丢弃世界书编辑草稿');
+      return true;
+    }
+    if (action === 'wbm-resume-detail-draft') {
+      const name = actionEl.getAttribute('data-name') || '';
+      const draft = getDetailEditDraft('worldbook', name);
+      if (!draft) { notify('warning', '未找到对应草稿'); return true; }
+      withBtnLoading(actionEl, () => callTH('getWorldbook', name).then((liveEntries) => {
+        const clonedLive = (liveEntries || []).map(cloneWorldbookEntry);
+        state.modal = {
+          type: 'worldbookDetail',
+          bookName: name,
+          entries: draft.entries || clonedLive,
+          savedSnapshot: serializeWbEntries(clonedLive),
+          query: '',
+          dirty: true,
+          toolsOpen: false,
+          batchMode: false,
+          selectedIdx: new Set(),
+          prevManagerState: state.modal?.type === 'worldbookManager' ? { filter: state.modal.filter || 'all', query: state.modal.query || '' } : null,
+        };
+        uiCtx.renderModal();
+        notify('info', '已恢复上次未保存的世界书编辑草稿');
+      }).catch((err) => { logError('恢复世界书草稿失败', err); notify('error', err.message || String(err)); }), '恢复中...');
       return true;
     }
     if (action === 'wbm-set-filter' && state.modal?.type === 'worldbookManager') { state.modal.filter = actionEl.getAttribute('data-filter') || 'all'; uiCtx.renderModal(); return true; }
@@ -712,6 +766,7 @@ export const worldbooksUiModule = {
       pushEditSnapshot(true);
       const snap = readPreviewSnapshot(), target = state.modal.entries[state.previewCtx.idx];
       if (target && snap) { if (snap.name.trim()) target.name = snap.name.trim(); target.content = snap.content; state.modal.dirty = true; }
+      clearEntryEditDraft(makeEntryDraftKey('wbContent', state.modal.bookName, state.previewCtx.entry?.uid ?? state.previewCtx.idx));
       state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
       return true;
     }
@@ -755,7 +810,12 @@ export const worldbooksUiModule = {
         prevent_outgoing: !!previewLayerEl?.querySelector('#td-wbe-prevout')?.checked,
       });
       if (previewLayerEl?.querySelector('#td-edit-content')) eObj.content = snap?.content ?? '';
-      if (state.previewCtx.isNew) state.modal.entries.push(eObj); else state.modal.entries[state.previewCtx.idx] = eObj;
+      if (state.previewCtx.isNew) {
+        state.modal.entries.push(eObj);
+        clearEntryEditDraft(makeEntryDraftKey('wbNewEntry', state.modal.bookName));
+      } else {
+        state.modal.entries[state.previewCtx.idx] = eObj;
+      }
       state.modal.dirty = true; state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
       return true;
     }
@@ -777,7 +837,7 @@ export const worldbooksUiModule = {
         onConfirm: () => {
           callTH('replaceWorldbook', m.bookName, m.entries, { render: 'debounced' }).then(() => {
             m.savedSnapshot = serializeWbEntries(m.entries);
-            m.dirty = false; notify('success', `已保存世界书「${m.bookName}」`); return refreshWorldbookCatalog(false);
+            m.dirty = false; clearDetailEditDraft('worldbook', m.bookName); notify('success', `已保存世界书「${m.bookName}」`); return refreshWorldbookCatalog(false);
           }).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('保存世界书失败', err); notify('error', `保存世界书失败: ${err.message || err}`); });
         },
       });

@@ -5,6 +5,7 @@ import {
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
+import { makeEntryDraftKey, renderEntryDraftBannerHtml } from './edit-draft.js';
 import { updatePickerList } from './ui-groups.js';
 import { updateSnapshotList } from './ui-snapshots.js';
 
@@ -111,8 +112,9 @@ export function renderPreviewModal() {
     fieldsHtml += `<div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:0;'><label class='td-label'>条目内容 ${isPlaceholder ? '（此条为酒馆内置占位符，一般无正文）' : ''}</label>${renderQuickInsertHtml('td-edit-content')}${editorHtml}</div>`;
   }
 
+  const draftBanner = renderEntryDraftBannerHtml(makeEntryDraftKey('preview', state.previewKey));
   previewLayerEl.classList.add('is-open');
-  previewLayerEl.innerHTML = `<div class='td-modal td-modal-tall'><div class='td-modal-head'><div class='td-modal-title' title='编辑与预览 · ${escapeHtml(item.name)}'>编辑与预览 · ${escapeHtml(item.name)}</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='preview-undo' title='撤销 (后退)' disabled>${ICONS.undo}</button><button class='td-icon-btn' data-action='preview-redo' title='重做 (前进)' disabled>${ICONS.redo}</button><button class='td-icon-btn' data-action='copy-preview' title='复制内容'>${ICONS.copy}</button><button class='td-icon-btn' data-action='open-help' data-help-key='entryPreview' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview' title='关闭'>${ICONS.close}</button></div></div><div class='td-modal-body'><div class='td-preview-meta'>${metaHtml}</div>${fieldsHtml}</div><div class='td-modal-foot'>${ref.type === 'regex' ? `<button type='button' class='td-btn' data-action='preview-test-regex' style='margin-right:auto;'>测试正则</button>` : ''}<button class='td-btn' data-action='close-preview'>取消</button><button class='td-btn primary' data-action='save-preview-edit'>${ICONS.save} 保存更改</button></div></div>`;
+  previewLayerEl.innerHTML = `<div class='td-modal td-modal-tall'><div class='td-modal-head'><div class='td-modal-title' title='编辑与预览 · ${escapeHtml(item.name)}'>编辑与预览 · ${escapeHtml(item.name)}</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='preview-undo' title='撤销 (后退)' disabled>${ICONS.undo}</button><button class='td-icon-btn' data-action='preview-redo' title='重做 (前进)' disabled>${ICONS.redo}</button><button class='td-icon-btn' data-action='copy-preview' title='复制内容'>${ICONS.copy}</button><button class='td-icon-btn' data-action='open-help' data-help-key='entryPreview' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview' title='关闭'>${ICONS.close}</button></div></div><div class='td-modal-body'>${draftBanner}<div class='td-preview-meta'>${metaHtml}</div>${fieldsHtml}</div><div class='td-modal-foot'>${ref.type === 'regex' ? `<button type='button' class='td-btn' data-action='preview-test-regex' style='margin-right:auto;'>测试正则</button>` : ''}<button class='td-btn' data-action='close-preview'>取消</button><button class='td-btn primary' data-action='save-preview-edit'>${ICONS.save} 保存更改</button></div></div>`;
   bindEditorSearchEvents(previewLayerEl);
   editHistory.stack = [readPreviewSnapshot()];
   editHistory.index = 0;

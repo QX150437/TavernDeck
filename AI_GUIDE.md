@@ -85,6 +85,7 @@
 | `src/worldbook-merge.js` | ~450 | 世界书 Diff/双栏会话构建（UID/名称/策略/递归/时效比对）、变更明细生成与缝合写回 | `describeWorldbookChanges`, `buildWorldbookDiffSession`, `executeWorldbookStitch` | 世界书对比与缝合算法 |
 | `src/ai-preset-edit.js` | ~354 | 读取连接配置与代理预设、拉取模型列表、执行 AI 预设编辑 / AI 世界书编辑 / AI MVU 补全请求 | `getAvailableApiTargets`, `fetchModelsForApiTarget`, `runAiPresetEdit`, `runAiWorldbookEdit`, `runAiMvuUpdate` | AI 接口调度 |
 | `src/merge-ui.js` | ~656 | 左右对照逐行高亮手动缝合弹窗、属性差异对比栏、草稿自动防抖暂存与恢复 | `initPresetMergeCustomCtx`, `initWbMergeCustomCtx`, `renderPresetMergeCustomModal`, `renderWbMergeCustomModal`, `handleMergeUiClick`, `handleMergeUiInput`, `flushActiveMergeDraft` | `previewCtx.type`: `mergeCustom`, `wbMergeCustom`<br>`data-action`: `merge-*`, `wbm-fill-text`, `wbm-save-merge-custom`, `toggle-merge-sync-scroll`, `toggle-merge-content-only` |
+| `src/edit-draft.js` | ~260 | 内容编辑防丢失草稿（单条目正文草稿与预设/世界书详情未保存草稿持久化、恢复与清理） | `makeEntryDraftKey`, `getEntryEditDraft`, `clearEntryEditDraft`, `saveDetailEditDraft`, `getDetailEditDraftsByKind`, `clearDetailEditDraft`, `renderEntryDraftBannerHtml`, `scheduleActiveEditDraftSave`, `flushActiveEditDraft`, `clearActiveEditDraftOnCancel`, `restoreEntryDraftToDom` | `data-action`: `edit-draft-restore`, `edit-draft-discard` |
 
 ### 3. UI 基础设施与业务子模块层
 

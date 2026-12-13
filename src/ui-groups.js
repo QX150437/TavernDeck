@@ -16,6 +16,7 @@ import {
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail } from './preset-manager.js';
 import { ICONS, uiCtx, openConfirm, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
+import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
 const FILTER_LABELS = { all: '全部', enabled: '已启用', disabled: '未启用', selected: '已勾选' };
@@ -668,7 +669,7 @@ export const groupsUiModule = {
         details: changeDetails,
         confirmText: '确认保存',
         confirmClass: 'primary',
-        onConfirm: () => withBtnLoading(actionEl, () => saveEditedEntry(targetKey, fields).then((ok) => { if (ok) { uiCtx.renderMain(); uiCtx.renderPreviewModal(); if (state.modal?.type === 'picker') updatePickerList(); } }), '保存中...'),
+        onConfirm: () => withBtnLoading(actionEl, () => saveEditedEntry(targetKey, fields).then((ok) => { if (ok) { clearEntryEditDraft(makeEntryDraftKey('preview', targetKey)); uiCtx.renderMain(); uiCtx.renderPreviewModal(); if (state.modal?.type === 'picker') updatePickerList(); } }), '保存中...'),
       });
       return true;
     }

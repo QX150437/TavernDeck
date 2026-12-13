@@ -326,6 +326,7 @@ export function flushAiEditDraft(previewLayerEl) {
 }
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents, syncEditorSearchHighlights } from './ui-editor-search.js';
+import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
 
 function readAiResultEditSnapshot(selectLayerEl, itemType) {
   const q = (sel) => selectLayerEl?.querySelector(sel);
@@ -864,6 +865,7 @@ export const aiAssistantUiModule = {
         sp.historyIdx = 0;
       }
       const cur = sp.history[sp.historyIdx] || sp.history[0];
+      const draftBanner = renderEntryDraftBannerHtml(makeEntryDraftKey('aiResult', pc.draftKey || 'tmp', sp.rIdx));
 
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
@@ -877,6 +879,7 @@ export const aiAssistantUiModule = {
             </div>
           </div>
           <div class='td-modal-body'>
+            ${draftBanner}
             <div class='td-field'>
               <label class='td-label'>${isRegex ? '正则名称' : '条目名称'}</label>
               <input class='td-input' id='td-aire-name' type='text' value='${escapeHtml(cur.name || '')}' />
@@ -1517,6 +1520,7 @@ export const aiAssistantUiModule = {
         r.manualEdited = true;
       }
       if (sp.timer) { clearTimeout(sp.timer); sp.timer = null; }
+      clearEntryEditDraft(makeEntryDraftKey('aiResult', state.previewCtx?.draftKey || 'tmp', sp.rIdx));
       state.selectPopup = null;
       uiCtx.renderSelectPopup();
       uiCtx.renderPreviewModal();

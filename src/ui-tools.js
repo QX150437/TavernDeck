@@ -13,8 +13,11 @@ import {
   clearIgnoredPresetVarsItem, clearAllIgnoredPresetVars,
   migrateLocalSnapshotsToBackend,
   getLocalStorageEntriesDiagnostics, getLocalStorageItemPreview, deleteLocalStorageKey, cleanSafeLocalStorageKeys,
+  loadLsTrashFromBackendIfNeeded, getLsTrashBatches, getLsTrashTotalCount,
+  restoreLsTrashItem, restoreLsTrashBatch, deleteLsTrashBatch, clearLsTrash,
   flushBackendLogQueue, getBackendLogDayDetail, deleteBackendLogDay, clearAllBackendLogDays,
 } from './store.js';
+import { formatTime } from './utils.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
 import { getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport } from './dev-tools.js';
 import { ICONS, uiCtx, formatByteSize, openConfirm, withBtnLoading } from './ui-common.js';
@@ -109,24 +112,6 @@ export const toolsUiModule = {
               <div class='td-storage-actions'>
                 <button type='button' class='td-btn sm primary' data-action='storage-view-log-day' data-date='${escapeHtml(it.date)}'>查看</button>
                 <button type='button' class='td-btn sm danger' data-action='storage-del-log-day' data-date='${escapeHtml(it.date)}'>删除</button>
-              </div>
-            </div>`).join('');
-
-      const payloadRowsHtml = ls.payloadItems.length === 0
-        ? ''
-        : ls.payloadItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-head-row'>
-                  <span class='td-storage-title'>${escapeHtml(it.name)}</span>
-                  ${it.orphan ? "<span class='td-mode-tag del'>孤儿</span>" : `<span class='td-src-badge'>${it.kind === 'worldbook' ? '世界书' : '预设'}</span>`}
-                  ${it.auto ? "<span class='td-mode-tag single'>自动</span>" : ''}
-                  ${it.pinned ? "<span class='td-mode-tag ok'>置顶</span>" : ''}
-                </div>
-                <div class='td-storage-sub'>${escapeHtml(it.targetName)} · 占用 ${formatByteSize(it.bytes)}</div>
-              </div>
-              <div class='td-storage-actions'>
-                <button type='button' class='td-btn sm danger' data-action='storage-del-snap' data-snap-id='${escapeHtml(it.id)}' data-orphan='${it.orphan ? '1' : '0'}'>删除</button>
               </div>
             </div>`).join('');
 
@@ -320,34 +305,15 @@ export const toolsUiModule = {
                 </div>
               </summary>
               <div class='td-storage-module-body'>
-              <div class='td-storage-desc'>仅存轻量的对比缝合草稿以防意外刷新丢失；如有旧版本地快照可迁移至后端。</div>
               <div class='td-storage-sublist'>
-                ${ls.payloadItems.length > 0 ? `
-                  <details class='td-attr-diff-box' ${m.payloadsOpen ? 'open' : ''}>
-                    <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='payloadsOpen'>
-                      <span>旧版遗留本地快照 (${ls.payloadItems.length} 项 · ${formatByteSize(ls.payloadsTotalBytes)})</span>
-                      ${bk.available ? `<button type='button' class='td-btn sm primary' data-action='storage-migrate-local'>迁至后端</button>` : ''}
-                    </summary>
-                    <div class='td-storage-sublist' style='padding:6px;max-height:200px;overflow-y:auto;border-top:1px solid var(--td-border);'>${payloadRowsHtml}</div>
-                  </details>` : ''}
-
                 <div class='td-storage-row'>
                   <div class='td-storage-info'>
-                    <div class='td-storage-head-row'>
-                      <span class='td-storage-title'>对比缝合草稿</span>
-                      <span class='td-src-badge'>${formatByteSize(ls.draftsTotalBytes)}</span>
-                    </div>
-                    <div class='td-storage-sub'>
-                      <div>预设：${ls.presetDraft ? `${escapeHtml(ls.presetDraft.title)} (${formatByteSize(ls.presetDraft.bytes)})` : '无草稿'}</div>
-                      <div>世界书：${ls.wbDraft ? `${escapeHtml(ls.wbDraft.title)} (${formatByteSize(ls.wbDraft.bytes)})` : '无草稿'}</div>
-                    </div>
+                    <div class='td-storage-title'>本插件</div>
+                    <div class='td-storage-sub'>TavernDeck 草稿与本地数据（共 ${ls.tdKeyCount || 0} 项）</div>
                   </div>
-                  ${ls.draftsTotalBytes > 0 ? `
-                    <div class='td-storage-actions'>
-                      ${ls.presetDraft ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-draft' data-kind='preset'>清预设</button>` : ''}
-                      ${ls.wbDraft ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-draft' data-kind='worldbook'>清世界书</button>` : ''}
-                      <button type='button' class='td-btn sm danger' data-action='storage-clear-all-drafts'>全清</button>
-                    </div>` : ''}
+                  <div class='td-storage-actions'>
+                    <span class='td-src-badge'>${formatByteSize(ls.tdTotalBytes)}</span>
+                  </div>
                 </div>
 
                 <div class='td-storage-row'>
@@ -505,6 +471,7 @@ export const toolsUiModule = {
       const diag = getLocalStorageEntriesDiagnostics();
       const ignoredSet = getIgnoredLsKeysSet();
       const filter = pc.filter || 'all';
+      const catFilter = pc.catFilter || 'all';
       const q = (pc.query || '').trim().toLowerCase();
       const batchMode = !!pc.batchMode;
       const selectedSet = pc.selectedKeys instanceof Set ? pc.selectedKeys : (pc.selectedKeys = new Set());
@@ -517,10 +484,19 @@ export const toolsUiModule = {
 
       const activeItems = diag.items.filter((it) => !ignoredSet.has(it.key));
       const ignoredItems = diag.items.filter((it) => ignoredSet.has(it.key));
+      const trashBatches = getLsTrashBatches();
+      const trashCount = getLsTrashTotalCount();
       const activeSafeItems = activeItems.filter((it) => it.safety === 'safe');
       const activeSafeBytes = activeSafeItems.reduce((sum, it) => sum + it.bytes, 0);
       const activeCautionCount = activeItems.filter((it) => it.safety === 'caution').length;
-      const activeTdCount = activeItems.filter((it) => it.isTd).length;
+      const catBaseItems = filter === 'ignored' ? ignoredItems : activeItems;
+      const catCounts = {
+        st: catBaseItems.filter((it) => it.category === 'st').length,
+        th: catBaseItems.filter((it) => it.category === 'th').length,
+        td: catBaseItems.filter((it) => it.category === 'td').length,
+        ext: catBaseItems.filter((it) => it.category === 'ext').length,
+        cache: catBaseItems.filter((it) => it.category === 'cache').length,
+      };
 
       const filtered = diag.items.filter((it) => {
         const isIgnored = ignoredSet.has(it.key);
@@ -530,15 +506,53 @@ export const toolsUiModule = {
           if (isIgnored) return false;
           if (filter === 'safe' && it.safety !== 'safe') return false;
           if (filter === 'caution' && it.safety !== 'caution') return false;
-          if (filter === 'td' && !it.isTd) return false;
         }
+        if (catFilter !== 'all' && it.category !== catFilter) return false;
         if (!q) return true;
         return it.key.toLowerCase().includes(q)
           || it.friendlyName.toLowerCase().includes(q)
+          || (it.categoryLabel || '').toLowerCase().includes(q)
           || it.description.toLowerCase().includes(q);
       });
 
-      const rowsHtml = filtered.length === 0
+      let rowsHtml = '';
+      if (filter === 'trash') {
+        const filteredBatches = trashBatches.map((b) => {
+          const ents = (b.entries || []).filter((ent) => !q
+            || ent.key.toLowerCase().includes(q)
+            || (ent.friendlyName || '').toLowerCase().includes(q)
+            || (ent.categoryLabel || '').toLowerCase().includes(q));
+          return { ...b, entries: ents };
+        }).filter((b) => b.entries.length > 0);
+
+        rowsHtml = filteredBatches.length === 0
+          ? "<div class='td-group-empty'>回收站为空（清理本地存储后可在此找回）</div>"
+          : filteredBatches.map((b) => `
+              <div class='td-storage-card' style='padding:8px 10px;gap:6px;'>
+                <div class='td-storage-card-head' style='font-size:12px;'>
+                  <span style='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(b.label)} · ${escapeHtml(formatTime(b.deletedAt))} (${formatByteSize(b.totalBytes)})</span>
+                  <div style='display:flex;gap:4px;flex-shrink:0;'>
+                    <button type='button' class='td-btn xs primary' data-action='storage-ls-restore-batch' data-batch-id='${escapeHtml(b.id)}'>${ICONS.undo} 恢复整批</button>
+                    <button type='button' class='td-btn xs danger' data-action='storage-ls-del-trash-batch' data-batch-id='${escapeHtml(b.id)}'>彻底删除</button>
+                  </div>
+                </div>
+                <div class='td-storage-sublist'>
+                  ${b.entries.map((ent) => `
+                    <div class='td-storage-row' style='padding:6px 8px;'>
+                      <div class='td-storage-info'>
+                        <div class='td-storage-head-row'>
+                          <span class='td-storage-title'>${escapeHtml(ent.friendlyName || ent.key)}</span>
+                          ${ent.categoryLabel ? `<span class='td-src-badge'>${escapeHtml(ent.categoryLabel)}</span>` : ''}
+                          <span class='td-src-badge'>${formatByteSize(ent.bytes)}</span>
+                        </div>
+                        ${ent.friendlyName !== ent.key ? `<div class='td-storage-sub' style='font-family:ui-monospace,monospace;'>${escapeHtml(ent.key)}</div>` : ''}
+                      </div>
+                      <button type='button' class='td-btn xs' data-action='storage-ls-restore-item' data-batch-id='${escapeHtml(b.id)}' data-ls-key='${escapeHtml(ent.key)}'>${ICONS.undo} 恢复</button>
+                    </div>`).join('')}
+                </div>
+              </div>`).join('');
+      } else {
+      rowsHtml = filtered.length === 0
         ? `<div class='td-group-empty'>${filter === 'ignored' ? '暂无已忽略的本地存储记录' : '当前筛选下暂无本地存储记录'}</div>`
         : filtered.map((it) => {
             const isIgnored = ignoredSet.has(it.key);
@@ -546,7 +560,10 @@ export const toolsUiModule = {
             const safetyBadge = it.safety === 'safe'
               ? "<span class='td-mode-tag ok'>建议可清理</span>"
               : "<span class='td-mode-tag single'>谨慎清理</span>";
-            const tdBadge = it.isTd ? "<span class='td-mode-tag multi'>本插件</span>" : '';
+            const catTagCls = it.category === 'td' || it.category === 'th' ? 'multi' : (it.category === 'cache' ? 'ok' : '');
+            const catBadge = it.categoryLabel
+              ? (catTagCls ? `<span class='td-mode-tag ${catTagCls}'>${escapeHtml(it.categoryLabel)}</span>` : `<span class='td-src-badge'>${escapeHtml(it.categoryLabel)}</span>`)
+              : '';
             const ignoredBadge = isIgnored ? "<span class='td-mode-tag is-ignored'>已忽略</span>" : '';
             const showSubKey = it.friendlyName !== it.key;
             const canMigrate = it.key === 'TavernDeck_snapshotPayloads_v1' && backendAvail;
@@ -557,8 +574,8 @@ export const toolsUiModule = {
                     ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='storage-ls-batch-check' data-ls-key='${escapeHtml(it.key)}' ${isChecked ? 'checked' : ''} />` : ''}
                     <span class='td-storage-title'>${escapeHtml(it.friendlyName)}</span>
                     ${ignoredBadge}
+                    ${catBadge}
                     ${safetyBadge}
-                    ${tdBadge}
                     <span class='td-src-badge'>${formatByteSize(it.bytes)}</span>
                   </div>
                   <div class='td-storage-sub'>
@@ -574,6 +591,7 @@ export const toolsUiModule = {
                 </div>
               </div>`;
           }).join('');
+      }
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
@@ -598,17 +616,26 @@ export const toolsUiModule = {
               </div>
             </div>
             <div class='td-compact-bar'>
-              <input class='td-input' id='td-ls-search' type='text' placeholder='搜索键名或说明...' value='${escapeHtml(pc.query || '')}' style='flex:1;min-width:105px;height:28px;font-size:12.5px;border-radius:8px;' />
+              <input class='td-input' id='td-ls-search' type='text' placeholder='搜索键名、归属或说明...' value='${escapeHtml(pc.query || '')}' style='flex:1;min-width:105px;height:28px;font-size:12.5px;border-radius:8px;' />
               <button type='button' class='td-btn xs ${batchMode ? 'primary' : ''}' data-action='storage-ls-toggle-batch' style='height:28px;min-height:28px;'>${batchMode ? `退出批量 (${selectedSet.size})` : '批量忽略'}</button>
             </div>
             <div class='td-filter-bar'>
               <button type='button' class='td-chip sm ${filter === 'all' ? 'active' : ''}' data-action='storage-ls-filter' data-filter='all'>全部 (${activeItems.length})</button>
               <button type='button' class='td-chip sm ${filter === 'safe' ? 'active' : ''}' data-action='storage-ls-filter' data-filter='safe'>建议可清理 (${activeSafeItems.length})</button>
               <button type='button' class='td-chip sm ${filter === 'caution' ? 'active' : ''}' data-action='storage-ls-filter' data-filter='caution'>谨慎清理 (${activeCautionCount})</button>
-              <button type='button' class='td-chip sm ${filter === 'td' ? 'active' : ''}' data-action='storage-ls-filter' data-filter='td'>本插件 (${activeTdCount})</button>
               <button type='button' class='td-chip sm ${filter === 'ignored' ? 'active' : ''}' data-action='storage-ls-filter' data-filter='ignored'>已忽略 (${ignoredItems.length})</button>
+              <button type='button' class='td-chip sm ${filter === 'trash' ? 'active' : ''}' data-action='storage-ls-filter' data-filter='trash'>回收站 (${trashCount})</button>
             </div>
-            ${batchMode ? `
+            ${filter !== 'trash' ? `
+              <div class='td-filter-bar'>
+                <button type='button' class='td-chip sm ${catFilter === 'all' ? 'active' : ''}' data-action='storage-ls-cat-filter' data-cat='all'>全部分类</button>
+                <button type='button' class='td-chip sm ${catFilter === 'st' ? 'active' : ''}' data-action='storage-ls-cat-filter' data-cat='st'>酒馆核心 (${catCounts.st})</button>
+                <button type='button' class='td-chip sm ${catFilter === 'th' ? 'active' : ''}' data-action='storage-ls-cat-filter' data-cat='th'>酒馆助手 (${catCounts.th})</button>
+                <button type='button' class='td-chip sm ${catFilter === 'td' ? 'active' : ''}' data-action='storage-ls-cat-filter' data-cat='td'>本插件 (${catCounts.td})</button>
+                <button type='button' class='td-chip sm ${catFilter === 'ext' ? 'active' : ''}' data-action='storage-ls-cat-filter' data-cat='ext'>其他扩展 (${catCounts.ext})</button>
+                <button type='button' class='td-chip sm ${catFilter === 'cache' ? 'active' : ''}' data-action='storage-ls-cat-filter' data-cat='cache'>缓存/临时 (${catCounts.cache})</button>
+              </div>` : ''}
+            ${batchMode && filter !== 'trash' ? `
               <div class='td-compact-actions'>
                 <button type='button' class='td-chip sm' data-action='storage-ls-batch-all'>全选当前 (${filtered.length})</button>
                 <button type='button' class='td-chip sm' data-action='storage-ls-batch-none'>清空</button>
@@ -619,7 +646,9 @@ export const toolsUiModule = {
             <div class='td-picker-list td-scroll'>${rowsHtml}</div>
           </div>
           <div class='td-modal-foot'>
-            <button type='button' class='td-btn warn' style='margin-right:auto;' data-action='storage-ls-clean-safe' ${activeSafeItems.length === 0 ? 'disabled' : ''}>一键清理建议项 (${activeSafeItems.length} 项 · ${formatByteSize(activeSafeBytes)})</button>
+            ${filter === 'trash'
+              ? `<button type='button' class='td-btn danger' style='margin-right:auto;' data-action='storage-ls-clear-trash' ${trashBatches.length === 0 ? 'disabled' : ''}>清空回收站</button>`
+              : `<button type='button' class='td-btn warn' style='margin-right:auto;' data-action='storage-ls-clean-safe' ${activeSafeItems.length === 0 ? 'disabled' : ''}>一键清理建议项 (${activeSafeItems.length} 项 · ${formatByteSize(activeSafeBytes)})</button>`}
             <button type='button' class='td-btn primary' data-action='close-preview'>完成</button>
           </div>
         </div>`;
@@ -953,9 +982,51 @@ export const toolsUiModule = {
       withBtnLoading(actionEl, () => {
         state.previewKey = null;
         state.snapshotDetailId = null;
-        state.previewCtx = { type: 'localStorageManager', filter: 'all', query: '', batchMode: false, selectedKeys: new Set() };
+        state.previewCtx = { type: 'localStorageManager', filter: 'all', catFilter: 'all', query: '', batchMode: false, selectedKeys: new Set() };
         uiCtx.renderPreviewModal();
+        return loadLsTrashFromBackendIfNeeded().then(() => {
+          if (state.previewCtx?.type === 'localStorageManager') uiCtx.renderPreviewModal();
+        });
       }, '扫描中...');
+      return true;
+    }
+    if (action === 'storage-ls-restore-item' && state.previewCtx?.type === 'localStorageManager') {
+      const bid = actionEl.getAttribute('data-batch-id') || '';
+      const key = actionEl.getAttribute('data-ls-key') || '';
+      const res = restoreLsTrashItem(bid, key);
+      if (!res.ok) { notify('error', res.error || '恢复失败'); return true; }
+      uiCtx.renderPreviewModal();
+      if (state.modal?.type === 'storageManager') uiCtx.renderModal();
+      notify('success', `已恢复「${res.friendlyName}」`);
+      return true;
+    }
+    if (action === 'storage-ls-restore-batch' && state.previewCtx?.type === 'localStorageManager') {
+      const bid = actionEl.getAttribute('data-batch-id') || '';
+      const res = restoreLsTrashBatch(bid);
+      if (!res.ok) { notify('error', res.error || '恢复失败'); return true; }
+      uiCtx.renderPreviewModal();
+      if (state.modal?.type === 'storageManager') uiCtx.renderModal();
+      notify(res.error ? 'warning' : 'success', res.error || `已恢复该批次共 ${res.restoredCount} 项本地存储`);
+      return true;
+    }
+    if (action === 'storage-ls-del-trash-batch' && state.previewCtx?.type === 'localStorageManager') {
+      const bid = actionEl.getAttribute('data-batch-id') || '';
+      deleteLsTrashBatch(bid);
+      uiCtx.renderPreviewModal();
+      notify('info', '已彻底删除该回收站批次');
+      return true;
+    }
+    if (action === 'storage-ls-clear-trash' && state.previewCtx?.type === 'localStorageManager') {
+      openConfirm({
+        title: '清空回收站确认',
+        message: '确定要永久清空 localStorage 回收站吗？清空后将无法再找回已清理的项目。',
+        confirmText: '确认清空',
+        onConfirm: () => {
+          clearLsTrash();
+          uiCtx.renderPreviewModal();
+          notify('info', '回收站已清空');
+        },
+      });
       return true;
     }
     if (action === 'storage-ls-refresh' && state.previewCtx?.type === 'localStorageManager') {
@@ -964,6 +1035,12 @@ export const toolsUiModule = {
     }
     if (action === 'storage-ls-filter' && state.previewCtx?.type === 'localStorageManager') {
       state.previewCtx.filter = actionEl.getAttribute('data-filter') || 'all';
+      if (state.previewCtx.selectedKeys instanceof Set) state.previewCtx.selectedKeys.clear();
+      uiCtx.renderPreviewModal();
+      return true;
+    }
+    if (action === 'storage-ls-cat-filter' && state.previewCtx?.type === 'localStorageManager') {
+      state.previewCtx.catFilter = actionEl.getAttribute('data-cat') || 'all';
       if (state.previewCtx.selectedKeys instanceof Set) state.previewCtx.selectedKeys.clear();
       uiCtx.renderPreviewModal();
       return true;

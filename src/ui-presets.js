@@ -14,6 +14,10 @@ import {
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents, setEditorSearchQuery } from './ui-editor-search.js';
+import {
+  makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft,
+  saveDetailEditDraft, getDetailEditDraftsByKind, getDetailEditDraft, clearDetailEditDraft,
+} from './edit-draft.js';
 import { createAiEditPreviewCtx } from './ui-ai-assistant.js';
 import {
   buildRegexAttrFieldsHtml, readRegexAttrFields, formatRegexAttrTags, openRegexTestPreview,
@@ -25,6 +29,9 @@ function syncPresetDetailDirty(m) {
   const regexChanged = typeof m.savedRegexSnapshot === 'string' && JSON.stringify(m.regexes || []) !== m.savedRegexSnapshot;
   if (typeof m.savedSnapshot === 'string') {
     m.dirty = dataChanged || regexChanged;
+  }
+  if (m.dirty) {
+    saveDetailEditDraft('preset', m.presetName, { data: m.data, regexes: m.regexes });
   }
   return !!m.dirty;
 }
@@ -45,6 +52,7 @@ async function persistPresetDetailChanges(m) {
   m.savedSnapshot = JSON.stringify(m.data);
   m.savedRegexSnapshot = JSON.stringify(m.regexes || []);
   m.dirty = false;
+  clearDetailEditDraft('preset', m.presetName);
 }
 
 export const presetsUiModule = {
@@ -174,7 +182,10 @@ export const presetsUiModule = {
             });
         },
       },
-      onConfirm: onProceed,
+      onConfirm: () => {
+        clearDetailEditDraft('preset', m.presetName);
+        onProceed();
+      },
     });
     return true;
   },
@@ -205,10 +216,21 @@ export const presetsUiModule = {
           </div>
         </div>`).join('');
 
+      const detailDrafts = getDetailEditDraftsByKind('preset');
+      const draftsBannerHtml = detailDrafts.map((d) => `
+        <div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>
+          <span style='flex:1;min-width:140px;'>未保存编辑草稿：${escapeHtml(d.name === 'in_use' ? `实时预设 (${state.presetName})` : d.name)}</span>
+          <span style='display:flex;gap:5px;flex-shrink:0;'>
+            <button type='button' class='td-btn xs primary' data-action='pm-resume-detail-draft' data-name='${escapeHtml(d.name)}'>继续编辑</button>
+            <button type='button' class='td-btn xs' data-action='pm-discard-detail-draft' data-name='${escapeHtml(d.name)}'>丢弃</button>
+          </span>
+        </div>`).join('');
+
       modalLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'><div class='td-modal-title'>${ICONS.layers} 预设管理 (${info.list.length})</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='presetManager' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div>
           <div class='td-modal-body td-picker-body' style='gap:7px;'>
+            ${draftsBannerHtml}
             <div class='td-mgr-topbar'>
               <input class='td-input' id='td-pm-search' type='text' placeholder='搜索预设名称...' value='${escapeHtml(m.query || '')}' />
             </div>
@@ -396,6 +418,7 @@ export const presetsUiModule = {
   renderPreview(previewLayerEl) {
     if (state.previewCtx?.type === 'pmRegexContentEdit' && state.modal?.type === 'presetDetail') {
       const r = state.previewCtx.regex;
+      const draftBanner = renderEntryDraftBannerHtml(makeEntryDraftKey('pmRegexContent', state.modal.presetName, r.id || state.previewCtx.idx));
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
@@ -409,6 +432,7 @@ export const presetsUiModule = {
             </div>
           </div>
           <div class='td-modal-body'>
+            ${draftBanner}
             <div class='td-field'><label class='td-label'>正则名称</label><input class='td-input' id='td-edit-name' type='text' value='${escapeHtml(r.script_name || '')}' /></div>
             <div class='td-field'><label class='td-label'>查找正则 (Find Regex)</label><input class='td-input' id='td-edit-find-regex' type='text' value='${escapeHtml(r.find_regex || '')}' /></div>
             <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:0;'>
@@ -489,6 +513,7 @@ export const presetsUiModule = {
 
     if (state.previewCtx?.type === 'pmContentEdit' && state.modal?.type === 'presetDetail') {
       const p = state.previewCtx.prompt;
+      const draftBanner = renderEntryDraftBannerHtml(makeEntryDraftKey('pmContent', state.modal.presetName, state.previewCtx.listName, p.id || state.previewCtx.idx));
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
@@ -497,6 +522,7 @@ export const presetsUiModule = {
             <div style='display:flex;gap:4px;'><button class='td-icon-btn' data-action='preview-undo' title='撤销 (后退)' disabled>${ICONS.undo}</button><button class='td-icon-btn' data-action='preview-redo' title='重做 (前进)' disabled>${ICONS.redo}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div>
           </div>
           <div class='td-modal-body'>
+            ${draftBanner}
             <div class='td-field'><label class='td-label'>条目名称</label><input class='td-input' id='td-edit-name' type='text' value='${escapeHtml(p.name || '')}' /></div>
             <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:0;'><label class='td-label'>提示词正文（支持撤销/重做）</label>${renderQuickInsertHtml('td-edit-content')}${renderSearchableTextareaHtml({ id: 'td-edit-content', value: typeof p.content === 'string' ? p.content : '', minHeight: '200px' })}</div>
           </div>
@@ -759,6 +785,45 @@ export const presetsUiModule = {
 
     if (action === 'open-preset-manager') {
       withBtnLoading(actionEl, () => { state.modal = { type: 'presetManager', query: '' }; uiCtx.renderModal(); }, '加载中...');
+      return true;
+    }
+    if (action === 'pm-discard-detail-draft') {
+      const name = actionEl.getAttribute('data-name') || '';
+      clearDetailEditDraft('preset', name);
+      uiCtx.renderModal();
+      notify('info', '已丢弃预设编辑草稿');
+      return true;
+    }
+    if (action === 'pm-resume-detail-draft') {
+      const name = actionEl.getAttribute('data-name') || '';
+      const draft = getDetailEditDraft('preset', name);
+      if (!draft) { notify('warning', '未找到对应草稿'); return true; }
+      withBtnLoading(actionEl, () => {
+        try {
+          const liveData = getPresetDetail(name);
+          const liveRegexes = getPresetRegexes(name, liveData);
+          state.modal = {
+            type: 'presetDetail',
+            presetName: name,
+            data: draft.data || liveData,
+            regexes: Array.isArray(draft.regexes) ? draft.regexes : liveRegexes,
+            savedSnapshot: JSON.stringify(liveData),
+            savedRegexSnapshot: JSON.stringify(liveRegexes),
+            tab: 'prompts',
+            query: '',
+            dirty: true,
+            toolsOpen: false,
+            batchMode: false,
+            selectedIdx: new Set(),
+            prevManagerState: state.modal?.type === 'presetManager' ? { query: state.modal.query || '' } : null,
+          };
+          uiCtx.renderModal();
+          notify('info', '已恢复上次未保存的预设编辑草稿');
+        } catch (err) {
+          logError('恢复预设草稿失败', err);
+          notify('error', err.message || String(err));
+        }
+      }, '恢复中...');
       return true;
     }
     if (action === 'pm-load') {
@@ -1059,6 +1124,7 @@ export const presetsUiModule = {
         target.replace_string = snap.replace_string ?? '';
         state.modal.dirty = true;
       }
+      clearEntryEditDraft(makeEntryDraftKey('pmRegexContent', state.modal.presetName, state.previewCtx.regex?.id || state.previewCtx.idx));
       state.previewCtx = null;
       uiCtx.renderPreviewModal();
       uiCtx.renderModal();
@@ -1120,8 +1186,12 @@ export const presetsUiModule = {
         r.replace_string = snap?.replace_string ?? '';
       }
       state.modal.regexes = Array.isArray(state.modal.regexes) ? state.modal.regexes : [];
-      if (state.previewCtx.isNew) state.modal.regexes.push(r);
-      else state.modal.regexes[state.previewCtx.idx] = r;
+      if (state.previewCtx.isNew) {
+        state.modal.regexes.push(r);
+        clearEntryEditDraft(makeEntryDraftKey('pmNewRegex', state.modal.presetName));
+      } else {
+        state.modal.regexes[state.previewCtx.idx] = r;
+      }
       state.modal.dirty = true;
       state.previewCtx = null;
       uiCtx.renderPreviewModal();
@@ -1187,6 +1257,7 @@ export const presetsUiModule = {
         if (typeof target.content === 'string' || snap.content.length > 0 || !PRESET_SYSTEM_IDS.has(target.id)) target.content = snap.content;
         state.modal.dirty = true;
       }
+      clearEntryEditDraft(makeEntryDraftKey('pmContent', state.modal.presetName, state.previewCtx.listName, state.previewCtx.prompt?.id || state.previewCtx.idx));
       state.previewCtx = state.previewCtx.returnPreviewCtx || null;
       uiCtx.renderPreviewModal();
       uiCtx.renderModal();
@@ -1224,7 +1295,12 @@ export const presetsUiModule = {
         if (typeof p.content === 'string' || contentVal.length > 0 || !PRESET_SYSTEM_IDS.has(p.id)) p.content = contentVal;
       }
       const targetList = state.modal.data[state.previewCtx.listName];
-      if (state.previewCtx.isNew) targetList.push(p); else targetList[state.previewCtx.idx] = p;
+      if (state.previewCtx.isNew) {
+        targetList.push(p);
+        clearEntryEditDraft(makeEntryDraftKey('pmNewPrompt', state.modal.presetName, state.previewCtx.listName));
+      } else {
+        targetList[state.previewCtx.idx] = p;
+      }
       state.modal.dirty = true; state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
       return true;
     }

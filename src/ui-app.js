@@ -15,6 +15,10 @@ import {
   flushActiveMergeDraft, scheduleActiveMergeDraftSave, discardPendingCustomMergeDraft,
 } from './merge-ui.js';
 import {
+  scheduleActiveEditDraftSave, flushActiveEditDraft, clearActiveEditDraftOnCancel,
+  restoreEntryDraftToDom, clearEntryEditDraft,
+} from './edit-draft.js';
+import {
   ICONS, ORB_STYLE_OPTIONS, editHistory, setUiContext,
   getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, openConfirm, withBtnLoading,
   applyPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot, scheduleEditSnapshot,
@@ -611,6 +615,7 @@ function handleRootClick(e) {
       }
       const prevType = state.previewCtx?.type;
       discardPendingCustomMergeDraft();
+      clearActiveEditDraftOnCancel(previewLayerEl, selectLayerEl);
       state.previewKey = null;
       state.previewCtx = null;
       state.snapshotDetailId = null;
@@ -773,6 +778,27 @@ function handleRootClick(e) {
     requestClosePreview();
     return;
   }
+  if (action === 'edit-draft-restore') {
+    const dk = actionEl.getAttribute('data-draft-key') || '';
+    const container = actionEl.closest('.td-modal') || previewLayerEl;
+    if (restoreEntryDraftToDom(dk, container)) {
+      if (selectLayerEl && selectLayerEl.contains(actionEl)) {
+        UI_MODULES.forEach((mod) => mod?.onSnippetInsert?.(selectLayerEl));
+      } else {
+        pushEditSnapshot(true);
+        syncEditorSearchHighlights('td-edit-content', previewLayerEl, false);
+        syncEditorSearchHighlights('td-edit-replace-string', previewLayerEl, false);
+      }
+    }
+    return;
+  }
+  if (action === 'edit-draft-discard') {
+    const dk = actionEl.getAttribute('data-draft-key') || '';
+    clearEntryEditDraft(dk);
+    actionEl.closest("[data-role='edit-draft-banner']")?.remove();
+    notify('info', '已丢弃该条编辑草稿');
+    return;
+  }
   if (action === 'preview-undo') {
     pushEditSnapshot(true);
     if (editHistory.index > 0) {
@@ -837,6 +863,9 @@ function handleRootInput(e) {
   }
 
   const id = e.target.id || '';
+  if (['td-edit-name', 'td-edit-content', 'td-edit-find-regex', 'td-edit-replace-string', 'td-aire-name', 'td-aire-find-regex', 'td-aire-content', 'td-mvu-cmd-text'].includes(id)) {
+    scheduleActiveEditDraftSave(previewLayerEl, selectLayerEl);
+  }
   if (['td-edit-name', 'td-edit-content', 'td-edit-find-regex', 'td-edit-replace-string', 'td-merge-custom-name', 'td-merge-custom-content', 'td-wbm-custom-name', 'td-wbm-custom-keys'].includes(id)) {
     const isLarge = e.inputType === 'insertFromPaste' || e.inputType === 'deleteByCut';
     if (isLarge) pushEditSnapshot(true);
@@ -892,6 +921,7 @@ function onHostBeforeUnload() {
   if (previewLayerEl) {
     flushActiveMergeDraft(previewLayerEl);
     flushAiEditDraft(previewLayerEl);
+    flushActiveEditDraft(previewLayerEl, selectLayerEl);
   }
   flushBackendLogQueue();
 }
@@ -901,6 +931,7 @@ function onHostVisibilityChange() {
     if (previewLayerEl) {
       flushActiveMergeDraft(previewLayerEl);
       flushAiEditDraft(previewLayerEl);
+      flushActiveEditDraft(previewLayerEl, selectLayerEl);
     }
     flushBackendLogQueue();
   }

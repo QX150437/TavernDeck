@@ -13,6 +13,7 @@ import {
   ICONS, uiCtx, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
+import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
 
 const STAR_OUTLINE_SVG = "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/></svg>";
 const STAR_FILLED_SVG = "<svg viewBox='0 0 24 24' fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/></svg>";
@@ -583,6 +584,7 @@ export const mvuUiModule = {
             </div>
           </div>
           <div class='td-modal-body'>
+            ${renderEntryDraftBannerHtml(makeEntryDraftKey('mvuJson', c.floorId))}
             <div class='td-field' style='flex:1;display:flex;flex-direction:column;'>
               <div style='display:flex;justify-content:space-between;align-items:center;'>
                 <label class='td-label'>JSON 内容（支持撤销/重做）</label>
@@ -610,6 +612,7 @@ export const mvuUiModule = {
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'><div class='td-modal-title'>MVU 命令补全/执行 · 楼层 #${c.floorId}</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='mvuCmdEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
           <div class='td-modal-body'>
+            ${renderEntryDraftBannerHtml(makeEntryDraftKey('mvuCmd', c.floorId))}
             ${c.detectedTruncated ? `<div class='td-attr-warn-banner'>已自动提取当前楼层消息中的更新命令片段，可直接补全缺失行后解析写回。</div>` : ''}
             <div class='td-field' style='flex:1;display:flex;flex-direction:column;'>
               <label class='td-label'>MVU 更新命令（支持 _.set / _.add / _.insert / _.delete / _.move）</label>
@@ -931,6 +934,7 @@ export const mvuUiModule = {
         nextData = parsed;
       }
       withBtnLoading(actionEl, () => saveFloorMvuData(c.floorId, nextData).then(() => {
+        clearEntryEditDraft(makeEntryDraftKey('mvuJson', c.floorId));
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
         notify('success', `已保存 JSON 到楼层 #${c.floorId}`);
       }).catch((err) => { logError('保存 MVU JSON 失败', err); notify('error', err.message || String(err)); }), '写回中...');
@@ -975,6 +979,7 @@ export const mvuUiModule = {
         ? Promise.resolve(c.previewData)
         : parseMvuCommandsPreview(c.cmdText, state.modal._rawData).then((r) => r.nextData);
       withBtnLoading(actionEl, () => ensureParsed.then((nextData) => saveFloorMvuData(c.floorId, nextData)).then(() => {
+        clearEntryEditDraft(makeEntryDraftKey('mvuCmd', c.floorId));
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
         notify('success', `已执行命令并更新楼层 #${c.floorId}`);
       }).catch((err) => { logError('执行 MVU 命令失败', err); notify('error', err.message || String(err)); }), '写回中...');
