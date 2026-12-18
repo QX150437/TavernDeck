@@ -949,7 +949,7 @@ export const toolsUiModule = {
           : `确定要永久删除快照「${snap?.name || sid}」${snap?.payloadFile ? `及其酒馆后端文件（${snap.payloadFile}）` : ''}吗？此操作不可撤销。`,
         confirmText: '确认删除',
         onConfirm: () => {
-          deleteSnapshotPayload(isOrphan ? sid : (snap || sid), { strict: true }).then(() => {
+          deleteSnapshotPayload(isOrphan ? sid : (snap || sid)).then(() => {
             if (!isOrphan) {
               state.store.snapshots = (state.store.snapshots || []).filter((s) => s.id !== sid);
               if (state.lastUndoSnapshotId === sid) state.lastUndoSnapshotId = null;
@@ -958,7 +958,7 @@ export const toolsUiModule = {
             }
             uiCtx.renderModal();
             notify('info', '已删除快照及对应文件');
-          }).catch((err) => { logError('删除后端快照文件失败', err); notify('error', `删除失败: ${err.message || err}`); });
+          });
         },
       });
       return true;

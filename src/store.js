@@ -206,6 +206,21 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
   const bytes = getUtf8ByteLength(jsonStr);
 
   const ttStore = getTTStore();
+  if (ttStore) {
+    await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'snapshots', key: snapId, data: jsonStr });
+    const fileName = makeTTStoreRef('snapshots', snapId);
+    const prevNorm = normalizeBackendFileName(opts.prevFileName);
+    if (prevNorm && prevNorm !== fileName) {
+      await deleteBackendFileByName(opts.prevFileName, { silent: true });
+    }
+    const localMap = readAllSnapshotPayloads();
+    if (Object.prototype.hasOwnProperty.call(localMap, snapId)) {
+      delete localMap[snapId];
+      writeAllSnapshotPayloads(localMap);
+    }
+    return { fileName, bytes, storage: 'ttstore' };
+  }
+
   if (hasTH('uploadTavernFile')) {
     const desiredName = opts.prevFileName
       ? `taverndeck_snap_${snapId}_${Date.now().toString(36)}.json`
@@ -229,17 +244,6 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
       writeAllSnapshotPayloads(localMap);
     }
     return { fileName, bytes, storage: 'file' };
-  }
-
-  if (ttStore) {
-    await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'snapshots', key: snapId, data: jsonStr });
-    const fileName = makeTTStoreRef('snapshots', snapId);
-    const localMap = readAllSnapshotPayloads();
-    if (Object.prototype.hasOwnProperty.call(localMap, snapId)) {
-      delete localMap[snapId];
-      writeAllSnapshotPayloads(localMap);
-    }
-    return { fileName, bytes, storage: 'ttstore' };
   }
 
   setSnapshotPayloadLocal(snapId, payload);
@@ -2040,10 +2044,10 @@ function syncLsTrashToBackend() {
     const jsonStr = JSON.stringify({ app: 'TavernDeck', updatedAt: Date.now(), batches: lsRecycleBin });
     const bytes = getUtf8ByteLength(jsonStr);
     const prevFile = state.store?.extensions?.lsTrashMeta?.fileName || '';
-    const uploadTask = hasTH('uploadTavernFile')
-      ? callTH('uploadTavernFile', LS_TRASH_FILE, utf8ToBase64(jsonStr))
-      : ttStore.setBlob({ namespace: STORAGE_KEY, table: 'trash', key: LS_TRASH_FILE, data: jsonStr })
-          .then(() => makeTTStoreRef('trash', LS_TRASH_FILE));
+    const uploadTask = ttStore
+      ? ttStore.setBlob({ namespace: STORAGE_KEY, table: 'trash', key: LS_TRASH_FILE, data: jsonStr })
+          .then(() => makeTTStoreRef('trash', LS_TRASH_FILE))
+      : callTH('uploadTavernFile', LS_TRASH_FILE, utf8ToBase64(jsonStr));
     return uploadTask.then((actualName) => {
       const fileName = normalizeBackendFileName(actualName) || LS_TRASH_FILE;
       if (prevFile && prevFile !== fileName) {
@@ -2510,12 +2514,12 @@ export function flushBackendLogQueue() {
           : `taverndeck_log_${date}.json`;
 
         let fileName = '';
-        if (hasTH('uploadTavernFile')) {
-          const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
-          fileName = normalizeBackendFileName(actualName) || desiredName;
-        } else {
+        if (ttStore) {
           await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'logs', key: date, data: jsonStr });
           fileName = makeTTStoreRef('logs', date);
+        } else {
+          const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
+          fileName = normalizeBackendFileName(actualName) || desiredName;
         }
         if (prevFile && prevFile !== fileName) {
           await deleteBackendFileByName(prevFile, { silent: true });

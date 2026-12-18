@@ -1,5 +1,8 @@
 # TavernDeck 更新日志
 
+- **v1.7.0** (2026-12-19)
+  - 修复在 TauriTavern 中优先走了 `uploadTavernFile` 兼容层而非 `api.extension.store` 的问题，并避免删除旧快照时因后端路径校验报错 `Invalid path` 而阻塞删除快照记录。
+
 - **v1.6.9** (2026-12-19)
   - 接入 TauriTavern 宿主 ABI（`window.__TAURITAVERN__`）：支持 `ready` 初始化等待、`api.layout` 安全区与软键盘偏移避让，以及 `api.extension.store` 原生 Blob 持久化存储（快照载荷、按天日志与回收站）。
 
