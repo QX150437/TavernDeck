@@ -62,6 +62,10 @@ function readAllSnapshotPayloads() {
   }
 }
 
+function jsonToBlob(jsonStr) {
+  return new Blob([String(jsonStr || '')], { type: 'application/json;charset=utf-8' });
+}
+
 function utf8ToBase64(str) {
   const s = String(str || '');
   if (typeof TextEncoder !== 'undefined') {
@@ -207,7 +211,7 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
 
   const ttStore = getTTStore();
   if (ttStore) {
-    await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'snapshots', key: snapId, data: jsonStr });
+    await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'snapshots', key: snapId, data: jsonToBlob(jsonStr) });
     const fileName = makeTTStoreRef('snapshots', snapId);
     const prevNorm = normalizeBackendFileName(opts.prevFileName);
     if (prevNorm && prevNorm !== fileName) {
@@ -2045,7 +2049,7 @@ function syncLsTrashToBackend() {
     const bytes = getUtf8ByteLength(jsonStr);
     const prevFile = state.store?.extensions?.lsTrashMeta?.fileName || '';
     const uploadTask = ttStore
-      ? ttStore.setBlob({ namespace: STORAGE_KEY, table: 'trash', key: LS_TRASH_FILE, data: jsonStr })
+      ? ttStore.setBlob({ namespace: STORAGE_KEY, table: 'trash', key: LS_TRASH_FILE, data: jsonToBlob(jsonStr) })
           .then(() => makeTTStoreRef('trash', LS_TRASH_FILE))
       : callTH('uploadTavernFile', LS_TRASH_FILE, utf8ToBase64(jsonStr));
     return uploadTask.then((actualName) => {
@@ -2515,7 +2519,7 @@ export function flushBackendLogQueue() {
 
         let fileName = '';
         if (ttStore) {
-          await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'logs', key: date, data: jsonStr });
+          await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'logs', key: date, data: jsonToBlob(jsonStr) });
           fileName = makeTTStoreRef('logs', date);
         } else {
           const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));

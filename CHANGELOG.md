@@ -1,5 +1,8 @@
 # TavernDeck 更新日志
 
+- **v1.7.1** (2026-12-19)
+  - 修复在 TauriTavern 中调用 `api.extension.store.setBlob` 传入 JSON 字符串时被当作 Base64 解码导致 `atob` 报错的问题，改为统一传入 `Blob` 对象。
+
 - **v1.7.0** (2026-12-19)
   - 修复在 TauriTavern 中优先走了 `uploadTavernFile` 兼容层而非 `api.extension.store` 的问题，并避免删除旧快照时因后端路径校验报错 `Invalid path` 而阻塞删除快照记录。
 
