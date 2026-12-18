@@ -130,14 +130,19 @@ export function describePresetChanges(beforePreset, afterPreset, beforeRegexes =
   return { hasChanges: lines.length > 0, count: lines.length, lines };
 }
 
+function normalizePromptPos(pos) {
+  if (!pos || pos.type !== 'in_chat') return 'relative';
+  return `in_chat:${Number(pos.depth) || 0}:${Number(pos.order) || 100}`;
+}
+
 function promptSignature(p) {
   if (!p) return '';
   return JSON.stringify({
     name: p.name || '',
     enabled: !!p.enabled,
     role: p.role || 'system',
-    content: typeof p.content === 'string' ? p.content : null,
-    position: p.position || null,
+    content: typeof p.content === 'string' ? p.content : '',
+    position: normalizePromptPos(p.position),
   });
 }
 
@@ -167,6 +172,13 @@ export async function saveInUseToPreset(presetName) {
   const inUse = callTH('getPreset', 'in_use');
   if (!inUse) return false;
   await callTH('replacePreset', presetName, JSON.parse(JSON.stringify(inUse)), { render: 'none' });
+  const loaded = hasTH('getLoadedPresetName') ? callTH('getLoadedPresetName') : '';
+  if (loaded === presetName) {
+    const saved = callTH('getPreset', presetName);
+    if (saved) {
+      await callTH('replacePreset', 'in_use', JSON.parse(JSON.stringify(saved)), { render: 'none' });
+    }
+  }
   notify('success', `已将当前修改保存至预设「${presetName}」`);
   return true;
 }
