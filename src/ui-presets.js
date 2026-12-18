@@ -875,7 +875,13 @@ export const presetsUiModule = {
         details: diffRes.lines,
         confirmText: '确认保存',
         confirmClass: 'primary',
-        onConfirm: () => saveInUseToPreset(name).then(() => uiCtx.renderModal()).catch((err) => { logError('保存实时修改回预设失败', err); notify('error', err.message || String(err)); }),
+        onConfirm: () => saveInUseToPreset(name)
+          .then(() => refreshAllCatalogs())
+          .then(() => {
+            uiCtx.renderMain();
+            if (state.modal?.type === 'presetManager') uiCtx.renderModal();
+          })
+          .catch((err) => { logError('保存实时修改回预设失败', err); notify('error', err.message || String(err)); }),
       });
       return true;
     }
