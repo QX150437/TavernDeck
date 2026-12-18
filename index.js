@@ -1,4 +1,4 @@
-import { APP_NAME, getST, hasTH, logInfo, logWarn, syncNotifyRuntimeConfig } from './src/utils.js';
+import { APP_NAME, getST, getTT, hasTH, logInfo, logWarn, syncNotifyRuntimeConfig } from './src/utils.js';
 import { state, loadStore, enqueueBackendLogPersist, flushBackendLogQueue } from './src/store.js';
 import { refreshAllCatalogs } from './src/catalog.js';
 import {
@@ -8,6 +8,7 @@ import {
 } from './src/native-ui.js';
 import { initDevErrorCapture, setDevLogPersistHandler, recordOpStep } from './src/dev-tools.js';
 import { updatePickerList, updateSnapshotList, syncPreviewStatusUi, renderModal } from './src/ui-views.js';
+import { repositionUI } from './src/ui-drag.js';
 import {
   mountUI, renderOrb, renderMain, syncExtensionButton, syncTopBarUI, mountExtensionSettingsPanel,
 } from './src/ui-app.js';
@@ -137,6 +138,14 @@ function bootstrap() {
   syncNativePresetCollapse();
   bindTavernEvents();
   waitForTavernHelperAndSync();
+
+  const ttReady = getTT()?.ready;
+  if (ttReady && typeof ttReady.then === 'function') {
+    ttReady.then(() => {
+      repositionUI();
+      syncAndRefresh();
+    }).catch(() => {});
+  }
 }
 
 if (typeof jQuery !== 'undefined') {

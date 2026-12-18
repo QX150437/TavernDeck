@@ -1,4 +1,4 @@
-import { cssEscape } from './utils.js';
+import { cssEscape, getTT } from './utils.js';
 import { state, saveStore, performDrop } from './store.js';
 import { uiCtx, getOrbSize, setSuppressClickUntil } from './ui-common.js';
 
@@ -12,8 +12,25 @@ let winResizing = false;
 let winResizeStart = { x: 0, y: 0, w: 0, h: 0, left: 0, top: 0 };
 let dragOp = null;
 let stickyRaf = 0;
+let ttLayoutUnsub = null;
 
 export function getViewportRect() {
+  const ttLayout = getTT()?.api?.layout;
+  if (ttLayout && typeof ttLayout.snapshot === 'function') {
+    try {
+      const snap = ttLayout.snapshot();
+      const sf = snap?.safeFrame || snap?.viewport;
+      if (sf && sf.width > 0 && sf.height > 0) {
+        const kbOffset = Math.max(0, Number(snap?.ime?.keyboardOffset) || 0);
+        return {
+          x: Number(sf.left) || 0,
+          y: Number(sf.top) || 0,
+          w: Number(sf.width),
+          h: Math.max(240, Number(sf.height) - kbOffset),
+        };
+      }
+    } catch (e) {}
+  }
   const vv = window.visualViewport;
   return {
     x: vv && typeof vv.offsetLeft === 'number' ? vv.offsetLeft : 0,
@@ -427,10 +444,22 @@ export function bindDragListeners() {
     window.visualViewport.addEventListener('resize', onHostResize);
     window.visualViewport.addEventListener('scroll', onHostResize);
   }
+  const ttLayout = getTT()?.api?.layout;
+  if (ttLayout && typeof ttLayout.subscribe === 'function') {
+    Promise.resolve(ttLayout.subscribe(() => onHostResize()))
+      .then((unsub) => {
+        if (typeof unsub === 'function') ttLayoutUnsub = unsub;
+      })
+      .catch(() => {});
+  }
 }
 
 export function unbindDragListeners() {
   clearOrbIdleTimer();
+  if (typeof ttLayoutUnsub === 'function') {
+    try { ttLayoutUnsub(); } catch (e) {}
+    ttLayoutUnsub = null;
+  }
   window.removeEventListener('pointermove', onGlobalPointerMove);
   window.removeEventListener('pointerup', onGlobalPointerUp);
   window.removeEventListener('pointercancel', onGlobalPointerUp);
