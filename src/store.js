@@ -1,6 +1,6 @@
 import {
   STORAGE_KEY, SCHEMA_VERSION,
-  getST, getTTStore, hasTH, callTH, notify, genId, makeItemKey, cloneItemRef, logWarn, logError,
+  getST, hasTH, callTH, notify, genId, makeItemKey, cloneItemRef, logWarn, logError,
 } from './utils.js';
 import { pushDevLog, getDevLogsStorageInfo } from './dev-tools.js';
 
@@ -76,25 +76,9 @@ function utf8ToBase64(str) {
   return btoa(unescape(encodeURIComponent(s)));
 }
 
-const TT_STORE_PREFIX = 'ttstore::';
-
-function parseTTStoreRef(raw) {
-  const s = String(raw || '').trim();
-  if (!s.startsWith(TT_STORE_PREFIX)) return null;
-  const rest = s.slice(TT_STORE_PREFIX.length);
-  const sep = rest.indexOf('::');
-  if (sep <= 0) return null;
-  return { table: rest.slice(0, sep), key: rest.slice(sep + 2) };
-}
-
-function makeTTStoreRef(table, key) {
-  return `${TT_STORE_PREFIX}${table}::${key}`;
-}
-
 function normalizeBackendFileName(raw) {
   const s = String(raw || '').trim();
   if (!s) return '';
-  if (s.startsWith(TT_STORE_PREFIX)) return s;
   const parts = s.split(/[\\/]/).filter(Boolean);
   return parts.length > 0 ? parts[parts.length - 1] : '';
 }
@@ -156,17 +140,6 @@ export async function getSnapshotPayload(snapOrId) {
   const snapId = typeof snapOrId === 'string' ? snapOrId : snapOrId.id;
 
   if (snap?.payloadFile) {
-    const ttRef = parseTTStoreRef(snap.payloadFile);
-    const ttStore = ttRef ? getTTStore() : null;
-    if (ttRef && ttStore) {
-      try {
-        const blob = await ttStore.getBlob({ namespace: STORAGE_KEY, table: ttRef.table, key: ttRef.key });
-        if (blob) {
-          const text = await blob.text();
-          if (text) return parseWithRegExp(text);
-        }
-      } catch (e) {}
-    }
     const base = normalizeBackendFileName(snap.payloadFile);
     if (hasTH('getTavernFile')) {
       for (const cand of [base, snap.payloadFile].filter((v, i, a) => v && a.indexOf(v) === i)) {
@@ -205,7 +178,6 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
   const jsonStr = JSON.stringify(serialized);
   const bytes = getUtf8ByteLength(jsonStr);
 
-  const ttStore = getTTStore();
   if (hasTH('uploadTavernFile')) {
     const desiredName = opts.prevFileName
       ? `taverndeck_snap_${snapId}_${Date.now().toString(36)}.json`
@@ -231,17 +203,6 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
     return { fileName, bytes, storage: 'file' };
   }
 
-  if (ttStore) {
-    await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'snapshots', key: snapId, data: jsonStr });
-    const fileName = makeTTStoreRef('snapshots', snapId);
-    const localMap = readAllSnapshotPayloads();
-    if (Object.prototype.hasOwnProperty.call(localMap, snapId)) {
-      delete localMap[snapId];
-      writeAllSnapshotPayloads(localMap);
-    }
-    return { fileName, bytes, storage: 'ttstore' };
-  }
-
   setSnapshotPayloadLocal(snapId, payload);
   return { fileName: '', bytes, storage: 'local' };
 }
@@ -249,19 +210,6 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
 async function deleteBackendFileByName(rawFileName, opts = {}) {
   const fileName = String(rawFileName || '').trim();
   if (!fileName) return;
-  const ttRef = parseTTStoreRef(fileName);
-  if (ttRef) {
-    const ttStore = getTTStore();
-    if (ttStore && typeof ttStore.deleteBlob === 'function') {
-      try {
-        await ttStore.deleteBlob({ namespace: STORAGE_KEY, table: ttRef.table, key: ttRef.key });
-      } catch (e) {
-        if (!opts.silent) logWarn(`删除 TauriTavern 扩展存储「${fileName}」失败`, e);
-        if (opts.strict) throw e;
-      }
-    }
-    return;
-  }
   const base = normalizeBackendFileName(fileName);
   const thCands = [base, fileName].filter((v, i, a) => v && a.indexOf(v) === i);
   let deletedOk = false;
@@ -1520,7 +1468,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
       otherExtKeys,
     },
     backend: {
-      available: (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore(),
+      available: hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile'),
       snapTotalBytes: backendTotalBytes,
       logTotalBytes: (() => {
         const logMap = storeObj.extensions?.backendLogDays || {};
@@ -2025,8 +1973,7 @@ let lsRecycleBin = [];
 let lsTrashLoadedFromBackend = false;
 
 function syncLsTrashToBackend() {
-  const ttStore = getTTStore();
-  if (!hasTH('uploadTavernFile') && !ttStore) return Promise.resolve();
+  if (!hasTH('uploadTavernFile')) return Promise.resolve();
   try {
     if (lsRecycleBin.length === 0) {
       const prevFile = state.store?.extensions?.lsTrashMeta?.fileName;
@@ -2040,11 +1987,7 @@ function syncLsTrashToBackend() {
     const jsonStr = JSON.stringify({ app: 'TavernDeck', updatedAt: Date.now(), batches: lsRecycleBin });
     const bytes = getUtf8ByteLength(jsonStr);
     const prevFile = state.store?.extensions?.lsTrashMeta?.fileName || '';
-    const uploadTask = hasTH('uploadTavernFile')
-      ? callTH('uploadTavernFile', LS_TRASH_FILE, utf8ToBase64(jsonStr))
-      : ttStore.setBlob({ namespace: STORAGE_KEY, table: 'trash', key: LS_TRASH_FILE, data: jsonStr })
-          .then(() => makeTTStoreRef('trash', LS_TRASH_FILE));
-    return uploadTask.then((actualName) => {
+    return callTH('uploadTavernFile', LS_TRASH_FILE, utf8ToBase64(jsonStr)).then((actualName) => {
       const fileName = normalizeBackendFileName(actualName) || LS_TRASH_FILE;
       if (prevFile && prevFile !== fileName) {
         deleteBackendFileByName(prevFile, { silent: true });
@@ -2064,10 +2007,9 @@ export async function loadLsTrashFromBackendIfNeeded() {
   if (lsTrashLoadedFromBackend) return lsRecycleBin;
   lsTrashLoadedFromBackend = true;
   const metaFile = state.store?.extensions?.lsTrashMeta?.fileName;
-  const ttStore = getTTStore();
-  if (!metaFile && !hasTH('getTavernFile') && !ttStore) return lsRecycleBin;
+  if (!metaFile && !hasTH('getTavernFile')) return lsRecycleBin;
   try {
-    const doc = await readBackendLogJson([metaFile, ttStore ? makeTTStoreRef('trash', LS_TRASH_FILE) : '', LS_TRASH_FILE]);
+    const doc = await readBackendLogJson([metaFile, LS_TRASH_FILE]);
     if (doc && Array.isArray(doc.batches) && lsRecycleBin.length === 0) {
       lsRecycleBin = doc.batches.slice(0, MAX_LS_TRASH_BATCHES);
     }
@@ -2375,8 +2317,8 @@ export async function slimAllUnpinnedFullSnapshots() {
 }
 
 export async function migrateLocalSnapshotsToBackend() {
-  if (!hasTH('uploadTavernFile') && !getTTStore()) {
-    throw new Error('当前环境不支持后端文件上传或 TauriTavern 扩展存储接口');
+  if (!hasTH('uploadTavernFile')) {
+    throw new Error('当前酒馆助手版本不支持 uploadTavernFile 接口');
   }
   const map = readAllSnapshotPayloads();
   const ids = Object.keys(map);
@@ -2422,20 +2364,6 @@ function getLocalDateStr(ts = Date.now()) {
 async function readBackendLogJson(candidates) {
   const cands = (candidates || []).map((c) => String(c || '').trim()).filter((v, i, a) => v && a.indexOf(v) === i);
   for (const raw of cands) {
-    const ttRef = parseTTStoreRef(raw);
-    if (ttRef) {
-      const ttStore = getTTStore();
-      if (ttStore) {
-        try {
-          const blob = await ttStore.getBlob({ namespace: STORAGE_KEY, table: ttRef.table, key: ttRef.key });
-          if (blob) {
-            const text = await blob.text();
-            if (text) return JSON.parse(text);
-          }
-        } catch (e) {}
-      }
-      continue;
-    }
     const base = normalizeBackendFileName(raw);
     if (hasTH('getTavernFile')) {
       for (const cand of [base, raw].filter((v, i, a) => v && a.indexOf(v) === i)) {
@@ -2480,8 +2408,7 @@ export function flushBackendLogQueue() {
     backendLogFlushTimer = null;
   }
   backendLogTaskChain = backendLogTaskChain.then(async () => {
-    const ttStore = getTTStore();
-    if (pendingBackendLogs.length === 0 || (!hasTH('uploadTavernFile') && !ttStore)) return;
+    if (pendingBackendLogs.length === 0 || !hasTH('uploadTavernFile')) return;
     const batch = pendingBackendLogs.splice(0, pendingBackendLogs.length);
     const byDate = new Map();
     batch.forEach((item) => {
@@ -2509,14 +2436,8 @@ export function flushBackendLogQueue() {
           ? `taverndeck_log_${date}_${Date.now().toString(36)}.json`
           : `taverndeck_log_${date}.json`;
 
-        let fileName = '';
-        if (hasTH('uploadTavernFile')) {
-          const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
-          fileName = normalizeBackendFileName(actualName) || desiredName;
-        } else {
-          await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'logs', key: date, data: jsonStr });
-          fileName = makeTTStoreRef('logs', date);
-        }
+        const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
+        const fileName = normalizeBackendFileName(actualName) || desiredName;
         if (prevFile && prevFile !== fileName) {
           await deleteBackendFileByName(prevFile, { silent: true });
         }
