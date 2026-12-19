@@ -1,5 +1,14 @@
 # TavernDeck 更新日志
 
+- **v1.7.1** (2026-12-19)
+  - 修复在 TauriTavern 中调用 `api.extension.store.setBlob` 传入 JSON 字符串时被当作 Base64 解码导致 `atob` 报错的问题，改为统一传入 `Blob` 对象。
+
+- **v1.7.0** (2026-12-19)
+  - 修复在 TauriTavern 中优先走了 `uploadTavernFile` 兼容层而非 `api.extension.store` 的问题，并避免删除旧快照时因后端路径校验报错 `Invalid path` 而阻塞删除快照记录。
+
+- **v1.6.9** (2026-12-19)
+  - 接入 TauriTavern 宿主 ABI（`window.__TAURITAVERN__`）：支持 `ready` 初始化等待、`api.layout` 安全区与软键盘偏移避让，以及 `api.extension.store` 原生 Blob 持久化存储（快照载荷、按天日志与回收站）。
+
 - **v1.6.8** (2026-12-19)
   - 修复预设管理界面在出现「有未保存修改」时点击「保存」后，因 `in_use` 未回步及字段签名差异导致「保存」按钮与未保存标签依旧显示的问题。
 

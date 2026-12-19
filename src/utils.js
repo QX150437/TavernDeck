@@ -1,7 +1,7 @@
 export const APP_NAME = 'TavernDeck';
 export const APP_SHORT = 'TD';
 export const APP_CN = '酒馆总控台';
-export const APP_VERSION = 'v1.6.8';
+export const APP_VERSION = 'v1.7.1';
 export const STORAGE_KEY = 'TavernDeck';
 export const SCHEMA_VERSION = 3;
 export const ROOT_ID = 'tavern-deck-root';
@@ -57,6 +57,15 @@ export function getST() {
       : window.SillyTavern;
   }
   return null;
+}
+
+export function getTT() {
+  return (typeof window !== 'undefined' && window.__TAURITAVERN__) || null;
+}
+
+export function getTTStore() {
+  const store = getTT()?.api?.extension?.store;
+  return (store && typeof store.getBlob === 'function' && typeof store.setBlob === 'function') ? store : null;
 }
 
 export function hasTH(name) {

@@ -927,7 +927,7 @@ export const snapshotsUiModule = {
       openConfirm({
         title: '删除快照确认', message: `确定要永久删除快照「${snap.name}」吗？`, confirmText: '确认删除',
         onConfirm: () => {
-          deleteSnapshotPayload(snap, { strict: true }).then(() => {
+          deleteSnapshotPayload(snap).then(() => {
             state.store.snapshots = (state.store.snapshots || []).filter((s) => s.id !== snapId);
             if (state.lastUndoSnapshotId === snapId) state.lastUndoSnapshotId = null;
             if (state.modal?.compareBaseId === snapId) state.modal.compareBaseId = null;
@@ -935,9 +935,6 @@ export const snapshotsUiModule = {
             uiCtx.renderModal();
             uiCtx.renderMain();
             notify('info', '快照已删除');
-          }).catch((err) => {
-            logError('删除快照文件失败', err);
-            notify('error', `删除后端文件失败: ${err.message || err}`);
           });
         },
       });
