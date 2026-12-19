@@ -487,6 +487,15 @@ export function syncAiPreviewDraftInputs(previewLayerEl) {
     if (instrEl) pc.instruction = instrEl.value;
     if (tplNameEl) pc.tplDraftName = tplNameEl.value;
     if (tplContEl) pc.tplDraftContent = tplContEl.value;
+  } else if (pc.type === 'personaAiEdit') {
+    const ins = previewLayerEl.querySelector('#td-per-ai-instruction');
+    const tplPrev = previewLayerEl.querySelector('#td-per-ai-tpl-preview');
+    const tplName = previewLayerEl.querySelector('#td-per-tpl-name');
+    const tplCont = previewLayerEl.querySelector('#td-per-tpl-content');
+    if (ins) pc.instruction = ins.value;
+    if (tplPrev) pc.templateText = tplPrev.value;
+    if (tplName) pc.tplDraftName = tplName.value;
+    if (tplCont) pc.tplDraftContent = tplCont.value;
   } else if (pc.type === 'mvuAiUpdate') {
     const mc = previewLayerEl.querySelector('#td-mvu-ai-msgcount');
     const fl = previewLayerEl.querySelector('#td-mvu-ai-floor');
@@ -1727,7 +1736,7 @@ export const aiAssistantUiModule = {
 
     if (id === 'td-ai-tpl-name' && state.previewCtx) { state.previewCtx.tplDraftName = target.value; return true; }
     if (id === 'td-ai-tpl-content' && state.previewCtx) { state.previewCtx.tplDraftContent = target.value; return true; }
-    if (id === 'td-ai-ref-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) { state.previewCtx.refSearch = target.value; uiCtx.renderPreviewModal(); return true; }
+    if (id === 'td-ai-ref-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit')) { state.previewCtx.refSearch = target.value; uiCtx.renderPreviewModal(); return true; }
     if (id === 'td-ai-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) { state.previewCtx.search = target.value; uiCtx.renderPreviewModal(); return true; }
     return false;
   },

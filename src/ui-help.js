@@ -139,6 +139,30 @@ const HELP_TOPICS = {
       },
     ],
   },
+  personaManager: {
+    title: 'User 人设管理说明',
+    sections: [
+      {
+        heading: '人设编辑与绑定',
+        items: [
+          '支持查看、新建、切换、复制与删除 User 人设，并编辑名称、头衔、注入位置、深度、关联世界书与人设描述。',
+          '支持将人设绑定到「当前角色卡」（connections）或「当前聊天」（chatMetadata.persona），也可随时解绑。',
+        ],
+      },
+    ],
+  },
+  personaAiEdit: {
+    title: 'AI 编辑 / 生成 User 人设说明',
+    sections: [
+      {
+        heading: '独立人设参考模板',
+        items: [
+          '内置常用人设结构模板，支持一键选用、新增、删除与临时微调，AI 将严格按所选模板格式生成人设描述。',
+          '可按需勾选是否附带「当前人设内容」及「当前角色卡背景」，生成后可在检视页对比并选择覆盖保存或另存为新人设。',
+        ],
+      },
+    ],
+  },
   worldbookManager: {
     title: '世界书管理说明',
     sections: [

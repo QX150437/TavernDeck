@@ -688,6 +688,16 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
   });
 
   const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'persona' || it.persona) {
+      const per = it.persona || it;
+      return {
+        sourceType: 'user_persona',
+        name: per.name || it.sourceName || '',
+        title: per.title || '',
+        isCurrent: !!it.isCurrent,
+        description: typeof per.description === 'string' ? per.description : '',
+      };
+    }
     if (it.kind === 'regex' || it.regex) {
       const r = it.regex || it;
       return {
@@ -912,6 +922,16 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
   }));
 
   const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'persona' || it.persona) {
+      const per = it.persona || it;
+      return {
+        sourceType: 'user_persona',
+        name: per.name || it.sourceName || '',
+        title: per.title || '',
+        isCurrent: !!it.isCurrent,
+        description: typeof per.description === 'string' ? per.description : '',
+      };
+    }
     if (it.kind === 'regex' || it.regex) {
       const r = it.regex || it;
       return {
@@ -1118,4 +1138,152 @@ export async function runAiMvuUpdate({
     throw new Error('AI 返回内容为空');
   }
   return { rawReply: replyText };
+}
+
+export async function runAiPersonaEdit({
+  persona = null,
+  templateText = '',
+  referenceItems = [],
+  characterContext = '',
+  includeCurrentPersona = true,
+  instruction,
+  apiCfg,
+  generationId,
+  signal,
+}) {
+  const cleanInstruction = String(instruction || '').trim();
+  const cleanTpl = String(templateText || '').trim();
+  if (!cleanInstruction && !cleanTpl) {
+    throw new Error('请输入人设生成/修改指令，或选择一个人设参考模板');
+  }
+
+  const systemPrompt = [
+    '你是一个专业的 SillyTavern (酒馆) 用户人设 (User Persona) 编写与优化助手。',
+    '你会根据用户的指令、可选的「人设参考模板」格式规范、可选的参考条目（如世界书设定、预设或其他人设）与当前人设/角色卡背景信息，生成或改写一个高质量、可直接使用的 User 人设。',
+    '输出要求（必须严格遵守）：',
+    '1. 必须输出一个合法的 JSON 对象（推荐置于 ```json ... ``` 代码块中），格式严格为：',
+    '   {"summary": "本次人设调整说明（可选）", "name": "人设显示名称", "title": "人设头衔/备注（可选）", "description": "完整人设描述正文"}',
+    '2. 若用户指定了「人设参考模板」，请严格遵循模板的栏目结构、排版格式与风格来组织 description 内容。',
+    '3. 若是修改现有人设，请保留原人设中未要求改动的核心信息与名称；若用户要求新建或重写，可根据需求完善。',
+    '4. 保持 JSON 语法绝对合法：字符串内的换行必须转义为 \\n、双引号转义为 \\"，不得出现尾部多余逗号。',
+  ].join('\n');
+
+  const blocks = [];
+  if (cleanInstruction) {
+    blocks.push(`【修改 / 生成指令】\n${cleanInstruction}`);
+  } else {
+    blocks.push('【修改 / 生成指令】\n请严格按照下方提供的人设参考模板结构，整理、补全并生成清晰完整的人设信息。');
+  }
+
+  if (cleanTpl) {
+    blocks.push(`【人设参考模板（请按此结构/风格组织正文）】\n${cleanTpl}`);
+  }
+
+  const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'worldbook' || it.entry) {
+      const e = it.entry || it;
+      return {
+        sourceType: 'worldbook',
+        sourceName: it.sourceName || it.bookName || '',
+        name: e.name || `条目 #${e.uid}`,
+        keys: formatKeysInput(e.strategy?.keys),
+        content: typeof e.content === 'string' ? e.content : '',
+      };
+    }
+    if (it.kind === 'persona' || it.persona) {
+      const per = it.persona || it;
+      return {
+        sourceType: 'user_persona',
+        name: per.name || it.sourceName || '',
+        title: per.title || '',
+        description: typeof per.description === 'string' ? per.description : '',
+      };
+    }
+    if (it.kind === 'regex' || it.regex) {
+      const r = it.regex || it;
+      return {
+        sourceType: 'preset_regex',
+        sourceName: it.sourceName || '',
+        script_name: r.script_name || r.id,
+        find_regex: typeof r.find_regex === 'string' ? r.find_regex : '',
+        replace_string: typeof r.replace_string === 'string' ? r.replace_string : '',
+      };
+    }
+    const p = it.prompt || it;
+    return {
+      sourceType: 'preset',
+      sourceName: it.sourceName || '',
+      name: p.name || p.id,
+      content: typeof p.content === 'string' ? p.content : '',
+    };
+  });
+  if (refPayload.length > 0) {
+    blocks.push(`【参考条目（仅作世界观/设定/风格参考，请勿照抄无关字段）】\n${JSON.stringify(refPayload, null, 2)}`);
+  }
+
+  if (includeCurrentPersona && persona) {
+    blocks.push(`【当前待编辑人设】\n${JSON.stringify({
+      name: persona.name || '',
+      title: persona.title || '',
+      description: persona.description || '',
+    }, null, 2)}`);
+  }
+
+  if (String(characterContext || '').trim()) {
+    blocks.push(`【当前角色卡背景参考（仅作世界观契合参考）】\n${characterContext.trim()}`);
+  }
+
+  const userPrompt = blocks.join('\n\n');
+  recordOpStep('发送 AI User人设编辑请求', persona?.name || '新建/生成人设');
+  const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
+  const replyText = await runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal });
+
+  try {
+    const stripped = String(replyText || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim();
+    if (!stripped) throw new Error('AI 返回内容为空');
+
+    let parsed = tryParseFlexibleJson(stripped);
+    if (!parsed) {
+      const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      if (fence) parsed = tryParseFlexibleJson(fence[1]);
+    }
+    if (!parsed) {
+      const spans = scanBalancedJsonSpans(stripped);
+      for (let i = 0; i < spans.length; i++) {
+        const cand = tryParseFlexibleJson(spans[i].text);
+        if (cand && (typeof cand.description === 'string' || typeof cand.name === 'string')) {
+          parsed = cand;
+          break;
+        }
+      }
+    }
+
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const desc = typeof parsed.description === 'string'
+        ? parsed.description
+        : (typeof parsed.content === 'string' ? parsed.content : '');
+      return {
+        rawReply: replyText,
+        summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
+        result: {
+          name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : (persona?.name || '新User人设'),
+          title: typeof parsed.title === 'string' ? parsed.title.trim() : (persona?.title || ''),
+          description: desc || stripped,
+        },
+      };
+    }
+
+    return {
+      rawReply: replyText,
+      summary: 'AI 未返回 JSON 格式，已自动提取正文作为人设描述。',
+      result: {
+        name: persona?.name || '新User人设',
+        title: persona?.title || '',
+        description: stripped,
+      },
+    };
+  } catch (err) {
+    if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    throw err;
+  }
 }

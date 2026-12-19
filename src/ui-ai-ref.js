@@ -100,6 +100,41 @@ export function getAllWorldbookNames() {
   return hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
 }
 
+export function getPersonaRefItems(ai) {
+  if (!hasTH('getPersonaIds') || !hasTH('getPersona')) return [];
+  ai.refCache = ai.refCache || { presets: {}, worldbooks: {}, personas: null };
+  if (Array.isArray(ai.refCache.personas)) return ai.refCache.personas;
+  const ids = callTH('getPersonaIds') || [];
+  const curId = hasTH('getCurrentPersonaId') ? callTH('getCurrentPersonaId') : null;
+  const out = [];
+  ids.forEach((avatarId) => {
+    try {
+      const p = callTH('getPersona', avatarId);
+      if (!p) return;
+      const isCurrent = curId === p.avatar_id;
+      const name = p.name || p.avatar_id;
+      const badge = isCurrent ? '[使用中]' : '[人设]';
+      out.push({
+        refKey: `persona::${p.avatar_id}`,
+        kind: 'persona',
+        sourceName: name,
+        sourceLabel: 'User人设',
+        badge,
+        name,
+        label: `${badge} ${name}${p.title ? ` · ${p.title}` : ''}`,
+        enabled: true,
+        isCurrent,
+        persona: p,
+      });
+    } catch (e) {
+      logWarn(`读取参考人设「${avatarId}」失败`, e);
+    }
+  });
+  out.sort((a, b) => (b.isCurrent ? 1 : 0) - (a.isCurrent ? 1 : 0));
+  ai.refCache.personas = out;
+  return out;
+}
+
 export function getPresetRefItems(ai, presetName) {
   if (!presetName) return [];
   if (state.modal?.type === 'presetDetail' && state.modal.presetName === presetName) {
@@ -159,6 +194,9 @@ export function hydrateSelectedRefData(ai) {
       const { items } = getWorldbookRefItemsSync(ai, bName);
       const hit = items.find((x) => x.refKey === rk);
       if (hit) ai.refSelectedData.set(rk, hit);
+    } else if (rk.startsWith('persona::')) {
+      const hit = getPersonaRefItems(ai).find((x) => x.refKey === rk);
+      if (hit) ai.refSelectedData.set(rk, hit);
     }
   });
 }
@@ -195,10 +233,10 @@ export async function resolveAllSelectedReferenceItems(ai) {
 export function ensureAiRefDefaults(ai) {
   if (!(ai.refSelectedKeys instanceof Set)) ai.refSelectedKeys = new Set();
   if (!(ai.refSelectedData instanceof Map)) ai.refSelectedData = new Map();
-  if (!ai.refCache) ai.refCache = { presets: {}, worldbooks: {} };
+  if (!ai.refCache) ai.refCache = { presets: {}, worldbooks: {}, personas: null };
   if (!ai.refLoadingBooks) ai.refLoadingBooks = {};
-  if (ai.refSourceType !== 'preset' && ai.refSourceType !== 'worldbook') {
-    ai.refSourceType = ai.type === 'wbAiEdit' ? 'worldbook' : 'preset';
+  if (ai.refSourceType !== 'preset' && ai.refSourceType !== 'worldbook' && ai.refSourceType !== 'persona') {
+    ai.refSourceType = (ai.type === 'wbAiEdit' || ai.type === 'personaAiEdit') ? 'worldbook' : 'preset';
   }
   if (typeof ai.refOnlySelected !== 'boolean') ai.refOnlySelected = false;
   if (typeof ai.refExpanded !== 'boolean') ai.refExpanded = false;
@@ -208,7 +246,9 @@ export function ensureAiRefDefaults(ai) {
 export function renderReferencePickerHtml(ai) {
   const refOpen = !!ai.refExpanded;
   const rq = (ai.refSearch || '').trim().toLowerCase();
-  const srcType = ai.refSourceType === 'worldbook' ? 'worldbook' : 'preset';
+  const srcType = ai.refSourceType === 'worldbook'
+    ? 'worldbook'
+    : (ai.refSourceType === 'persona' ? 'persona' : 'preset');
   const presetNames = getAllSavedPresetNames();
   const bookNames = getAllWorldbookNames();
   const editingPreset = state.modal?.type === 'presetDetail' ? state.modal.presetName : '';
@@ -231,7 +271,7 @@ export function renderReferencePickerHtml(ai) {
       const label = isEditing ? `${baseLabel} [当前编辑]` : baseLabel;
       return `<option value='${escapeHtml(pn)}' ${pn === ai.refSourceName ? 'selected' : ''}>${escapeHtml(label)}</option>`;
     }).join('');
-  } else {
+  } else if (srcType === 'worldbook') {
     if (!ai.refSourceName || !bookNames.includes(ai.refSourceName)) {
       ai.refSourceName = (editingBook && bookNames.includes(editingBook)) ? editingBook : (bookNames[0] || '');
     }
@@ -247,6 +287,9 @@ export function renderReferencePickerHtml(ai) {
           return `<option value='${escapeHtml(bn)}' ${bn === ai.refSourceName ? 'selected' : ''}>${escapeHtml(label)}</option>`;
         }).join('')
       : "<option value=''>（暂无可用世界书）</option>";
+  } else {
+    if (refOpen) sourceItems = getPersonaRefItems(ai);
+    sourceOptionsHtml = "<option value='__persona_all__'>全部 User 人设列表</option>";
   }
 
   let listContentHtml = '';
@@ -303,8 +346,9 @@ export function renderReferencePickerHtml(ai) {
             <div class='td-pv-seg'>
               <button type='button' class='td-pv-seg-btn ${srcType === 'preset' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='preset'>预设</button>
               <button type='button' class='td-pv-seg-btn ${srcType === 'worldbook' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='worldbook'>世界书</button>
+              <button type='button' class='td-pv-seg-btn ${srcType === 'persona' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='persona'>人设</button>
             </div>
-            <select class='td-select' id='td-ai-ref-source-name' style='height:28px;font-size:12px;'>${sourceOptionsHtml}</select>
+            <select class='td-select' id='td-ai-ref-source-name' style='height:28px;font-size:12px;' ${srcType === 'persona' ? 'disabled' : ''}>${sourceOptionsHtml}</select>
           </div>
           <div style='display:flex;gap:5px;align-items:center;flex-wrap:wrap;'>
             <input class='td-input' id='td-ai-ref-search' type='text' placeholder='筛选参考条目...' value='${escapeHtml(ai.refSearch || '')}' style='flex:1;min-width:95px;height:28px;font-size:12px;' />
@@ -320,7 +364,7 @@ export function renderReferencePickerHtml(ai) {
 
 export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraftInputs, persistDraft }) {
   const ai = state.previewCtx;
-  if (!ai || (ai.type !== 'pmAiEdit' && ai.type !== 'wbAiEdit')) return false;
+  if (!ai || (ai.type !== 'pmAiEdit' && ai.type !== 'wbAiEdit' && ai.type !== 'personaAiEdit')) return false;
 
   if (action === 'ai-preview-ref-item') {
     e.stopPropagation();
@@ -333,6 +377,8 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
         it = getPresetRefItems(ai, rk.slice(8).split('::')[0]).find((x) => x.refKey === rk);
       } else if (rk.startsWith('wb::')) {
         it = getWorldbookRefItemsSync(ai, rk.slice(4).split('::')[0]).items.find((x) => x.refKey === rk);
+      } else if (rk.startsWith('persona::')) {
+        it = getPersonaRefItems(ai).find((x) => x.refKey === rk);
       }
     }
     if (!it) return true;
@@ -365,6 +411,20 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
         content: entry.content || '',
       };
       uiCtx.renderSelectPopup();
+    } else if (it.kind === 'persona' && it.persona) {
+      const per = it.persona;
+      state.selectPopup = {
+        type: 'aiItemPreview',
+        title: per.name || per.avatar_id,
+        metas: [
+          'User 人设',
+          it.isCurrent ? '当前使用中' : '',
+          per.title ? `头衔: ${per.title}` : '',
+          per.lorebook ? `世界书: ${per.lorebook}` : '',
+        ],
+        content: per.description || '（暂无人设描述内容）',
+      };
+      uiCtx.renderSelectPopup();
     }
     return true;
   }
@@ -378,11 +438,14 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
   if (action === 'ai-ref-set-type') {
     ensureAiRefDefaults(ai);
     syncDraftInputs(previewLayerEl);
-    const nextType = actionEl.getAttribute('data-type') === 'worldbook' ? 'worldbook' : 'preset';
+    const rawType = actionEl.getAttribute('data-type');
+    const nextType = rawType === 'worldbook' ? 'worldbook' : (rawType === 'persona' ? 'persona' : 'preset');
     if (ai.refSourceType !== nextType) {
       ai.refSourceType = nextType;
       ai.refOnlySelected = false;
-      ai.refSourceName = nextType === 'worldbook' ? (ai.refLastWorldbook || '') : (ai.refLastPreset || '');
+      ai.refSourceName = nextType === 'worldbook'
+        ? (ai.refLastWorldbook || '')
+        : (nextType === 'preset' ? (ai.refLastPreset || '') : '__persona_all__');
       uiCtx.renderPreviewModal();
     }
     return true;
@@ -408,6 +471,9 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
       } else if (k.startsWith('wb::')) {
         const hit = getWorldbookRefItemsSync(ai, k.slice(4).split('::')[0]).items.find((x) => x.refKey === k);
         if (hit) ai.refSelectedData.set(k, hit);
+      } else if (k.startsWith('persona::')) {
+        const hit = getPersonaRefItems(ai).find((x) => x.refKey === k);
+        if (hit) ai.refSelectedData.set(k, hit);
       }
     }
     persistDraft(ai);
@@ -428,7 +494,7 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
     ensureAiRefDefaults(ai);
     const items = ai.refSourceType === 'worldbook'
       ? getWorldbookRefItemsSync(ai, ai.refSourceName).items
-      : getPresetRefItems(ai, ai.refSourceName);
+      : (ai.refSourceType === 'persona' ? getPersonaRefItems(ai) : getPresetRefItems(ai, ai.refSourceName));
     items.forEach((it) => {
       if (it.enabled) {
         ai.refSelectedKeys.add(it.refKey);
@@ -453,7 +519,7 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
 export function handleAiRefChange(target, { syncDraftInputs }) {
   if (target?.id !== 'td-ai-ref-source-name') return false;
   const ai = state.previewCtx;
-  if (!ai || (ai.type !== 'pmAiEdit' && ai.type !== 'wbAiEdit')) return false;
+  if (!ai || (ai.type !== 'pmAiEdit' && ai.type !== 'wbAiEdit' && ai.type !== 'personaAiEdit')) return false;
   ensureAiRefDefaults(ai);
   syncDraftInputs(uiCtx.getPreviewLayer());
   ai.refSourceName = target.value;
