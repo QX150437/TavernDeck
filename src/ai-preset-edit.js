@@ -688,6 +688,16 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
   });
 
   const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'persona' || it.persona) {
+      const per = it.persona || it;
+      return {
+        sourceType: 'user_persona',
+        name: per.name || it.sourceName || '',
+        title: per.title || '',
+        isCurrent: !!it.isCurrent,
+        description: typeof per.description === 'string' ? per.description : '',
+      };
+    }
     if (it.kind === 'regex' || it.regex) {
       const r = it.regex || it;
       return {
@@ -912,6 +922,16 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
   }));
 
   const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'persona' || it.persona) {
+      const per = it.persona || it;
+      return {
+        sourceType: 'user_persona',
+        name: per.name || it.sourceName || '',
+        title: per.title || '',
+        isCurrent: !!it.isCurrent,
+        description: typeof per.description === 'string' ? per.description : '',
+      };
+    }
     if (it.kind === 'regex' || it.regex) {
       const r = it.regex || it;
       return {
@@ -1123,6 +1143,7 @@ export async function runAiMvuUpdate({
 export async function runAiPersonaEdit({
   persona = null,
   templateText = '',
+  referenceItems = [],
   characterContext = '',
   includeCurrentPersona = true,
   instruction,
@@ -1138,7 +1159,7 @@ export async function runAiPersonaEdit({
 
   const systemPrompt = [
     '你是一个专业的 SillyTavern (酒馆) 用户人设 (User Persona) 编写与优化助手。',
-    '你会根据用户的指令、可选的「人设参考模板」格式规范、可选的当前人设与角色卡背景信息，生成或改写一个高质量、可直接使用的 User 人设。',
+    '你会根据用户的指令、可选的「人设参考模板」格式规范、可选的参考条目（如世界书设定、预设或其他人设）与当前人设/角色卡背景信息，生成或改写一个高质量、可直接使用的 User 人设。',
     '输出要求（必须严格遵守）：',
     '1. 必须输出一个合法的 JSON 对象（推荐置于 ```json ... ``` 代码块中），格式严格为：',
     '   {"summary": "本次人设调整说明（可选）", "name": "人设显示名称", "title": "人设头衔/备注（可选）", "description": "完整人设描述正文"}',
@@ -1156,6 +1177,48 @@ export async function runAiPersonaEdit({
 
   if (cleanTpl) {
     blocks.push(`【人设参考模板（请按此结构/风格组织正文）】\n${cleanTpl}`);
+  }
+
+  const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'worldbook' || it.entry) {
+      const e = it.entry || it;
+      return {
+        sourceType: 'worldbook',
+        sourceName: it.sourceName || it.bookName || '',
+        name: e.name || `条目 #${e.uid}`,
+        keys: formatKeysInput(e.strategy?.keys),
+        content: typeof e.content === 'string' ? e.content : '',
+      };
+    }
+    if (it.kind === 'persona' || it.persona) {
+      const per = it.persona || it;
+      return {
+        sourceType: 'user_persona',
+        name: per.name || it.sourceName || '',
+        title: per.title || '',
+        description: typeof per.description === 'string' ? per.description : '',
+      };
+    }
+    if (it.kind === 'regex' || it.regex) {
+      const r = it.regex || it;
+      return {
+        sourceType: 'preset_regex',
+        sourceName: it.sourceName || '',
+        script_name: r.script_name || r.id,
+        find_regex: typeof r.find_regex === 'string' ? r.find_regex : '',
+        replace_string: typeof r.replace_string === 'string' ? r.replace_string : '',
+      };
+    }
+    const p = it.prompt || it;
+    return {
+      sourceType: 'preset',
+      sourceName: it.sourceName || '',
+      name: p.name || p.id,
+      content: typeof p.content === 'string' ? p.content : '',
+    };
+  });
+  if (refPayload.length > 0) {
+    blocks.push(`【参考条目（仅作世界观/设定/风格参考，请勿照抄无关字段）】\n${JSON.stringify(refPayload, null, 2)}`);
   }
 
   if (includeCurrentPersona && persona) {

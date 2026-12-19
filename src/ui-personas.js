@@ -11,6 +11,10 @@ import {
 import {
   renderCollapsibleAiApiBoxHtml, saveSharedAiApiFieldsFromPreview, syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
+import {
+  getAllSavedPresetNames, getAllWorldbookNames, resolveAllSelectedReferenceItems,
+  renderReferencePickerHtml,
+} from './ui-ai-ref.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
 
@@ -89,6 +93,7 @@ function getPersonaListSafe() {
       logWarn(`读取 User 人设「${avatarId}」失败`, e);
     }
   });
+  list.sort((a, b) => (b.isCurrent ? 1 : 0) - (a.isCurrent ? 1 : 0));
   return list;
 }
 
@@ -230,7 +235,6 @@ export const personasUiModule = {
     }
 
     const list = getPersonaListSafe();
-    const curPersona = list.find((p) => p.isCurrent) || null;
     const hasChar = hasTH('getCurrentCharacterId') && !!callTH('getCurrentCharacterId');
     const inChat = isInActiveChat();
     const q = (m.query || '').trim().toLowerCase();
@@ -240,24 +244,6 @@ export const personasUiModule = {
         || (p.title || '').toLowerCase().includes(q)
         || (p.description || '').toLowerCase().includes(q);
     });
-
-    const curCardHtml = curPersona ? `
-      <div class='td-storage-card' style='padding:9px 11px;gap:6px;border-color:var(--td-accent);background:var(--td-accent-soft);'>
-        <div class='td-mgr-row-head is-wrap-head'>
-          <div class='td-mgr-row-left' style='flex-wrap:wrap;'>
-            <span class='td-mode-tag ok'>当前使用</span>
-            ${curPersona.is_default ? "<span class='td-mode-tag multi'>默认</span>" : ''}
-            ${curPersona.boundToCurChar ? "<span class='td-mode-tag single'>已绑角色卡</span>" : ''}
-            ${curPersona.boundToCurChat ? "<span class='td-mode-tag single'>已绑聊天</span>" : ''}
-            <span class='td-mgr-row-title is-wrap' style='flex:1 1 120px;'>${escapeHtml(curPersona.name)}${curPersona.title ? ` (${escapeHtml(curPersona.title)})` : ''}</span>
-          </div>
-        </div>
-        <div class='td-mgr-row-sub' style='display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;'>${escapeHtml(curPersona.description || '（暂无描述内容）')}</div>
-        <div class='td-mgr-row-actions'>
-          <button type='button' class='td-btn sm primary' data-action='per-edit' data-id='${escapeHtml(curPersona.avatar_id)}'>${ICONS.edit} 编辑当前人设</button>
-          <button type='button' class='td-btn sm warn' data-action='per-ai-edit' data-id='${escapeHtml(curPersona.avatar_id)}'>${ICONS.sparkles} AI 编辑</button>
-        </div>
-      </div>` : '';
 
     const rowsHtml = filtered.map((p) => `
       <div class='td-mgr-row ${p.isCurrent ? 'is-active' : ''}'>
@@ -274,8 +260,9 @@ export const personasUiModule = {
         <div class='td-mgr-row-sub' style='display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;'>${escapeHtml(p.description || '（暂无描述内容）')}</div>
         <div class='td-mgr-row-actions'>
           ${!p.isCurrent ? `<button type='button' class='td-btn sm primary' data-action='per-switch' data-id='${escapeHtml(p.avatar_id)}' data-name='${escapeHtml(p.name)}'>${ICONS.play} 切换</button>` : ''}
-          <button type='button' class='td-btn sm' data-action='per-edit' data-id='${escapeHtml(p.avatar_id)}'>${ICONS.fileText} 编辑</button>
-          <button type='button' class='td-btn sm warn' data-action='per-ai-edit' data-id='${escapeHtml(p.avatar_id)}'>${ICONS.sparkles} AI</button>
+          <button type='button' class='td-btn sm primary' data-action='per-edit-content' data-id='${escapeHtml(p.avatar_id)}' title='编辑人设名称与描述正文'>${ICONS.fileText} 内容</button>
+          <button type='button' class='td-btn sm icon-only' data-action='per-edit-attrs' data-id='${escapeHtml(p.avatar_id)}' title='编辑人设属性'>${ICONS.sliders}</button>
+          <button type='button' class='td-btn sm warn' data-action='per-ai-edit' data-id='${escapeHtml(p.avatar_id)}' title='AI 编辑人设'>${ICONS.sparkles} AI</button>
           ${hasChar ? `<button type='button' class='td-btn sm ${p.boundToCurChar ? 'primary' : ''}' data-action='per-bind-char' data-id='${escapeHtml(p.avatar_id)}' title='绑定或解绑到当前角色卡'>${p.boundToCurChar ? '解绑角色' : '绑角色'}</button>` : ''}
           ${inChat ? `<button type='button' class='td-btn sm ${p.boundToCurChat ? 'warn' : ''}' data-action='per-bind-chat' data-id='${escapeHtml(p.avatar_id)}' data-name='${escapeHtml(p.name)}' title='锁定或解绑到当前聊天'>${p.boundToCurChat ? '解绑聊天' : '绑聊天'}</button>` : ''}
           <button type='button' class='td-btn sm icon-only' data-action='per-dup' data-id='${escapeHtml(p.avatar_id)}' title='复制人设'>${ICONS.copy}</button>
@@ -293,7 +280,6 @@ export const personasUiModule = {
           </div>
         </div>
         <div class='td-modal-body td-picker-body' style='gap:7px;'>
-          ${curCardHtml}
           <div class='td-compact-bar'>
             <input class='td-input' id='td-per-search' type='text' placeholder='搜索人设名称、头衔或描述...' value='${escapeHtml(m.query || '')}' style='flex:1;min-width:110px;height:30px;font-size:12.5px;border-radius:8px;' />
             <button type='button' class='td-btn sm primary' data-action='per-create' style='min-height:30px;'>${ICONS.plus} 新建人设</button>
@@ -311,8 +297,48 @@ export const personasUiModule = {
     const pc = state.previewCtx;
     if (!pc) return false;
 
-    if (pc.type === 'personaEdit') {
+    if (pc.type === 'personaContentEdit') {
       const p = pc.persona;
+      previewLayerEl.classList.add('is-open');
+      previewLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>编辑人设内容 · ${escapeHtml(p.name || p.avatar_id)}</div>
+            <div class='td-modal-head-actions'>
+              <button class='td-icon-btn' data-action='preview-undo' title='撤销 (后退)' disabled>${ICONS.undo}</button>
+              <button class='td-icon-btn' data-action='preview-redo' title='重做 (前进)' disabled>${ICONS.redo}</button>
+              <button class='td-icon-btn' data-action='copy-preview' title='复制描述'>${ICONS.copy}</button>
+              <button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
+            </div>
+          </div>
+          <div class='td-modal-body'>
+            <div class='td-field'>
+              <label class='td-label'>人设名称 (Name)</label>
+              <input class='td-input' id='td-edit-name' type='text' value='${escapeHtml(p.name || '')}' />
+            </div>
+            <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:190px;'>
+              <label class='td-label'>人设描述正文（支持撤销/重做）</label>
+              ${renderQuickInsertHtml('td-edit-content')}
+              ${renderSearchableTextareaHtml({ id: 'td-edit-content', value: p.description || '', minHeight: '190px' })}
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn warn' data-action='per-open-ai-from-edit' style='margin-right:auto;'>${ICONS.sparkles} AI 编辑</button>
+            <button type='button' class='td-btn' data-action='close-preview'>取消</button>
+            <button type='button' class='td-btn primary' data-action='per-save-content'>${ICONS.save} 保存内容</button>
+          </div>
+        </div>`;
+      bindEditorSearchEvents(previewLayerEl);
+      editHistory.stack = [readPreviewSnapshot()];
+      editHistory.index = 0;
+      updatePreviewHistoryButtons();
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (pc.type === 'personaAttrEdit') {
+      const p = pc.persona;
+      const isNew = !!pc.isNew;
       const books = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
       const bookOpts = [
         `<option value=''>（不关联世界书）</option>`,
@@ -322,13 +348,11 @@ export const personasUiModule = {
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
-        <div class='td-modal td-modal-tall'>
+        <div class='td-modal ${isNew ? 'td-modal-tall' : ''}'>
           <div class='td-modal-head'>
-            <div class='td-modal-title'>${pc.isNew ? '新建 User 人设' : `编辑 User 人设 · ${escapeHtml(p.name || p.avatar_id)}`}</div>
+            <div class='td-modal-title'>${isNew ? '新建 User 人设' : `人设属性 · ${escapeHtml(p.name || p.avatar_id)}`}</div>
             <div class='td-modal-head-actions'>
-              <button class='td-icon-btn' data-action='preview-undo' title='撤销 (后退)' disabled>${ICONS.undo}</button>
-              <button class='td-icon-btn' data-action='preview-redo' title='重做 (前进)' disabled>${ICONS.redo}</button>
-              <button class='td-icon-btn' data-action='copy-preview' title='复制描述'>${ICONS.copy}</button>
+              ${isNew ? `<button class='td-icon-btn' data-action='preview-undo' title='撤销 (后退)' disabled>${ICONS.undo}</button><button class='td-icon-btn' data-action='preview-redo' title='重做 (前进)' disabled>${ICONS.redo}</button>` : ''}
               <button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
             </div>
           </div>
@@ -367,22 +391,27 @@ export const personasUiModule = {
                 </div>
               </div>
             </div>
-            <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:170px;'>
-              <label class='td-label'>人设描述正文（支持撤销/重做）</label>
-              ${renderQuickInsertHtml('td-edit-content')}
-              ${renderSearchableTextareaHtml({ id: 'td-edit-content', value: p.description || '', minHeight: '170px' })}
-            </div>
+            ${isNew ? `
+              <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:170px;'>
+                <label class='td-label'>人设描述正文（支持撤销/重做）</label>
+                ${renderQuickInsertHtml('td-edit-content')}
+                ${renderSearchableTextareaHtml({ id: 'td-edit-content', value: p.description || '', minHeight: '150px' })}
+              </div>` : ''}
           </div>
           <div class='td-modal-foot'>
-            ${!pc.isNew ? `<button type='button' class='td-btn warn' data-action='per-open-ai-from-edit' style='margin-right:auto;'>${ICONS.sparkles} AI 编辑</button>` : ''}
             <button type='button' class='td-btn' data-action='close-preview'>取消</button>
-            <button type='button' class='td-btn primary' data-action='per-save-edit'>${ICONS.save} 保存人设</button>
+            <button type='button' class='td-btn primary' data-action='per-save-attrs'>${ICONS.save} 保存${isNew ? '人设' : '属性'}</button>
           </div>
         </div>`;
-      bindEditorSearchEvents(previewLayerEl);
-      editHistory.stack = [readPreviewSnapshot()];
-      editHistory.index = 0;
-      updatePreviewHistoryButtons();
+      if (isNew) {
+        bindEditorSearchEvents(previewLayerEl);
+        editHistory.stack = [readPreviewSnapshot()];
+        editHistory.index = 0;
+        updatePreviewHistoryButtons();
+      } else {
+        editHistory.stack = [];
+        editHistory.index = -1;
+      }
       uiCtx.syncOverlayBounds();
       return true;
     }
@@ -448,6 +477,7 @@ export const personasUiModule = {
           <div class='td-modal-body' style='gap:8px;'>
             ${renderCollapsibleAiApiBoxHtml(ai)}
             ${renderPersonaAiTemplatesHtml(ai, templates)}
+            ${renderReferencePickerHtml(ai)}
             <div class='td-field' style='gap:5px;'>
               <label class='td-label'>参考上下文</label>
               <div style='display:flex;gap:12px;flex-wrap:wrap;'>
@@ -513,7 +543,7 @@ export const personasUiModule = {
       state.previewKey = null;
       state.snapshotDetailId = null;
       state.previewCtx = {
-        type: 'personaEdit',
+        type: 'personaAttrEdit',
         isNew: true,
         persona: {
           avatar_id: '',
@@ -532,13 +562,13 @@ export const personasUiModule = {
       return true;
     }
 
-    if (action === 'per-edit' && state.modal?.type === 'personaManager') {
+    if (action === 'per-edit-content' && state.modal?.type === 'personaManager') {
       const id = actionEl.getAttribute('data-id');
       try {
         const p = callTH('getPersona', id);
         state.previewKey = null;
         state.snapshotDetailId = null;
-        state.previewCtx = { type: 'personaEdit', isNew: false, persona: JSON.parse(JSON.stringify(p)) };
+        state.previewCtx = { type: 'personaContentEdit', persona: JSON.parse(JSON.stringify(p)) };
         uiCtx.renderPreviewModal();
       } catch (err) {
         logError('读取人设失败', err);
@@ -547,8 +577,45 @@ export const personasUiModule = {
       return true;
     }
 
-    if (action === 'per-save-edit' && state.previewCtx?.type === 'personaEdit') {
+    if (action === 'per-edit-attrs' && state.modal?.type === 'personaManager') {
+      const id = actionEl.getAttribute('data-id');
+      try {
+        const p = callTH('getPersona', id);
+        state.previewKey = null;
+        state.snapshotDetailId = null;
+        state.previewCtx = { type: 'personaAttrEdit', isNew: false, persona: JSON.parse(JSON.stringify(p)) };
+        uiCtx.renderPreviewModal();
+      } catch (err) {
+        logError('读取人设属性失败', err);
+        notify('error', err.message || String(err));
+      }
+      return true;
+    }
+
+    if (action === 'per-save-content' && state.previewCtx?.type === 'personaContentEdit') {
       pushEditSnapshot(true);
+      const snap = readPreviewSnapshot();
+      const name = (snap?.name || '').trim();
+      if (!name) { notify('warning', '请输入人设名称'); return true; }
+      const description = snap?.content ?? '';
+      const pc = state.previewCtx;
+      withBtnLoading(actionEl, async () => {
+        await callTH('updatePersonaWith', pc.persona.avatar_id, (p) => {
+          p.name = name;
+          p.description = description;
+          return p;
+        }, { render: 'debounced' });
+        notify('success', `已保存 User 人设内容「${name}」`);
+        state.previewCtx = null;
+        uiCtx.renderPreviewModal();
+        uiCtx.renderModal();
+      }, '保存中...').catch((err) => { logError('保存人设内容失败', err); notify('error', err.message || String(err)); });
+      return true;
+    }
+
+    if (action === 'per-save-attrs' && state.previewCtx?.type === 'personaAttrEdit') {
+      const pc = state.previewCtx;
+      if (pc.isNew) pushEditSnapshot(true);
       const snap = readPreviewSnapshot();
       const name = (snap?.name || '').trim();
       if (!name) { notify('warning', '请输入人设名称'); return true; }
@@ -558,9 +625,8 @@ export const personasUiModule = {
       const depth = Number(previewLayerEl?.querySelector('#td-per-depth')?.value ?? 2);
       const role = Number(previewLayerEl?.querySelector('#td-per-role')?.value ?? 0);
       const isDefault = !!previewLayerEl?.querySelector('#td-per-default')?.checked;
-      const description = snap?.content ?? '';
+      const description = pc.isNew ? (snap?.content ?? '') : (pc.persona.description || '');
 
-      const pc = state.previewCtx;
       withBtnLoading(actionEl, async () => {
         if (pc.isNew) {
           await callTH('createPersona', name, {
@@ -578,7 +644,6 @@ export const personasUiModule = {
           await callTH('updatePersonaWith', pc.persona.avatar_id, (p) => {
             p.name = name;
             p.title = title;
-            p.description = description;
             p.position = position;
             p.depth = depth;
             p.role = role;
@@ -586,12 +651,12 @@ export const personasUiModule = {
             p.is_default = isDefault;
             return p;
           }, { render: 'debounced' });
-          notify('success', `已保存 User 人设「${name}」`);
+          notify('success', `已保存 User 人设属性「${name}」`);
         }
         state.previewCtx = null;
         uiCtx.renderPreviewModal();
         uiCtx.renderModal();
-      }, '保存中...').catch((err) => { logError('保存人设失败', err); notify('error', err.message || String(err)); });
+      }, '保存中...').catch((err) => { logError('保存人设属性失败', err); notify('error', err.message || String(err)); });
       return true;
     }
 
@@ -638,7 +703,7 @@ export const personasUiModule = {
 
     if ((action === 'per-ai-edit' || action === 'per-ai-create' || action === 'per-open-ai-from-edit') && state.modal?.type === 'personaManager') {
       let targetPersona = null;
-      if (action === 'per-open-ai-from-edit' && state.previewCtx?.type === 'personaEdit') {
+      if (action === 'per-open-ai-from-edit' && state.previewCtx?.type === 'personaContentEdit') {
         targetPersona = JSON.parse(JSON.stringify(state.previewCtx.persona));
         const snap = readPreviewSnapshot();
         if (snap) {
@@ -649,16 +714,29 @@ export const personasUiModule = {
         const id = actionEl.getAttribute('data-id');
         try { targetPersona = JSON.parse(JSON.stringify(callTH('getPersona', id))); } catch (e) {}
       }
+      const bookNames = getAllWorldbookNames();
+      const presetNames = getAllSavedPresetNames();
       state.previewKey = null;
       state.snapshotDetailId = null;
       state.previewCtx = {
         type: 'personaAiEdit',
         step: 'setup',
         persona: targetPersona,
-        tplExpanded: true,
+        tplExpanded: false,
         tplAddOpen: false,
         selectedTemplateId: '',
         templateText: '',
+        refSelectedKeys: new Set(),
+        refSelectedData: new Map(),
+        refCache: { presets: {}, worldbooks: {}, personas: null },
+        refLoadingBooks: {},
+        refSourceType: 'worldbook',
+        refSourceName: bookNames[0] || '',
+        refLastPreset: state.presetName || presetNames[0] || 'in_use',
+        refLastWorldbook: bookNames[0] || '',
+        refOnlySelected: false,
+        refExpanded: false,
+        refSearch: '',
         includeCurrentPersona: !!targetPersona,
         includeCharContext: false,
         instruction: '',
@@ -769,16 +847,19 @@ export const personasUiModule = {
         }, 1000);
         uiCtx.renderPreviewModal();
 
-        runAiPersonaEdit({
-          persona: ai.persona,
-          templateText: ai.selectedTemplateId ? ai.templateText : '',
-          characterContext: ai.includeCharContext ? getCurrentCharContextText() : '',
-          includeCurrentPersona: ai.includeCurrentPersona !== false,
-          instruction: ai.instruction,
-          apiCfg: cfg,
-          generationId: ai._generationId,
-          signal: ai._abortController?.signal,
-        }).then(({ result, summary, rawReply }) => {
+        resolveAllSelectedReferenceItems(ai)
+          .then((referenceItems) => runAiPersonaEdit({
+            persona: ai.persona,
+            templateText: ai.selectedTemplateId ? ai.templateText : '',
+            referenceItems,
+            characterContext: ai.includeCharContext ? getCurrentCharContextText() : '',
+            includeCurrentPersona: ai.includeCurrentPersona !== false,
+            instruction: ai.instruction,
+            apiCfg: cfg,
+            generationId: ai._generationId,
+            signal: ai._abortController?.signal,
+          }))
+          .then(({ result, summary, rawReply }) => {
           if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
           ai.loading = false;
           ai.result = result;
