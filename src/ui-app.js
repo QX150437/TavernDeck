@@ -44,6 +44,7 @@ import { mergePanelUiModule, updateDualMergeBody } from './ui-merge-panel.js';
 import { presetsUiModule } from './ui-presets.js';
 import { regexTestUiModule } from './ui-regex-test.js';
 import { worldbooksUiModule } from './ui-worldbooks.js';
+import { personasUiModule } from './ui-personas.js';
 import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
 import { mvuUiModule } from './ui-mvu.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
@@ -60,6 +61,7 @@ const UI_MODULES = [
   regexTestUiModule,
   presetVarsUiModule,
   worldbooksUiModule,
+  personasUiModule,
   aiAssistantUiModule,
   mvuUiModule,
   settingsUiModule,
@@ -333,6 +335,7 @@ export function renderMain() {
     })
     .join('');
 
+  panelEl?.classList.toggle('is-panel-drag', !!state.store.settings.enablePanelDrag);
   panelMainEl.innerHTML = `
     <div class='td-header' data-drag-handle='1'>
       <div class='td-brand'>
@@ -355,8 +358,9 @@ export function renderMain() {
         <button class='td-btn' data-action='open-wb-merge'>${ICONS.gitMerge} 世界书对比缝合</button>
         <button class='td-btn' data-action='open-snapshots'>${ICONS.camera} 快照中心${snapCount > 0 ? ` (${snapCount})` : ''}</button>
         <button class='td-btn' data-action='open-logs'>${ICONS.code} 运行日志</button>
+        <button class='td-btn' data-action='open-persona-manager'>${ICONS.user} User 人设</button>
         ${inCharChat ? `<button class='td-btn' data-action='open-mvu-viewer'>${ICONS.eye} MVU 变量查看</button>` : ''}
-        <button class='td-btn ${inCharChat ? '' : 'full'}' data-action='open-storage-manager'>${ICONS.database} 存储空间</button>
+        <button class='td-btn ${inCharChat ? 'full' : ''}' data-action='open-storage-manager'>${ICONS.database} 存储空间</button>
       </div>
     </div>
     <div class='td-control-drawer ${showCtrl ? 'is-open' : ''}' id='td-scheme-drawer'>
@@ -474,6 +478,7 @@ function describeCurrentUiLocation() {
       presetDetail: `预设编辑(${m.presetName || ''})`,
       worldbookManager: '世界书管理',
       worldbookDetail: `世界书条目(${m.bookName || ''})`,
+      personaManager: 'User人设管理',
       snapshots: '快照中心',
       snapshotRename: '重命名快照',
       presetMergeSelect: '预设缝合选择',

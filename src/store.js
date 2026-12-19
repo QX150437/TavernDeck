@@ -619,6 +619,7 @@ export function createDefaultStore() {
       enableExtButton: false,
       enableTopBarButton: false,
       topBarPosition: 'after_extensions',
+      enablePanelDrag: false,
       enableDragSort: false,
       showControlBar: false,
       showToolsDrawer: false,
@@ -724,6 +725,7 @@ export function loadStore() {
     }
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
+    settings.enablePanelDrag = !!settings.enablePanelDrag;
     settings.renderNativeOnToggle = !!settings.renderNativeOnToggle;
     settings.autoScrollToBottomOnChatOpen = !!settings.autoScrollToBottomOnChatOpen;
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;

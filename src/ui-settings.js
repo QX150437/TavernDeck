@@ -131,6 +131,36 @@ function loadOrbImageForCrop(file) {
   });
 }
 
+function syncSettingsBadges(modalLayerEl) {
+  if (!modalLayerEl) return;
+  const s = state.store.settings;
+  const nativeCount = (s.collapseNativePresetSettings ? 1 : 0)
+    + (s.renderNativeOnToggle ? 1 : 0)
+    + (s.autoScrollToBottomOnChatOpen ? 1 : 0)
+    + (s.autoScrollToNewMessageTop ? 1 : 0)
+    + (s.takeoverNativeToast ? 1 : 0);
+  const nativeEl = modalLayerEl.querySelector("[data-role='settings-native-badge']");
+  if (nativeEl) nativeEl.textContent = `已开 ${nativeCount}/5`;
+
+  const entryCount = (s.showOrb !== false ? 1 : 0)
+    + (s.enableTopBarButton ? 1 : 0)
+    + (s.enableExtButton ? 1 : 0);
+  const entryEl = modalLayerEl.querySelector("[data-role='settings-entry-badge']");
+  if (entryEl) entryEl.textContent = `已开 ${entryCount}/3`;
+
+  const tdToastThemeObj = TOAST_THEME_OPTIONS.find((o) => o.id === (s.tdToastTheme || 'panel')) || TOAST_THEME_OPTIONS[0];
+  const toastEl = modalLayerEl.querySelector("[data-role='settings-toast-badge']");
+  if (toastEl) {
+    toastEl.textContent = s.tdSilentToast ? '静默' : tdToastThemeObj.name;
+    toastEl.className = `td-mode-tag ${s.tdSilentToast ? 'single' : 'ok'}`;
+  }
+
+  const collapseEl = modalLayerEl.querySelector("[data-role='settings-collapse-badge']");
+  if (collapseEl) {
+    collapseEl.textContent = (s.collapseGroupActions !== false || s.collapseEntryActions !== false) ? '已开启' : '未开启';
+  }
+}
+
 function applyMoveTargetPick(sp, rawIdx) {
   const m = state.modal;
   const beforeIdx = Number(rawIdx);
@@ -427,6 +457,7 @@ export const settingsUiModule = {
     const opacity = s.orbOpacity ?? 0.96, orbSize = getOrbSize();
     const unlockOrb = !!s.unlockOrbSliders;
     const showOrb = s.showOrb !== false, enableExt = !!s.enableExtButton, enableTopBar = !!s.enableTopBarButton;
+    const enablePanelDrag = !!s.enablePanelDrag;
     const enableDrag = !!s.enableDragSort, collapseNative = !!s.collapseNativePresetSettings;
     const renderNativeOnToggle = !!s.renderNativeOnToggle;
     const autoScrollBottom = !!s.autoScrollToBottomOnChatOpen;
@@ -488,7 +519,7 @@ export const settingsUiModule = {
           <details class='td-storage-card td-storage-module' ${m.secToastOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secToastOpen'>
               <span class='td-storage-module-title'>插件通知优化（徽标：TD）</span>
-              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}'>${tdSilentToast ? '静默' : escapeHtml(tdToastThemeObj.name)}</span>
+              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}' data-role='settings-toast-badge'>${tdSilentToast ? '静默' : escapeHtml(tdToastThemeObj.name)}</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
@@ -517,7 +548,7 @@ export const settingsUiModule = {
           <details class='td-storage-card td-storage-module' ${m.secNativeOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secNativeOpen'>
               <span class='td-storage-module-title'>酒馆原生界面辅助</span>
-              <span class='td-src-badge'>已开 ${nativeCount}/5</span>
+              <span class='td-src-badge' data-role='settings-native-badge'>已开 ${nativeCount}/5</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
@@ -581,7 +612,7 @@ export const settingsUiModule = {
           <details class='td-storage-card td-storage-module' ${m.secEntryOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secEntryOpen'>
               <span class='td-storage-module-title'>触发入口设置</span>
-              <span class='td-src-badge'>已开 ${entryCount}/3</span>
+              <span class='td-src-badge' data-role='settings-entry-badge'>已开 ${entryCount}/3</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'><div><div class='td-setting-title'>悬浮球入口</div><div class='td-setting-desc'>无操作自动缩小变淡，靠边自动贴边收纳</div></div><button type='button' class='td-switch ${showOrb ? 'on' : ''}' data-action='toggle-entry-switch' data-key='showOrb'></button></div>
@@ -594,7 +625,7 @@ export const settingsUiModule = {
           <details class='td-storage-card td-storage-module' ${m.secCollapseOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secCollapseOpen'>
               <span class='td-storage-module-title'>按钮收纳分类设置</span>
-              <span class='td-src-badge'>${collapseGrp || collapseEntry ? '已开启' : '未开启'}</span>
+              <span class='td-src-badge' data-role='settings-collapse-badge'>${collapseGrp || collapseEntry ? '已开启' : '未开启'}</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'><div><div class='td-setting-title'>分组按钮收纳</div><div class='td-setting-desc'>默认常驻「一键开关」，其余按钮收进分组「⋯」</div></div><button type='button' class='td-switch ${collapseGrp ? 'on' : ''}' data-action='toggle-collapse-group'></button></div>
@@ -610,6 +641,7 @@ export const settingsUiModule = {
               <span class='td-src-badge'>${curPanelSize.w}×${curPanelSize.h}</span>
             </summary>
             <div class='td-storage-module-body'>
+              <div class='td-setting-row'><div><div class='td-setting-title'>启用控制台顶部拖拽移动</div><div class='td-setting-desc'>开启后可通过按住控制台顶部标题栏拖动窗口位置（默认关闭，防止移动端滑动误触）</div></div><button type='button' class='td-switch ${enablePanelDrag ? 'on' : ''}' data-action='toggle-panel-drag'></button></div>
               <div class='td-setting-row'><div><div class='td-setting-title'>启用拖拽排序与嵌套</div><div class='td-setting-desc'>开启后显示左侧拖拽手柄，可拖动调序、跨组及嵌套子分组</div></div><button type='button' class='td-switch ${enableDrag ? 'on' : ''}' data-action='toggle-drag-sort'></button></div>
 
               <div class='td-size-box'>
@@ -798,6 +830,7 @@ export const settingsUiModule = {
       saveStore(state.store);
       syncNotifyRuntimeConfig(state.store.settings);
       actionEl.classList.toggle('on', nextVal);
+      syncSettingsBadges(modalLayerEl);
       notify(nextVal ? 'warning' : 'info', nextVal ? '已开启静默通知：仅警告和报错弹窗' : '已关闭静默通知：恢复全部插件弹窗', { forceShow: true });
       return true;
     }
@@ -809,6 +842,7 @@ export const settingsUiModule = {
       const nextVal = !state.store.settings.collapseNativePresetSettings;
       state.store.settings.collapseNativePresetSettings = nextVal;
       saveStore(state.store); actionEl.classList.toggle('on', nextVal); syncNativePresetCollapse();
+      syncSettingsBadges(modalLayerEl);
       notify('info', nextVal ? '已折叠酒馆原生预设设定区域' : '已展开酒馆原生预设设定区域');
       return true;
     }
@@ -818,6 +852,7 @@ export const settingsUiModule = {
       saveStore(state.store);
       panelMainEl?.querySelectorAll("[data-action='toggle-render-native-on-toggle']").forEach((el) => el.classList.toggle('on', nextVal));
       modalLayerEl?.querySelectorAll("[data-action='toggle-render-native-on-toggle']").forEach((el) => el.classList.toggle('on', nextVal));
+      syncSettingsBadges(modalLayerEl);
       notify('info', nextVal ? '已开启：开关条目时同步重绘酒馆原生预设列表' : '已关闭原生重绘：分组开关条目将跳过后台列表重绘以减少卡顿');
       return true;
     }
@@ -826,6 +861,7 @@ export const settingsUiModule = {
       state.store.settings.autoScrollToBottomOnChatOpen = nextVal;
       saveStore(state.store);
       actionEl.classList.toggle('on', nextVal);
+      syncSettingsBadges(modalLayerEl);
       notify('info', nextVal ? '已开启：打开对话自动跳到底部' : '已关闭：打开对话自动跳到底部');
       return true;
     }
@@ -834,6 +870,7 @@ export const settingsUiModule = {
       state.store.settings.autoScrollToNewMessageTop = nextVal;
       saveStore(state.store);
       actionEl.classList.toggle('on', nextVal);
+      syncSettingsBadges(modalLayerEl);
       notify('info', nextVal ? '已开启：自动滚动到新消息开头' : '已关闭：自动滚动到新消息开头');
       return true;
     }
@@ -842,6 +879,7 @@ export const settingsUiModule = {
       state.store.settings.takeoverNativeToast = nextVal;
       saveStore(state.store);
       actionEl.classList.toggle('on', nextVal);
+      syncSettingsBadges(modalLayerEl);
       syncNativeToastHook();
       const themeRow = modalLayerEl?.querySelector("[data-role='native-toast-sub']");
       const posRow = modalLayerEl?.querySelector("[data-role='native-toast-pos-sub']");
@@ -877,6 +915,7 @@ export const settingsUiModule = {
       }
       s[key] = nextVal; saveStore(state.store);
       actionEl.classList.toggle('on', nextVal);
+      syncSettingsBadges(modalLayerEl);
       if (key === 'showOrb') uiCtx.applyOrbVisualState();
       if (key === 'enableExtButton') uiCtx.syncExtensionButton();
       if (key === 'enableTopBarButton') {
@@ -884,6 +923,15 @@ export const settingsUiModule = {
         const posRow = modalLayerEl?.querySelector("[data-role='topbar-pos-row']");
         if (posRow) posRow.style.display = nextVal ? 'flex' : 'none';
       }
+      return true;
+    }
+    if (action === 'toggle-panel-drag') {
+      const nextVal = !state.store.settings.enablePanelDrag;
+      state.store.settings.enablePanelDrag = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      uiCtx.getPanelEl()?.classList.toggle('is-panel-drag', nextVal);
+      notify('info', nextVal ? '已开启控制台顶部拖拽移动' : '已关闭控制台顶部拖拽移动');
       return true;
     }
     if (action === 'toggle-drag-sort') {
@@ -948,6 +996,7 @@ export const settingsUiModule = {
       const nextVal = !(state.store.settings.collapseGroupActions !== false);
       state.store.settings.collapseGroupActions = nextVal;
       state.activeGroupMenuId = null; saveStore(state.store);
+      syncSettingsBadges(modalLayerEl);
       actionEl.classList.toggle('on', nextVal);
       const sub = modalLayerEl?.querySelector("[data-role='collapse-group-sub']");
       if (sub) sub.style.display = nextVal ? 'flex' : 'none';
@@ -965,6 +1014,7 @@ export const settingsUiModule = {
       const nextVal = !(state.store.settings.collapseEntryActions !== false);
       state.store.settings.collapseEntryActions = nextVal;
       state.activeItemDrawerId = null; saveStore(state.store);
+      syncSettingsBadges(modalLayerEl);
       actionEl.classList.toggle('on', nextVal);
       const sub = modalLayerEl?.querySelector("[data-role='collapse-entry-sub']");
       if (sub) sub.style.display = nextVal ? 'flex' : 'none';

@@ -2,6 +2,7 @@ import { ROOT_ID, getST, hasTH, callTH, logWarn, showToastElement } from './util
 import { state } from './store.js';
 
 const BAR_ID = 'td-st-preset-collapse-bar';
+const BOTTOM_BAR_ID = 'td-st-preset-collapse-bar-bottom';
 const FOLD_CLASS = 'td-st-preset-folded';
 export const TOP_BAR_BTN_ID = 'tavern-deck-top-bar-btn';
 
@@ -39,10 +40,12 @@ export function syncNativePresetCollapse() {
     const pm = document.getElementById('completion_prompt_manager');
     const presetSel = document.getElementById('settings_preset_openai');
     const existingBar = document.getElementById(BAR_ID);
+    const existingBottomBar = document.getElementById(BOTTOM_BAR_ID);
 
     if (!shouldFold || !presetSel) {
       document.querySelectorAll(`.${FOLD_CLASS}`).forEach(restoreElement);
       if (existingBar) existingBar.remove();
+      if (existingBottomBar) existingBottomBar.remove();
       return;
     }
 
@@ -64,7 +67,7 @@ export function syncNativePresetCollapse() {
 
     const targetEls = [];
     const pushIfFoldable = (el) => {
-      if (!el || el === existingBar || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
+      if (!el || el === existingBar || el === existingBottomBar || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
       if (pm && (el === pm || el.contains(pm))) {
         if (el !== pm) {
           Array.from(el.children).forEach(pushIfFoldable);
@@ -97,6 +100,7 @@ export function syncNativePresetCollapse() {
     if (targetEls.length === 0) {
       document.querySelectorAll(`.${FOLD_CLASS}`).forEach(restoreElement);
       if (existingBar) existingBar.remove();
+      if (existingBottomBar) existingBottomBar.remove();
       return;
     }
 
@@ -134,6 +138,32 @@ export function syncNativePresetCollapse() {
         bar.dataset.tdTempExpanded = bar.dataset.tdTempExpanded === '1' ? '0' : '1';
         syncNativePresetCollapse();
       });
+    }
+
+    if (tempExpanded) {
+      let bottomBar = existingBottomBar;
+      if (!bottomBar) {
+        bottomBar = document.createElement('div');
+        bottomBar.id = BOTTOM_BAR_ID;
+      }
+      bottomBar.innerHTML = "<i class='fa-solid fa-chevron-up'></i><span>收起原生预设设定区域</span>";
+      const lastTarget = targetEls[targetEls.length - 1];
+      if (lastTarget && lastTarget.parentElement) {
+        if (lastTarget.nextElementSibling !== bottomBar) {
+          lastTarget.insertAdjacentElement('afterend', bottomBar);
+        }
+      }
+      if (!bottomBar.dataset.tdBound) {
+        bottomBar.dataset.tdBound = '1';
+        bottomBar.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          bar.dataset.tdTempExpanded = '0';
+          syncNativePresetCollapse();
+        });
+      }
+    } else if (existingBottomBar) {
+      existingBottomBar.remove();
     }
   } catch (e) {
     logWarn('同步原生预设折叠区域失败', e);

@@ -277,7 +277,7 @@ function onOrbClick(e) { e.preventDefault(); e.stopPropagation(); }
 
 function onPanelHeaderPointerDown(e) {
   const panelEl = uiCtx.getPanelEl();
-  if (!panelEl || state.store.settings.fullscreen || (e.button !== undefined && e.button !== 0)) return;
+  if (!panelEl || !state.store?.settings?.enablePanelDrag || state.store.settings.fullscreen || (e.button !== undefined && e.button !== 0)) return;
   const header = e.target.closest('[data-drag-handle]');
   if (!header || e.target.closest('button, a, input, select, [data-action]')) return;
   winDragging = true; const pos = getPanelPosition(getPanelSize());
