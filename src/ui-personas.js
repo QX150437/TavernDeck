@@ -123,6 +123,28 @@ async function switchPersonaSafe(avatarId, name) {
   }
 }
 
+function syncNativePersonaDescription(avatarId, description) {
+  try {
+    const curId = hasTH('getCurrentPersonaId') ? callTH('getCurrentPersonaId') : null;
+    if (!curId || curId !== avatarId) return;
+    const desc = String(description ?? '');
+    const st = getST();
+    if (st?.powerUserSettings) {
+      st.powerUserSettings.persona_description = desc;
+    }
+    const descEl = typeof document !== 'undefined' ? document.getElementById('persona_description') : null;
+    if (descEl && 'value' in descEl) {
+      descEl.value = desc;
+      descEl.dispatchEvent(new Event('input', { bubbles: true }));
+      descEl.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (typeof st?.saveSettingsDebounced === 'function') {
+      st.saveSettingsDebounced();
+    }
+  } catch (e) {
+    logWarn('同步酒馆原生用户设定描述失败', e);
+  }
+}
+
 async function toggleBindPersonaToCurrentChar(avatarId) {
   const curCharId = hasTH('getCurrentCharacterId') ? callTH('getCurrentCharacterId') : null;
   const curCharName = hasTH('getCurrentCharacterName') ? callTH('getCurrentCharacterName') : '';
@@ -604,7 +626,8 @@ export const personasUiModule = {
           p.name = name;
           p.description = description;
           return p;
-        }, { render: 'debounced' });
+        }, { render: 'immediate' });
+        syncNativePersonaDescription(pc.persona.avatar_id, description);
         notify('success', `已保存 User 人设内容「${name}」`);
         state.previewCtx = null;
         uiCtx.renderPreviewModal();
@@ -914,7 +937,8 @@ export const personasUiModule = {
               p.title = titleVal;
               p.description = descVal;
               return p;
-            }, { render: 'debounced' });
+            }, { render: 'immediate' });
+            syncNativePersonaDescription(ai.persona.avatar_id, descVal);
             notify('success', `已更新 User 人设「${nameVal}」`);
           }
           state.previewCtx = null;
