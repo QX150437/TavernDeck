@@ -44,7 +44,7 @@ import { mergePanelUiModule, updateDualMergeBody } from './ui-merge-panel.js';
 import { presetsUiModule } from './ui-presets.js';
 import { regexTestUiModule } from './ui-regex-test.js';
 import { worldbooksUiModule } from './ui-worldbooks.js';
-import { personasUiModule } from './ui-personas.js';
+import { personasUiModule, flushPersonaAiDraft } from './ui-personas.js';
 import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
 import { mvuUiModule } from './ui-mvu.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
@@ -607,6 +607,14 @@ function handleRootClick(e) {
           }
         }
       }
+      if (state.previewCtx?.type === 'personaAiEdit') {
+        flushPersonaAiDraft(previewLayerEl);
+        if (!state.previewCtx.loading && state.previewCtx.draftKey && state.personaAiJobs instanceof Map) {
+          if (state.previewCtx.step === 'review' || !!state.previewCtx.result) {
+            state.personaAiJobs.delete(state.previewCtx.draftKey);
+          }
+        }
+      }
       if (state.previewCtx?.returnPreviewCtx) {
         state.previewCtx = state.previewCtx.returnPreviewCtx;
         renderPreservingFocus(previewLayerEl, renderPreviewModal);
@@ -635,6 +643,7 @@ function handleRootClick(e) {
     const pc = state.previewCtx;
     const hasAiReview = pc && !pc.loading && (
       ((pc.type === 'pmAiEdit' || pc.type === 'wbAiEdit') && (pc.step === 'review' || (Array.isArray(pc.results) && pc.results.length > 0)))
+      || (pc.type === 'personaAiEdit' && (pc.step === 'review' || !!pc.result))
       || (pc.type === 'mvuAiUpdate' && (pc.step === 'review' || !!pc.replyText))
     );
     if (hasAiReview) {
@@ -926,6 +935,7 @@ function onHostBeforeUnload() {
   if (previewLayerEl) {
     flushActiveMergeDraft(previewLayerEl);
     flushAiEditDraft(previewLayerEl);
+    flushPersonaAiDraft(previewLayerEl);
     flushActiveEditDraft(previewLayerEl, selectLayerEl);
   }
   flushBackendLogQueue();
@@ -936,6 +946,7 @@ function onHostVisibilityChange() {
     if (previewLayerEl) {
       flushActiveMergeDraft(previewLayerEl);
       flushAiEditDraft(previewLayerEl);
+      flushPersonaAiDraft(previewLayerEl);
       flushActiveEditDraft(previewLayerEl, selectLayerEl);
     }
     flushBackendLogQueue();

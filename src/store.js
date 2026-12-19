@@ -1342,7 +1342,11 @@ export function getStorageDiagnostics(devLogCount = 0) {
     const d = aiDraftsMap[draftKey] || {};
     const label = draftKey.startsWith('preset::')
       ? `预设 · ${draftKey.slice(8)}`
-      : (draftKey.startsWith('worldbook::') ? `世界书 · ${draftKey.slice(11)}` : draftKey);
+      : (draftKey.startsWith('worldbook::')
+        ? `世界书 · ${draftKey.slice(11)}`
+        : (draftKey.startsWith('persona::')
+          ? `User人设 · ${draftKey === 'persona::__new__' ? '新建人设' : draftKey.slice(9)}`
+          : draftKey));
     return {
       draftKey,
       label,

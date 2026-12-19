@@ -12,8 +12,9 @@ import {
   renderCollapsibleAiApiBoxHtml, saveSharedAiApiFieldsFromPreview, syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
 import {
-  getAllSavedPresetNames, getAllWorldbookNames, resolveAllSelectedReferenceItems,
-  renderReferencePickerHtml,
+  getAllSavedPresetNames, getAllWorldbookNames, hydrateSelectedRefData,
+  resolveAllSelectedReferenceItems, renderReferencePickerHtml,
+  handleAiRefClick, handleAiRefChange,
 } from './ui-ai-ref.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
@@ -184,6 +185,179 @@ async function toggleBindPersonaToCurrentChat(avatarId, name) {
     try { await switchPersonaSafe(avatarId, name); } catch (e) {}
     notify('success', `已将「${name || avatarId}」绑定到当前聊天`);
   }
+}
+
+let perAiDraftSaveTimer = null;
+
+function getPersonaAiDraftKey(avatarId) {
+  return avatarId ? `persona::${avatarId}` : 'persona::__new__';
+}
+
+function getPersonaAiJobsMap() {
+  if (!(state.personaAiJobs instanceof Map)) state.personaAiJobs = new Map();
+  return state.personaAiJobs;
+}
+
+function persistPersonaAiDraft(ai) {
+  if (perAiDraftSaveTimer) {
+    clearTimeout(perAiDraftSaveTimer);
+    perAiDraftSaveTimer = null;
+  }
+  if (!ai || ai.type !== 'personaAiEdit') return;
+  const draftKey = ai.draftKey || getPersonaAiDraftKey(ai.persona?.avatar_id);
+  if (!draftKey) return;
+
+  const instruction = typeof ai.instruction === 'string' ? ai.instruction : '';
+  const refSelected = Array.from(ai.refSelectedKeys instanceof Set ? ai.refSelectedKeys : []);
+  const selectedTemplateId = typeof ai.selectedTemplateId === 'string' ? ai.selectedTemplateId : '';
+  const templateText = selectedTemplateId && typeof ai.templateText === 'string' ? ai.templateText : '';
+  const defaultIncCur = !!ai.persona;
+  const includeCurrentPersona = ai.persona ? (ai.includeCurrentPersona !== false) : false;
+  const includeCharContext = !!ai.includeCharContext;
+
+  const isDefault = !instruction
+    && refSelected.length === 0
+    && !selectedTemplateId
+    && !templateText
+    && includeCurrentPersona === defaultIncCur
+    && !includeCharContext;
+
+  state.store.extensions = state.store.extensions || {};
+  const drafts = (state.store.extensions.aiEditDrafts = state.store.extensions.aiEditDrafts || {});
+  if (isDefault) {
+    delete drafts[draftKey];
+    if (Object.keys(drafts).length === 0) delete state.store.extensions.aiEditDrafts;
+  } else {
+    drafts[draftKey] = {
+      instruction,
+      refSelected,
+      selectedTemplateId,
+      templateText,
+      includeCurrentPersona,
+      includeCharContext,
+      updatedAt: Date.now(),
+    };
+  }
+  saveStore(state.store);
+}
+
+function scheduleSavePersonaAiDraft(ai) {
+  if (perAiDraftSaveTimer) clearTimeout(perAiDraftSaveTimer);
+  perAiDraftSaveTimer = setTimeout(() => {
+    perAiDraftSaveTimer = null;
+    persistPersonaAiDraft(ai);
+  }, 260);
+}
+
+export function flushPersonaAiDraft(previewLayerEl) {
+  const pc = state.previewCtx;
+  if (!pc || pc.type !== 'personaAiEdit') return;
+  syncAiPreviewDraftInputs(previewLayerEl);
+  persistPersonaAiDraft(pc);
+}
+
+function createPersonaAiPreviewCtx(targetPersona) {
+  const draftKey = getPersonaAiDraftKey(targetPersona?.avatar_id);
+  const existingJob = getPersonaAiJobsMap().get(draftKey);
+  if (existingJob?.aiCtx && existingJob.aiCtx.type === 'personaAiEdit' && (
+    existingJob.aiCtx.loading
+    || existingJob.aiCtx.lastError
+    || !!existingJob.aiCtx.result
+  )) {
+    if (targetPersona) existingJob.aiCtx.persona = targetPersona;
+    return existingJob.aiCtx;
+  }
+
+  const rawDraft = state.store?.extensions?.aiEditDrafts?.[draftKey];
+  const templates = getPersonaTemplates();
+  const bookNames = getAllWorldbookNames();
+  const presetNames = getAllSavedPresetNames();
+
+  const selectedTemplateId = typeof rawDraft?.selectedTemplateId === 'string'
+    && templates.some((t) => t.id === rawDraft.selectedTemplateId)
+    ? rawDraft.selectedTemplateId
+    : '';
+  const selectedTplObj = selectedTemplateId ? templates.find((t) => t.id === selectedTemplateId) : null;
+  const templateText = selectedTemplateId
+    ? (typeof rawDraft?.templateText === 'string' ? rawDraft.templateText : (selectedTplObj?.content || ''))
+    : '';
+
+  const refSelectedKeys = new Set();
+  if (Array.isArray(rawDraft?.refSelected)) {
+    rawDraft.refSelected.forEach((rk) => {
+      if (typeof rk === 'string' && (rk.startsWith('preset::') || rk.startsWith('wb::') || rk.startsWith('persona::'))) {
+        refSelectedKeys.add(rk);
+      }
+    });
+  }
+
+  const ctx = {
+    type: 'personaAiEdit',
+    draftKey,
+    step: 'setup',
+    persona: targetPersona || null,
+    tplExpanded: false,
+    tplAddOpen: false,
+    selectedTemplateId,
+    templateText,
+    refSelectedKeys,
+    refSelectedData: new Map(),
+    refCache: { presets: {}, worldbooks: {}, personas: null },
+    refLoadingBooks: {},
+    refSourceType: 'worldbook',
+    refSourceName: bookNames[0] || '',
+    refLastPreset: state.presetName || presetNames[0] || 'in_use',
+    refLastWorldbook: bookNames[0] || '',
+    refOnlySelected: false,
+    refExpanded: false,
+    refSearch: '',
+    includeCurrentPersona: targetPersona
+      ? (typeof rawDraft?.includeCurrentPersona === 'boolean' ? rawDraft.includeCurrentPersona : true)
+      : false,
+    includeCharContext: !!rawDraft?.includeCharContext,
+    instruction: typeof rawDraft?.instruction === 'string' ? rawDraft.instruction : '',
+    loading: false,
+    result: null,
+    summary: '',
+  };
+  hydrateSelectedRefData(ctx);
+  return ctx;
+}
+
+function presentCompletedPersonaAiJob(job) {
+  const ai = job.aiCtx;
+  const openReviewNow = () => {
+    if (state.modal?.type !== 'personaManager') {
+      state.modal = { type: 'personaManager', query: '' };
+    }
+    state.previewKey = null;
+    state.snapshotDetailId = null;
+    state.selectPopup = null;
+    state.previewCtx = ai;
+    if (!state.panelOpen) {
+      uiCtx.setPanelOpen(true);
+    } else {
+      uiCtx.renderModal();
+      uiCtx.renderPreviewModal();
+    }
+  };
+
+  const isDirtyOtherModal = state.panelOpen && state.modal && state.modal.type !== 'personaManager'
+    && (!!state.modal.dirty || !!state.modal.session?.dirty);
+  if (!isDirtyOtherModal) {
+    openReviewNow();
+    return;
+  }
+
+  openConfirm({
+    title: 'AI 人设生成已完成',
+    message: 'AI 已生成 User 人设结果，当前正在编辑其他未保存内容，是否切换并打开检视界面？',
+    confirmText: '打开检视',
+    confirmClass: 'primary',
+    onConfirm: () => {
+      uiCtx.confirmDiscardDirtyModal(openReviewNow);
+    },
+  });
 }
 
 function getPersonaAiRunLabel(ai) {
@@ -508,10 +682,22 @@ export const personasUiModule = {
               </div>
             </div>
             <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:130px;'>
-              <label class='td-label'>生成 / 修改指令</label>
+              <div class='td-ai-sec-row'>
+                <label class='td-label' style='margin:0;'>生成 / 修改指令</label>
+                <button type='button' class='td-chip sm' data-action='per-ai-clear-instruction' ${ai.instruction ? '' : 'disabled'} title='清除指令文本'>清除</button>
+              </div>
               <textarea class='td-textarea' id='td-per-ai-instruction' style='flex:1;min-height:130px;font-family:inherit;font-size:13px;' placeholder='输入对人设的要求，例如：根据所选模板，生成一个冷静腹黑的调查员人设；或：按模板格式整理并扩写当前人设的性格与背景...'>${escapeHtml(ai.instruction || '')}</textarea>
             </div>
           </div>
+          ${ai.lastError && !ai.loading ? `
+            <div class='td-ai-error-bar'>
+              <span class='td-ai-error-msg' title='${escapeHtml(ai.lastError.message)}'>上次请求失败：${escapeHtml(ai.lastError.message)}</span>
+              <div class='td-ai-error-btns'>
+                <button type='button' class='td-btn xs danger' data-action='ai-view-error'>查看报错与返回</button>
+                <button type='button' class='td-btn xs' data-action='ai-copy-error'>复制</button>
+                <button type='button' class='td-icon-btn' data-action='ai-clear-error' title='清除错误提示' style='width:22px;height:22px;'>${ICONS.close}</button>
+              </div>
+            </div>` : ''}
           <div class='td-modal-foot'>
             <button type='button' class='td-btn' data-action='close-preview'>取消</button>
             ${ai.result ? `<button type='button' class='td-btn warn' data-action='per-ai-goto-review' ${ai.loading ? 'disabled' : ''}>返回检视</button>` : ''}
@@ -737,42 +923,31 @@ export const personasUiModule = {
         const id = actionEl.getAttribute('data-id');
         try { targetPersona = JSON.parse(JSON.stringify(callTH('getPersona', id))); } catch (e) {}
       }
-      const bookNames = getAllWorldbookNames();
-      const presetNames = getAllSavedPresetNames();
       state.previewKey = null;
       state.snapshotDetailId = null;
-      state.previewCtx = {
-        type: 'personaAiEdit',
-        step: 'setup',
-        persona: targetPersona,
-        tplExpanded: false,
-        tplAddOpen: false,
-        selectedTemplateId: '',
-        templateText: '',
-        refSelectedKeys: new Set(),
-        refSelectedData: new Map(),
-        refCache: { presets: {}, worldbooks: {}, personas: null },
-        refLoadingBooks: {},
-        refSourceType: 'worldbook',
-        refSourceName: bookNames[0] || '',
-        refLastPreset: state.presetName || presetNames[0] || 'in_use',
-        refLastWorldbook: bookNames[0] || '',
-        refOnlySelected: false,
-        refExpanded: false,
-        refSearch: '',
-        includeCurrentPersona: !!targetPersona,
-        includeCharContext: false,
-        instruction: '',
-        loading: false,
-        result: null,
-        summary: '',
-      };
+      state.previewCtx = createPersonaAiPreviewCtx(targetPersona);
       uiCtx.renderPreviewModal();
       return true;
     }
 
     if (state.previewCtx?.type === 'personaAiEdit') {
       const ai = state.previewCtx;
+      if (handleAiRefClick(e, actionEl, action, {
+        previewLayerEl,
+        syncDraftInputs: syncAiPreviewDraftInputs,
+        persistDraft: persistPersonaAiDraft,
+      })) {
+        return true;
+      }
+      if (action === 'per-ai-clear-instruction') {
+        syncAiPreviewDraftInputs(previewLayerEl);
+        ai.instruction = '';
+        const ta = previewLayerEl?.querySelector('#td-per-ai-instruction');
+        if (ta) { ta.value = ''; ta.focus(); }
+        actionEl.disabled = true;
+        persistPersonaAiDraft(ai);
+        return true;
+      }
       if (action === 'per-ai-toggle-tpl-box') {
         syncAiPreviewDraftInputs(previewLayerEl);
         ai.tplExpanded = ai.tplExpanded === false;
@@ -790,6 +965,7 @@ export const personasUiModule = {
         if (tpl) {
           ai.selectedTemplateId = tpl.id;
           ai.templateText = tpl.content;
+          persistPersonaAiDraft(ai);
           uiCtx.renderPreviewModal();
         }
         return true;
@@ -797,6 +973,7 @@ export const personasUiModule = {
       if (action === 'per-ai-clear-tpl') {
         ai.selectedTemplateId = '';
         ai.templateText = '';
+        persistPersonaAiDraft(ai);
         uiCtx.renderPreviewModal();
         return true;
       }
@@ -814,6 +991,7 @@ export const personasUiModule = {
         ai.tplDraftContent = '';
         ai.selectedTemplateId = newTpl.id;
         ai.templateText = newTpl.content;
+        persistPersonaAiDraft(ai);
         uiCtx.renderPreviewModal();
         notify('success', `已保存人设模板「${name}」`);
         return true;
@@ -832,6 +1010,7 @@ export const personasUiModule = {
             if (ai.selectedTemplateId === tid) {
               ai.selectedTemplateId = '';
               ai.templateText = '';
+              persistPersonaAiDraft(ai);
             }
             uiCtx.renderPreviewModal();
             notify('info', `已删除模板「${tpl.name}」`);
@@ -841,9 +1020,14 @@ export const personasUiModule = {
       }
       if (action === 'per-ai-run') {
         if (ai.loading) {
+          if (Date.now() - (ai.startedAt || 0) < 350) return true;
+          const job = getPersonaAiJobsMap().get(ai.draftKey);
+          if (job) job.cancelled = true;
           ai.loading = false;
           try { ai._abortController?.abort(); } catch (err) {}
           if (ai._generationId) stopAiGenerationRequest(ai._generationId);
+          ai._abortController = null;
+          ai._generationId = '';
           if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
           uiCtx.renderPreviewModal();
           notify('info', '已手动终止 AI 生成');
@@ -857,49 +1041,76 @@ export const personasUiModule = {
         if (incCurEl) ai.includeCurrentPersona = !!incCurEl.checked;
         const incCharEl = previewLayerEl?.querySelector('#td-per-ai-inc-char');
         if (incCharEl) ai.includeCharContext = !!incCharEl.checked;
+        persistPersonaAiDraft(ai);
 
+        const draftKey = ai.draftKey || getPersonaAiDraftKey(ai.persona?.avatar_id);
+        ai.draftKey = draftKey;
+        ai.lastError = null;
         ai.loading = true;
         ai.startedAt = Date.now();
         ai._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
         ai._generationId = `td_per_${Date.now().toString(36)}`;
         if (ai._timerId) clearInterval(ai._timerId);
+        const job = { draftKey, aiCtx: ai, cancelled: false };
+        getPersonaAiJobsMap().set(draftKey, job);
+
         ai._timerId = setInterval(() => {
           if (!ai.loading) { clearInterval(ai._timerId); ai._timerId = null; return; }
-          const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='per-ai-run']");
-          if (btn) btn.textContent = getPersonaAiRunLabel(ai);
+          if (state.panelOpen && state.previewCtx === ai) {
+            const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='per-ai-run']");
+            if (btn) btn.textContent = getPersonaAiRunLabel(ai);
+          }
         }, 1000);
         uiCtx.renderPreviewModal();
 
         resolveAllSelectedReferenceItems(ai)
-          .then((referenceItems) => runAiPersonaEdit({
-            persona: ai.persona,
-            templateText: ai.selectedTemplateId ? ai.templateText : '',
-            referenceItems,
-            characterContext: ai.includeCharContext ? getCurrentCharContextText() : '',
-            includeCurrentPersona: ai.includeCurrentPersona !== false,
-            instruction: ai.instruction,
-            apiCfg: cfg,
-            generationId: ai._generationId,
-            signal: ai._abortController?.signal,
-          }))
+          .then((referenceItems) => {
+            if (job.cancelled) throw Object.assign(new Error('已手动终止 AI 生成'), { isAiAborted: true });
+            return runAiPersonaEdit({
+              persona: ai.persona,
+              templateText: ai.selectedTemplateId ? ai.templateText : '',
+              referenceItems,
+              characterContext: ai.includeCharContext ? getCurrentCharContextText() : '',
+              includeCurrentPersona: ai.includeCurrentPersona !== false,
+              instruction: ai.instruction,
+              apiCfg: cfg,
+              generationId: ai._generationId,
+              signal: ai._abortController?.signal,
+            });
+          })
           .then(({ result, summary, rawReply }) => {
-          if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
-          ai.loading = false;
-          ai.result = result;
-          ai.summary = summary || '';
-          ai.rawReply = rawReply || '';
-          ai.step = 'review';
-          if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
-          notify('success', 'AI 人设生成完成，请检视');
-        }).catch((err) => {
-          if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
-          ai.loading = false;
-          if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
-          if (!err?.isAiAborted) {
+            if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+            if (job.cancelled) return;
+            ai.loading = false;
+            ai._abortController = null;
+            ai._generationId = '';
+            ai.lastError = null;
+            ai.result = result;
+            ai.summary = summary || '';
+            ai.rawReply = rawReply || '';
+            ai.step = 'review';
+            presentCompletedPersonaAiJob(job);
+            notify('success', 'AI 人设生成完成，请检视');
+          }).catch((err) => {
+            if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+            ai.loading = false;
+            ai._abortController = null;
+            ai._generationId = '';
+            if (job.cancelled || err?.isAiAborted) {
+              if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
+              return;
+            }
+            const d = new Date();
+            const pad = (n) => (n < 10 ? `0${n}` : String(n));
+            ai.lastError = {
+              message: err?.message || String(err),
+              rawReply: typeof err?.rawReply === 'string' ? err.rawReply : '',
+              time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
+            };
+            if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
             logError('AI 编辑人设失败', err);
-            notify('error', err?.message || String(err));
-          }
-        });
+            notify('error', ai.lastError.message);
+          });
         return true;
       }
       if (action === 'per-ai-back-setup') {
@@ -941,6 +1152,7 @@ export const personasUiModule = {
             syncNativePersonaDescription(ai.persona.avatar_id, descVal);
             notify('success', `已更新 User 人设「${nameVal}」`);
           }
+          if (ai.draftKey) getPersonaAiJobsMap().delete(ai.draftKey);
           state.previewCtx = null;
           uiCtx.renderPreviewModal();
           uiCtx.renderModal();
@@ -962,8 +1174,18 @@ export const personasUiModule = {
       return true;
     }
     if (state.previewCtx?.type === 'personaAiEdit') {
-      if (id === 'td-per-ai-instruction') { state.previewCtx.instruction = target.value; return true; }
-      if (id === 'td-per-ai-tpl-preview') { state.previewCtx.templateText = target.value; return true; }
+      if (id === 'td-per-ai-instruction') {
+        state.previewCtx.instruction = target.value;
+        const clrBtn = uiCtx.getPreviewLayer()?.querySelector("[data-action='per-ai-clear-instruction']");
+        if (clrBtn) clrBtn.disabled = !target.value;
+        scheduleSavePersonaAiDraft(state.previewCtx);
+        return true;
+      }
+      if (id === 'td-per-ai-tpl-preview') {
+        state.previewCtx.templateText = target.value;
+        scheduleSavePersonaAiDraft(state.previewCtx);
+        return true;
+      }
       if (id === 'td-per-tpl-name') { state.previewCtx.tplDraftName = target.value; return true; }
       if (id === 'td-per-tpl-content') { state.previewCtx.tplDraftContent = target.value; return true; }
       if (state.previewCtx.result) {
@@ -975,7 +1197,23 @@ export const personasUiModule = {
     return false;
   },
 
-  handleChange() {
+  handleChange(e) {
+    const target = e.target;
+    if (!target || state.previewCtx?.type !== 'personaAiEdit') return false;
+    if (handleAiRefChange(target, { syncDraftInputs: syncAiPreviewDraftInputs })) {
+      return true;
+    }
+    const id = target.id || '';
+    if (id === 'td-per-ai-inc-cur') {
+      state.previewCtx.includeCurrentPersona = !!target.checked;
+      persistPersonaAiDraft(state.previewCtx);
+      return true;
+    }
+    if (id === 'td-per-ai-inc-char') {
+      state.previewCtx.includeCharContext = !!target.checked;
+      persistPersonaAiDraft(state.previewCtx);
+      return true;
+    }
     return false;
   },
 };
