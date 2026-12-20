@@ -1,0 +1,316 @@
+import { getST, hasTH, callTH, downloadJsonFile, logWarn } from './utils.js';
+
+export function isFavFlag(val) {
+  return val === true || val === 'true' || val === 1;
+}
+
+export function parseTagsStr(raw) {
+  return Array.from(new Set(
+    String(raw || '').split(/[\n,，、]+/).map((s) => s.trim()).filter(Boolean),
+  ));
+}
+
+export function estimateTokens(text) {
+  const s = String(text || '');
+  if (!s) return 0;
+  let cjk = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) > 0x2e80) cjk++;
+  }
+  const other = s.length - cjk;
+  return Math.max(1, Math.round(cjk * 0.7 + other * 0.28));
+}
+
+export function getAvatarThumbUrl(st, avatar) {
+  if (!avatar) return '';
+  try {
+    if (typeof st?.getThumbnailUrl === 'function') {
+      return st.getThumbnailUrl('avatar', avatar) || '';
+    }
+  } catch (e) {}
+  try {
+    if (hasTH('getCharAvatarPath')) {
+      return callTH('getCharAvatarPath', avatar) || '';
+    }
+  } catch (e) {}
+  return `/characters/${encodeURIComponent(avatar)}`;
+}
+
+export function getAvatarFullUrl(avatar) {
+  if (!avatar) return '';
+  try {
+    if (hasTH('getCharAvatarPath')) {
+      const p = callTH('getCharAvatarPath', avatar);
+      if (p) return p;
+    }
+  } catch (e) {}
+  return `/characters/${encodeURIComponent(avatar)}`;
+}
+
+function countScriptsInTrees(trees) {
+  if (!Array.isArray(trees)) return 0;
+  let cnt = 0;
+  trees.forEach((node) => {
+    if (!node) return;
+    if (node.type === 'folder') cnt += countScriptsInTrees(node.scripts);
+    else cnt += 1;
+  });
+  return cnt;
+}
+
+export function collectCharacters() {
+  const st = getST();
+  const list = Array.isArray(st?.characters) ? st.characters : [];
+  const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
+  const curIdx = st?.characterId !== undefined && st?.characterId !== '' ? Number(st.characterId) : -1;
+
+  return list.map((ch, idx) => {
+    if (!ch || !ch.avatar) return null;
+    const v2 = ch.data || {};
+    const exts = v2.extensions || {};
+    const rawTags = Array.isArray(ch.tags) ? ch.tags : (Array.isArray(v2.tags) ? v2.tags : []);
+    const tags = Array.from(new Set(rawTags.filter(Boolean).map(String)));
+    const worldbook = String(exts.world || v2.character_book?.name || '').trim();
+    const isCurrent = (curAvatar && ch.avatar === curAvatar) || (curIdx >= 0 && idx === curIdx);
+    const fav = isFavFlag(ch.fav) || isFavFlag(exts.fav);
+    const desc = String(ch.description || v2.description || '');
+    const personality = String(ch.personality || v2.personality || '');
+    const scenario = String(ch.scenario || v2.scenario || '');
+    const mesExample = String(ch.mes_example || v2.mes_example || '');
+    const creator = String(v2.creator || '');
+    const creatorNotes = String(ch.creatorcomment || v2.creator_notes || '');
+    const version = String(v2.character_version || '');
+    const altGreetings = Array.isArray(v2.alternate_greetings) ? v2.alternate_greetings : [];
+    const greetingCount = 1 + altGreetings.filter((x) => typeof x === 'string').length;
+    const regexScripts = Array.isArray(exts.regex_scripts) ? exts.regex_scripts : [];
+    const scriptTrees = Array.isArray(exts.tavern_helper?.scripts) ? exts.tavern_helper.scripts : [];
+    const totalChars = desc.length + personality.length + scenario.length + mesExample.length;
+
+    return {
+      idx,
+      avatar: String(ch.avatar),
+      name: String(ch.name || v2.name || ch.avatar.replace(/\.png$/i, '')),
+      thumbUrl: getAvatarThumbUrl(st, ch.avatar),
+      isCurrent,
+      fav,
+      worldbook,
+      tags,
+      desc,
+      personality,
+      scenario,
+      mesExample,
+      creator,
+      creatorNotes,
+      version,
+      greetingCount,
+      regexCount: regexScripts.length,
+      scriptCount: countScriptsInTrees(scriptTrees),
+      totalChars,
+      estTokens: estimateTokens(desc + personality + scenario + mesExample),
+      lastChat: String(ch.chat || ''),
+      createDate: String(ch.create_date || ''),
+      dateLastChat: Number(ch.date_last_chat) || 0,
+      raw: ch,
+    };
+  }).filter(Boolean);
+}
+
+export function getAllTagsSummary(items) {
+  const map = new Map();
+  (items || []).forEach((c) => {
+    (c.tags || []).forEach((t) => {
+      map.set(t, (map.get(t) || 0) + 1);
+    });
+  });
+  return Array.from(map.entries())
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag, 'zh-CN'));
+}
+
+export async function mergeCharAttributes(payload) {
+  const st = getST();
+  const headers = typeof st?.getRequestHeaders === 'function'
+    ? st.getRequestHeaders()
+    : { 'Content-Type': 'application/json' };
+  const res = await fetch('/api/characters/merge-attributes', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(txt || `HTTP ${res.status}`);
+  }
+  return true;
+}
+
+export async function refreshHostCharacters() {
+  const st = getST();
+  if (typeof st?.getCharacters === 'function') {
+    await st.getCharacters();
+  }
+}
+
+export async function openCharByAvatar(avatar) {
+  const st = getST();
+  const list = Array.isArray(st?.characters) ? st.characters : [];
+  const idx = list.findIndex((c) => c && c.avatar === avatar);
+  if (idx < 0) throw new Error('未找到对应角色卡');
+  if (typeof st?.selectCharacterById === 'function') {
+    await st.selectCharacterById(idx, { switchMenu: false });
+  } else {
+    throw new Error('当前酒馆版本不支持 selectCharacterById 接口');
+  }
+}
+
+export function buildV2ExportCard(item, thChar) {
+  const raw = item.raw || {};
+  const v2 = raw.data || {};
+  const firstMsgs = Array.isArray(thChar?.first_messages) && thChar.first_messages.length > 0
+    ? thChar.first_messages
+    : [raw.first_mes || v2.first_mes || '', ...(Array.isArray(v2.alternate_greetings) ? v2.alternate_greetings : [])];
+
+  return {
+    spec: 'chara_card_v2',
+    spec_version: '2.0',
+    data: {
+      name: item.name,
+      description: thChar?.description ?? raw.description ?? v2.description ?? '',
+      personality: raw.personality ?? v2.personality ?? '',
+      scenario: raw.scenario ?? v2.scenario ?? '',
+      first_mes: firstMsgs[0] || '',
+      mes_example: raw.mes_example ?? v2.mes_example ?? '',
+      creator_notes: thChar?.creator_notes ?? raw.creatorcomment ?? v2.creator_notes ?? '',
+      system_prompt: v2.system_prompt || '',
+      post_history_instructions: v2.post_history_instructions || '',
+      alternate_greetings: firstMsgs.slice(1),
+      tags: item.tags.slice(),
+      creator: thChar?.creator ?? v2.creator ?? '',
+      character_version: thChar?.version ?? v2.character_version ?? '',
+      extensions: thChar?.extensions ? JSON.parse(JSON.stringify(thChar.extensions)) : JSON.parse(JSON.stringify(v2.extensions || {})),
+      ...(v2.character_book ? { character_book: JSON.parse(JSON.stringify(v2.character_book)) } : {}),
+    },
+  };
+}
+
+export async function exportSingleCharacter(item) {
+  const thChar = hasTH('getCharacter') ? await callTH('getCharacter', item.avatar).catch(() => null) : null;
+  const cardObj = buildV2ExportCard(item, thChar);
+  const safe = item.name.replace(/[\\/:*?"<>|]/g, '_');
+  downloadJsonFile(cardObj, `${safe}.json`);
+}
+
+export async function exportCharactersBundle(items) {
+  const cards = [];
+  for (const item of items) {
+    const thChar = hasTH('getCharacter') ? await callTH('getCharacter', item.avatar).catch(() => null) : null;
+    cards.push(buildV2ExportCard(item, thChar));
+  }
+  const dateStr = new Date().toISOString().slice(0, 10);
+  downloadJsonFile({ app: 'TavernDeck', type: 'character_bundle', exportedAt: Date.now(), count: cards.length, cards }, `TavernDeck-角色卡打包-${dateStr}.json`);
+}
+
+export async function batchToggleFav(items, targetFav) {
+  let ok = 0;
+  for (const it of items) {
+    if (!!it.fav === !!targetFav) continue;
+    await mergeCharAttributes({ avatar: it.avatar, fav: String(!!targetFav) });
+    ok++;
+  }
+  return ok;
+}
+
+export async function batchUpdateTags(items, addTags, removeTags) {
+  const addList = (addTags || []).filter(Boolean);
+  const remSet = new Set((removeTags || []).filter(Boolean));
+  let ok = 0;
+  for (const it of items) {
+    const next = Array.from(new Set([
+      ...it.tags.filter((t) => !remSet.has(t)),
+      ...addList,
+    ]));
+    const changed = next.length !== it.tags.length || next.some((t, i) => t !== it.tags[i]);
+    if (!changed) continue;
+    await mergeCharAttributes({ avatar: it.avatar, tags: next });
+    ok++;
+  }
+  return ok;
+}
+
+export async function renameTagAcrossAll(items, oldTag, newTag) {
+  const cleanNew = String(newTag || '').trim();
+  if (!oldTag || !cleanNew || oldTag === cleanNew) return 0;
+  let ok = 0;
+  for (const it of items) {
+    if (!it.tags.includes(oldTag)) continue;
+    const next = Array.from(new Set(it.tags.map((t) => (t === oldTag ? cleanNew : t))));
+    await mergeCharAttributes({ avatar: it.avatar, tags: next });
+    ok++;
+  }
+  return ok;
+}
+
+export async function deleteTagAcrossAll(items, tag) {
+  if (!tag) return 0;
+  let ok = 0;
+  for (const it of items) {
+    if (!it.tags.includes(tag)) continue;
+    const next = it.tags.filter((t) => t !== tag);
+    await mergeCharAttributes({ avatar: it.avatar, tags: next });
+    ok++;
+  }
+  return ok;
+}
+
+export async function batchBindWorldbook(items, bookName) {
+  let ok = 0;
+  const target = bookName ? String(bookName) : null;
+  for (const it of items) {
+    if (hasTH('updateCharacterWith')) {
+      await callTH('updateCharacterWith', it.avatar, (ch) => {
+        ch.worldbook = target;
+        return ch;
+      });
+      ok++;
+    } else {
+      await mergeCharAttributes({ avatar: it.avatar, data: { extensions: { world: target || '' } } });
+      ok++;
+    }
+  }
+  return ok;
+}
+
+export async function importCharacterFile(file) {
+  if (!file) throw new Error('未选择文件');
+  if (!hasTH('importRawCharacter')) {
+    throw new Error('当前酒馆助手版本不支持 importRawCharacter 接口');
+  }
+  const res = await callTH('importRawCharacter', file.name, file);
+  if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
+    const txt = await res.text?.().catch(() => '');
+    throw new Error(txt || `导入失败 (HTTP ${res.status})`);
+  }
+  return true;
+}
+
+export async function loadCharacterExtensionOverview(avatar) {
+  if (!hasTH('getCharacter')) return { regexes: [], scripts: [] };
+  try {
+    const ch = await callTH('getCharacter', avatar);
+    const regexes = Array.isArray(ch?.extensions?.regex_scripts) ? ch.extensions.regex_scripts : [];
+    const scripts = [];
+    const walk = (trees, folder = '') => {
+      if (!Array.isArray(trees)) return;
+      trees.forEach((n) => {
+        if (!n) return;
+        if (n.type === 'folder') walk(n.scripts, folder ? `${folder} / ${n.name || '文件夹'}` : (n.name || '文件夹'));
+        else scripts.push({ name: n.name || n.id || '脚本', enabled: !!n.enabled, folder });
+      });
+    };
+    walk(ch?.extensions?.tavern_helper?.scripts);
+    return { regexes, scripts };
+  } catch (e) {
+    logWarn('读取角色卡扩展信息失败', e);
+    return { regexes: [], scripts: [] };
+  }
+}

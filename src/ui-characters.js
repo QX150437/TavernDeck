@@ -1,9 +1,16 @@
 import {
-  escapeHtml, formatTime, getST, hasTH, callTH, notify,
-  copyToClipboard, downloadJsonFile, logWarn, logError,
+  escapeHtml, getST, hasTH, callTH, notify,
+  copyToClipboard, logWarn, logError,
 } from './utils.js';
 import { state } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
+import {
+  collectCharacters, getAllTagsSummary, getAvatarFullUrl, parseTagsStr,
+  estimateTokens, mergeCharAttributes, refreshHostCharacters, openCharByAvatar,
+  exportSingleCharacter, exportCharactersBundle, batchToggleFav, batchUpdateTags,
+  renameTagAcrossAll, deleteTagAcrossAll, batchBindWorldbook, importCharacterFile,
+  loadCharacterExtensionOverview,
+} from './character-manager.js';
 import { ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
@@ -18,157 +25,22 @@ function scheduleCharRender() {
   }, 120);
 }
 
-function isFavFlag(val) {
-  return val === true || val === 'true' || val === 1;
-}
-
-function getAvatarThumbUrl(st, avatar) {
-  if (!avatar) return '';
-  try {
-    if (typeof st?.getThumbnailUrl === 'function') {
-      return st.getThumbnailUrl('avatar', avatar) || '';
-    }
-  } catch (e) {}
-  try {
-    if (hasTH('getCharAvatarPath')) {
-      return callTH('getCharAvatarPath', avatar) || '';
-    }
-  } catch (e) {}
-  return `/characters/${encodeURIComponent(avatar)}`;
-}
-
-function parseTagsStr(raw) {
-  return Array.from(new Set(
-    String(raw || '').split(/[\n,，、]+/).map((s) => s.trim()).filter(Boolean),
-  ));
-}
-
-function collectCharacters() {
-  const st = getST();
-  const list = Array.isArray(st?.characters) ? st.characters : [];
-  const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
-  const curIdx = st?.characterId !== undefined && st?.characterId !== '' ? Number(st.characterId) : -1;
-
-  const items = list.map((ch, idx) => {
-    if (!ch || !ch.avatar) return null;
-    const v2 = ch.data || {};
-    const exts = v2.extensions || {};
-    const tags = Array.isArray(ch.tags) ? ch.tags : (Array.isArray(v2.tags) ? v2.tags : []);
-    const worldbook = String(exts.world || v2.character_book?.name || '').trim();
-    const isCurrent = (curAvatar && ch.avatar === curAvatar) || (curIdx >= 0 && idx === curIdx);
-    const fav = isFavFlag(ch.fav) || isFavFlag(exts.fav);
-    const desc = String(ch.description || v2.description || '');
-    const creator = String(v2.creator || '');
-    const creatorNotes = String(ch.creatorcomment || v2.creator_notes || '');
-    const version = String(v2.character_version || '');
-    return {
-      idx,
-      avatar: String(ch.avatar),
-      name: String(ch.name || v2.name || ch.avatar.replace(/\.png$/i, '')),
-      thumbUrl: getAvatarThumbUrl(st, ch.avatar),
-      isCurrent,
-      fav,
-      worldbook,
-      tags: tags.filter(Boolean).map(String),
-      desc,
-      creator,
-      creatorNotes,
-      version,
-      lastChat: String(ch.chat || ''),
-      createDate: String(ch.create_date || ''),
-      dateLastChat: Number(ch.date_last_chat) || 0,
-      raw: ch,
-    };
-  }).filter(Boolean);
-
-  return items;
-}
-
-async function mergeCharAttributes(payload) {
-  const st = getST();
-  const headers = typeof st?.getRequestHeaders === 'function'
-    ? st.getRequestHeaders()
-    : { 'Content-Type': 'application/json' };
-  const res = await fetch('/api/characters/merge-attributes', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(txt || `HTTP ${res.status}`);
-  }
-  return true;
-}
-
-async function refreshHostCharacters() {
-  const st = getST();
-  if (typeof st?.getCharacters === 'function') {
-    await st.getCharacters();
-  }
+async function syncAllCharsAndCatalogs() {
+  await refreshHostCharacters();
   await refreshAllCatalogs();
 }
 
-async function openCharByAvatar(avatar) {
-  const st = getST();
-  const list = Array.isArray(st?.characters) ? st.characters : [];
-  const idx = list.findIndex((c) => c && c.avatar === avatar);
-  if (idx < 0) throw new Error('未找到对应角色卡');
-  if (typeof st?.selectCharacterById === 'function') {
-    await st.selectCharacterById(idx, { switchMenu: false });
-  } else {
-    throw new Error('当前酒馆版本不支持 selectCharacterById 接口');
-  }
-}
-
-function buildV2ExportCard(item, thChar) {
-  const raw = item.raw || {};
-  const v2 = raw.data || {};
-  const firstMsgs = Array.isArray(thChar?.first_messages) && thChar.first_messages.length > 0
-    ? thChar.first_messages
-    : [raw.first_mes || v2.first_mes || '', ...(Array.isArray(v2.alternate_greetings) ? v2.alternate_greetings : [])];
-
-  return {
-    spec: 'chara_card_v2',
-    spec_version: '2.0',
-    data: {
-      name: item.name,
-      description: thChar?.description ?? raw.description ?? v2.description ?? '',
-      personality: raw.personality ?? v2.personality ?? '',
-      scenario: raw.scenario ?? v2.scenario ?? '',
-      first_mes: firstMsgs[0] || '',
-      mes_example: raw.mes_example ?? v2.mes_example ?? '',
-      creator_notes: thChar?.creator_notes ?? raw.creatorcomment ?? v2.creator_notes ?? '',
-      system_prompt: v2.system_prompt || '',
-      post_history_instructions: v2.post_history_instructions || '',
-      alternate_greetings: firstMsgs.slice(1),
-      tags: item.tags.slice(),
-      creator: thChar?.creator ?? v2.creator ?? '',
-      character_version: thChar?.version ?? v2.character_version ?? '',
-      extensions: thChar?.extensions ? JSON.parse(JSON.stringify(thChar.extensions)) : JSON.parse(JSON.stringify(v2.extensions || {})),
-      ...(v2.character_book ? { character_book: JSON.parse(JSON.stringify(v2.character_book)) } : {}),
-    },
-  };
-}
-
-function renderCharacterListModal(m, modalLayerEl) {
-  const all = collectCharacters();
-  const prevTagScroll = modalLayerEl.querySelector('.td-folder-bar')?.scrollLeft || 0;
+function getFilteredCharacters(m, all) {
   const filter = m.filter || 'all';
   const tagFilter = m.tagFilter || '';
   const sortMode = m.sortMode || 'default';
   const q = (m.query || '').trim().toLowerCase();
 
-  const tagCounts = new Map();
-  all.forEach((c) => c.tags.forEach((t) => tagCounts.set(t, (tagCounts.get(t) || 0) + 1)));
-  const topTags = Array.from(tagCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 20);
-
-  const favCount = all.filter((c) => c.fav).length;
-  const wbCount = all.filter((c) => !!c.worldbook).length;
-
   let filtered = all.filter((c) => {
     if (filter === 'fav' && !c.fav) return false;
     if (filter === 'wb' && !c.worldbook) return false;
+    if (filter === 'regex' && c.regexCount === 0) return false;
+    if (filter === 'script' && c.scriptCount === 0) return false;
     if (filter === 'untagged' && c.tags.length > 0) return false;
     if (tagFilter && !c.tags.includes(tagFilter)) return false;
     if (!q) return true;
@@ -180,46 +52,53 @@ function renderCharacterListModal(m, modalLayerEl) {
       || c.tags.some((t) => t.toLowerCase().includes(q));
   });
 
-  filtered = filtered.slice().sort((a, b) => {
+  return filtered.slice().sort((a, b) => {
     if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
     if (sortMode === 'name') return a.name.localeCompare(b.name, 'zh-CN');
     if (sortMode === 'recent') return (b.dateLastChat || 0) - (a.dateLastChat || 0);
     if (sortMode === 'fav') return (!!b.fav - !!a.fav) || a.name.localeCompare(b.name, 'zh-CN');
+    if (sortMode === 'greetings') return (b.greetingCount - a.greetingCount) || a.name.localeCompare(b.name, 'zh-CN');
+    if (sortMode === 'tokens') return (b.estTokens - a.estTokens) || a.name.localeCompare(b.name, 'zh-CN');
     return a.idx - b.idx;
   });
+}
 
-  const rowsHtml = filtered.map((c) => {
-    const initial = escapeHtml((c.name || '?').slice(0, 1).toUpperCase());
-    const avatarHtml = c.thumbUrl
-      ? `<img class='td-char-avatar' src='${escapeHtml(c.thumbUrl)}' alt='${initial}' loading='lazy' />`
-      : `<div class='td-char-avatar td-char-avatar-ph'>${initial}</div>`;
-    const summaryText = (c.creatorNotes || c.desc || '').replace(/\s+/g, ' ').trim();
-    const shownTags = c.tags.slice(0, 3);
-    const moreTagCount = c.tags.length - shownTags.length;
+function renderListItemHtml(c, batchMode, checked) {
+  const initial = escapeHtml((c.name || '?').slice(0, 1).toUpperCase());
+  const avatarHtml = c.thumbUrl
+    ? `<img class='td-char-avatar' src='${escapeHtml(c.thumbUrl)}' alt='${initial}' loading='lazy' data-action='char-preview-avatar' data-avatar='${escapeHtml(c.avatar)}' data-name='${escapeHtml(c.name)}' title='点击查看立绘' />`
+    : `<div class='td-char-avatar td-char-avatar-ph'>${initial}</div>`;
+  const summaryText = (c.creatorNotes || c.desc || '').replace(/\s+/g, ' ').trim();
+  const shownTags = c.tags.slice(0, 3);
+  const moreTagCount = c.tags.length - shownTags.length;
 
-    return `
-      <div class='td-char-card ${c.isCurrent ? 'is-active' : ''}'>
-        <div class='td-char-card-top'>
-          ${avatarHtml}
-          <div class='td-char-main'>
-            <div class='td-mgr-row-head is-wrap-head' style='gap:6px;'>
-              <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:4px;align-items:center;'>
-                ${c.isCurrent ? "<span class='td-mode-tag ok'>使用中</span>" : ''}
-                ${c.fav ? "<span class='td-mode-tag single'>★</span>" : ''}
-                <span class='td-mgr-row-title is-wrap' style='flex:1 1 110px;' title='${escapeHtml(c.name)}'>${escapeHtml(c.name)}</span>
-              </div>
-              <button type='button' class='td-icon-btn td-char-fav-btn ${c.fav ? 'is-fav' : ''}' data-action='char-toggle-fav' data-avatar='${escapeHtml(c.avatar)}' title='${c.fav ? '取消收藏' : '收藏角色卡'}'>${c.fav ? '★' : '☆'}</button>
+  return `
+    <div class='td-char-card ${c.isCurrent ? 'is-active' : ''} ${checked ? 'is-selected' : ''}'>
+      <div class='td-char-card-top'>
+        ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='char-batch-check' data-avatar='${escapeHtml(c.avatar)}' ${checked ? 'checked' : ''} style='margin-top:4px;' />` : ''}
+        ${avatarHtml}
+        <div class='td-char-main'>
+          <div class='td-mgr-row-head is-wrap-head' style='gap:6px;'>
+            <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:4px;align-items:center;'>
+              ${c.isCurrent ? "<span class='td-mode-tag ok'>使用中</span>" : ''}
+              <span class='td-mgr-row-title is-wrap' style='flex:1 1 100px;' title='${escapeHtml(c.name)}'>${escapeHtml(c.name)}</span>
             </div>
-            <div class='td-char-meta-bar'>
-              ${c.version ? `<span class='td-src-badge'>v${escapeHtml(c.version)}</span>` : ''}
-              ${c.creator ? `<span class='td-src-badge'>by ${escapeHtml(c.creator)}</span>` : ''}
-              ${c.worldbook ? `<span class='td-src-badge' title='绑定世界书'>📖 ${escapeHtml(c.worldbook)}</span>` : ''}
-              ${shownTags.map((t) => `<span class='td-mode-tag multi'>${escapeHtml(t)}</span>`).join('')}
-              ${moreTagCount > 0 ? `<span class='td-src-badge'>+${moreTagCount}</span>` : ''}
-            </div>
-            ${summaryText ? `<div class='td-char-desc'>${escapeHtml(summaryText.slice(0, 120))}</div>` : ''}
+            <button type='button' class='td-icon-btn td-char-fav-btn ${c.fav ? 'is-fav' : ''}' data-action='char-toggle-fav' data-avatar='${escapeHtml(c.avatar)}' title='${c.fav ? '取消收藏' : '收藏角色卡'}'>${c.fav ? '★' : '☆'}</button>
           </div>
+          <div class='td-char-meta-bar'>
+            ${c.version ? `<span class='td-src-badge'>v${escapeHtml(c.version)}</span>` : ''}
+            ${c.creator ? `<span class='td-src-badge'>by ${escapeHtml(c.creator)}</span>` : ''}
+            ${c.worldbook ? `<span class='td-src-badge' title='绑定主世界书'>📖 ${escapeHtml(c.worldbook)}</span>` : ''}
+            ${c.greetingCount > 1 ? `<span class='td-src-badge' title='开场白数量'>${c.greetingCount} 开场</span>` : ''}
+            ${c.regexCount > 0 ? `<span class='td-src-badge' title='局部正则数'>正则 ${c.regexCount}</span>` : ''}
+            ${c.scriptCount > 0 ? `<span class='td-src-badge' title='内置脚本数'>脚本 ${c.scriptCount}</span>` : ''}
+            ${shownTags.map((t) => `<span class='td-mode-tag multi'>${escapeHtml(t)}</span>`).join('')}
+            ${moreTagCount > 0 ? `<span class='td-src-badge'>+${moreTagCount}</span>` : ''}
+          </div>
+          ${summaryText ? `<div class='td-char-desc'>${escapeHtml(summaryText.slice(0, 120))}</div>` : ''}
         </div>
+      </div>
+      ${batchMode ? '' : `
         <div class='td-mgr-row-actions'>
           <button type='button' class='td-btn sm primary' data-action='char-enter-chat' data-avatar='${escapeHtml(c.avatar)}'>${ICONS.play} ${c.isCurrent ? '打开' : '切换'}</button>
           <button type='button' class='td-btn sm' data-action='char-open-detail' data-avatar='${escapeHtml(c.avatar)}'>${ICONS.edit} 编辑</button>
@@ -227,14 +106,91 @@ function renderCharacterListModal(m, modalLayerEl) {
           <button type='button' class='td-btn sm icon-only' data-action='char-dup' data-avatar='${escapeHtml(c.avatar)}' title='复制角色卡'>${ICONS.copy}</button>
           <button type='button' class='td-btn sm icon-only' data-action='char-export' data-avatar='${escapeHtml(c.avatar)}' title='导出 V2 JSON'>${ICONS.download}</button>
           <button type='button' class='td-btn sm icon-only danger' data-action='char-del' data-avatar='${escapeHtml(c.avatar)}' data-name='${escapeHtml(c.name)}' title='删除角色卡'>${ICONS.trash}</button>
-        </div>
-      </div>`;
-  }).join('');
+        </div>`}
+    </div>`;
+}
 
-  const tagBarHtml = topTags.length > 0 ? `
+function renderGridItemHtml(c, batchMode, checked) {
+  const initial = escapeHtml((c.name || '?').slice(0, 1).toUpperCase());
+  const coverHtml = c.thumbUrl
+    ? `<img class='td-char-tile-img' src='${escapeHtml(c.thumbUrl)}' alt='${initial}' loading='lazy' />`
+    : `<div class='td-char-tile-img td-char-avatar-ph'>${initial}</div>`;
+
+  return `
+    <div class='td-char-tile ${c.isCurrent ? 'is-active' : ''} ${checked ? 'is-selected' : ''}'>
+      <div class='td-char-tile-cover' data-action='${batchMode ? 'char-batch-check-tile' : 'char-open-detail'}' data-avatar='${escapeHtml(c.avatar)}'>
+        ${coverHtml}
+        <div class='td-char-tile-badges'>
+          ${c.isCurrent ? "<span class='td-mode-tag ok'>使用中</span>" : ''}
+          ${c.worldbook ? "<span class='td-src-badge'>📖</span>" : ''}
+        </div>
+        ${batchMode
+          ? `<input type='checkbox' class='td-checkbox td-char-tile-chk' data-action='char-batch-check' data-avatar='${escapeHtml(c.avatar)}' ${checked ? 'checked' : ''} />`
+          : `<button type='button' class='td-char-tile-fav ${c.fav ? 'is-fav' : ''}' data-action='char-toggle-fav' data-avatar='${escapeHtml(c.avatar)}' title='${c.fav ? '取消收藏' : '收藏'}'>${c.fav ? '★' : '☆'}</button>`}
+      </div>
+      <div class='td-char-tile-info'>
+        <div class='td-char-tile-name' title='${escapeHtml(c.name)}'>${escapeHtml(c.name)}</div>
+        <div class='td-char-tile-sub'>
+          ${c.tags.length > 0 ? escapeHtml(c.tags[0]) : (c.creator ? escapeHtml(c.creator) : `${c.greetingCount} 开场`)}
+        </div>
+      </div>
+      ${batchMode ? '' : `
+        <div class='td-char-tile-ops'>
+          <button type='button' class='td-btn xs primary' data-action='char-enter-chat' data-avatar='${escapeHtml(c.avatar)}' title='切换到此角色'>${ICONS.play}</button>
+          <button type='button' class='td-btn xs' data-action='char-open-chats' data-avatar='${escapeHtml(c.avatar)}' title='历史对话'>${ICONS.messageSquare}</button>
+          <button type='button' class='td-btn xs' data-action='char-open-detail' data-avatar='${escapeHtml(c.avatar)}' title='编辑角色卡'>${ICONS.edit}</button>
+        </div>`}
+    </div>`;
+}
+
+function renderCharacterListModal(m, modalLayerEl) {
+  const all = collectCharacters();
+  const prevTagScroll = modalLayerEl.querySelector('.td-folder-bar')?.scrollLeft || 0;
+  const filter = m.filter || 'all';
+  const tagFilter = m.tagFilter || '';
+  const sortMode = m.sortMode || 'default';
+  const viewMode = m.viewMode === 'grid' ? 'grid' : 'list';
+  const batchMode = !!m.batchMode;
+  const selectedSet = m.selectedAvatars instanceof Set ? m.selectedAvatars : (m.selectedAvatars = new Set());
+
+  const tagSummary = getAllTagsSummary(all);
+  const favCount = all.filter((c) => c.fav).length;
+  const wbCount = all.filter((c) => !!c.worldbook).length;
+  const regexCount = all.filter((c) => c.regexCount > 0).length;
+  const scriptCount = all.filter((c) => c.scriptCount > 0).length;
+  const filtered = getFilteredCharacters(m, all);
+  m._lastVisibleAvatars = filtered.map((c) => c.avatar);
+
+  const itemsHtml = filtered.length === 0
+    ? "<div class='td-group-empty'>未找到匹配的角色卡</div>"
+    : (viewMode === 'grid'
+      ? `<div class='td-char-grid'>${filtered.map((c) => renderGridItemHtml(c, batchMode, selectedSet.has(c.avatar))).join('')}</div>`
+      : filtered.map((c) => renderListItemHtml(c, batchMode, selectedSet.has(c.avatar))).join(''));
+
+  const tagBarHtml = tagSummary.length > 0 || true ? `
     <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
       <button type='button' class='td-chip sm ${!tagFilter ? 'active' : ''}' data-action='char-set-tag' data-tag=''>全部标签</button>
-      ${topTags.map(([t, cnt]) => `<button type='button' class='td-chip sm ${tagFilter === t ? 'active' : ''}' data-action='char-set-tag' data-tag='${escapeHtml(t)}'>${escapeHtml(t)} (${cnt})</button>`).join('')}
+      ${tagSummary.slice(0, 24).map(({ tag, count }) => (
+        `<button type='button' class='td-chip sm ${tagFilter === tag ? 'active' : ''}' data-action='char-set-tag' data-tag='${escapeHtml(tag)}'>${escapeHtml(tag)} (${count})</button>`
+      )).join('')}
+      <button type='button' class='td-chip sm' data-action='char-open-tag-mgr' style='margin-left:auto;'>${ICONS.sliders} 管理标签</button>
+    </div>` : '';
+
+  const batchBarHtml = batchMode ? `
+    <div class='td-char-batch-bar'>
+      <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+        <span class='td-mode-tag multi' data-role='char-batch-count'>已选 ${selectedSet.size}</span>
+        <button type='button' class='td-chip sm' data-action='char-batch-all'>全选可见 (${filtered.length})</button>
+        <button type='button' class='td-chip sm' data-action='char-batch-none'>清空</button>
+      </div>
+      <div style='display:flex;align-items:center;gap:4px;flex-wrap:wrap;'>
+        <button type='button' class='td-btn xs' data-action='char-batch-fav' data-val='1' ${selectedSet.size === 0 ? 'disabled' : ''}>★ 收藏</button>
+        <button type='button' class='td-btn xs' data-action='char-batch-fav' data-val='0' ${selectedSet.size === 0 ? 'disabled' : ''}>☆ 取藏</button>
+        <button type='button' class='td-btn xs' data-action='char-batch-tags' ${selectedSet.size === 0 ? 'disabled' : ''}>标签</button>
+        <button type='button' class='td-btn xs' data-action='char-batch-wb' ${selectedSet.size === 0 ? 'disabled' : ''}>世界书</button>
+        <button type='button' class='td-btn xs' data-action='char-batch-export' ${selectedSet.size === 0 ? 'disabled' : ''}>打包导出</button>
+        <button type='button' class='td-btn xs danger' data-action='char-batch-del' ${selectedSet.size === 0 ? 'disabled' : ''}>删除</button>
+      </div>
     </div>` : '';
 
   modalLayerEl.innerHTML = `
@@ -242,7 +198,7 @@ function renderCharacterListModal(m, modalLayerEl) {
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.idCard} 角色卡管理 (${all.length})</div>
         <div class='td-modal-head-actions'>
-          <button type='button' class='td-btn sm primary' data-action='char-open-create'>${ICONS.plus} 新建</button>
+          <button type='button' class='td-btn sm primary' data-action='char-open-create'>${ICONS.plus} 新建/导入</button>
           <button type='button' class='td-icon-btn' data-action='char-refresh' title='刷新列表'>${ICONS.refresh}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='characterManager' title='功能说明'>${ICONS.help}</button>
           <button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
@@ -250,7 +206,7 @@ function renderCharacterListModal(m, modalLayerEl) {
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
         <div class='td-compact-bar'>
-          <div class='td-search-input-wrap' style='flex:1;min-width:120px;'>
+          <div class='td-search-input-wrap' style='flex:1;min-width:110px;'>
             <input class='td-input' id='td-char-search' type='text' placeholder='搜索名称、作者、标签、世界书或设定...' value='${escapeHtml(m.query || '')}' style='height:30px;font-size:12.5px;border-radius:8px;padding:0 ${m.query ? '24px' : '9px'} 0 9px;' />
             ${m.query ? `<button type='button' class='td-search-clear' data-action='char-clear-search' title='清空' style='width:22px;height:22px;right:3px;'>${ICONS.close}</button>` : ''}
           </div>
@@ -259,18 +215,26 @@ function renderCharacterListModal(m, modalLayerEl) {
             <option value='recent' ${sortMode === 'recent' ? 'selected' : ''}>最近对话</option>
             <option value='fav' ${sortMode === 'fav' ? 'selected' : ''}>收藏优先</option>
             <option value='name' ${sortMode === 'name' ? 'selected' : ''}>名称 A-Z</option>
+            <option value='greetings' ${sortMode === 'greetings' ? 'selected' : ''}>开场白最多</option>
+            <option value='tokens' ${sortMode === 'tokens' ? 'selected' : ''}>设定量最多</option>
           </select>
+          <button type='button' class='td-btn sm icon-only ${viewMode === 'grid' ? 'primary' : ''}' data-action='char-toggle-view' title='${viewMode === 'grid' ? '切换为列表视图' : '切换为书架网格'}'>${viewMode === 'grid' ? ICONS.list : ICONS.deck}</button>
+          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='char-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
         </div>
-        <div class='td-filter-bar'>
+        <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
           <button type='button' class='td-chip sm ${filter === 'all' ? 'active' : ''}' data-action='char-set-filter' data-filter='all'>全部 (${all.length})</button>
-          <button type='button' class='td-chip sm ${filter === 'fav' ? 'active' : ''}' data-action='char-set-filter' data-filter='fav'>收藏 (${favCount})</button>
-          <button type='button' class='td-chip sm ${filter === 'wb' ? 'active' : ''}' data-action='char-set-filter' data-filter='wb'>已绑世界书 (${wbCount})</button>
+          <button type='button' class='td-chip sm ${filter === 'fav' ? 'active' : ''}' data-action='char-set-filter' data-filter='fav'>★ 收藏 (${favCount})</button>
+          <button type='button' class='td-chip sm ${filter === 'wb' ? 'active' : ''}' data-action='char-set-filter' data-filter='wb'>世界书 (${wbCount})</button>
+          <button type='button' class='td-chip sm ${filter === 'regex' ? 'active' : ''}' data-action='char-set-filter' data-filter='regex'>正则 (${regexCount})</button>
+          <button type='button' class='td-chip sm ${filter === 'script' ? 'active' : ''}' data-action='char-set-filter' data-filter='script'>脚本 (${scriptCount})</button>
           <button type='button' class='td-chip sm ${filter === 'untagged' ? 'active' : ''}' data-action='char-set-filter' data-filter='untagged'>无标签</button>
         </div>
         ${tagBarHtml}
-        <div class='td-picker-list td-scroll'>${rowsHtml || "<div class='td-group-empty'>未找到匹配的角色卡</div>"}</div>
+        ${batchBarHtml}
+        <div class='td-picker-list td-scroll'>${itemsHtml}</div>
       </div>
       <div class='td-modal-foot'>
+        <span style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>当前显示 ${filtered.length} / ${all.length} 张角色卡</span>
         <button type='button' class='td-btn primary' data-action='close-modal'>完成</button>
       </div>
     </div>`;
@@ -290,80 +254,188 @@ function renderCharDetailPreview(pc, previewLayerEl) {
     ...books.map((b) => `<option value='${escapeHtml(b)}' ${b === d.worldbook ? 'selected' : ''}>${escapeHtml(b)}</option>`),
   ].join('');
 
+  const curTags = Array.isArray(d.tags) ? d.tags : [];
+  const allSuggestions = getAllTagsSummary(collectCharacters())
+    .map((x) => x.tag)
+    .filter((t) => !curTags.includes(t))
+    .slice(0, 12);
+
+  const coreTextTotal = (d.description || '').length + (d.personality || '').length + (d.scenario || '').length + (d.mesExample || '').length;
+  const coreEstTokens = estimateTokens((d.description || '') + (d.personality || '') + (d.scenario || '') + (d.mesExample || ''));
+
   let bodyHtml = '';
   if (tab === 'basic') {
+    const avatarSrc = pc.pendingAvatarUrl || pc.thumbUrl || '';
+    const initial = escapeHtml((d.name || '?').slice(0, 1).toUpperCase());
     bodyHtml = `
-      <div style='display:flex;gap:8px;align-items:center;'>
-        <div class='td-field' style='flex:1;'>
-          <label class='td-label'>角色名称</label>
-          <input class='td-input' id='td-cd-name' type='text' value='${escapeHtml(d.name)}' />
+      <div class='td-cd-hero'>
+        <div class='td-cd-hero-avatar'>
+          ${avatarSrc
+            ? `<img class='td-cd-avatar-img' src='${escapeHtml(avatarSrc)}' alt='${initial}' data-action='char-preview-avatar' data-avatar='${escapeHtml(pc.avatar)}' data-name='${escapeHtml(d.name)}' />`
+            : `<div class='td-cd-avatar-img td-char-avatar-ph'>${initial}</div>`}
+          <button type='button' class='td-btn xs' data-action='char-trigger-avatar' style='width:100%;'>更换头像</button>
+          <input type='file' id='td-cd-avatar-input' accept='image/png,image/jpeg,image/webp' style='display:none;' />
         </div>
-        <div style='display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding-top:18px;flex-shrink:0;'>
-          <input type='checkbox' class='td-checkbox' id='td-cd-fav' ${d.fav ? 'checked' : ''} /><span>收藏</span>
+        <div class='td-cd-hero-fields'>
+          <div class='td-cd-name-row'>
+            <div class='td-field' style='flex:1;min-width:0;'>
+              <label class='td-label'>角色名称</label>
+              <input class='td-input' id='td-cd-name' type='text' value='${escapeHtml(d.name)}' />
+            </div>
+            <label class='td-cd-fav-check'>
+              <input type='checkbox' class='td-checkbox' id='td-cd-fav' ${d.fav ? 'checked' : ''} />
+              <span>收藏</span>
+            </label>
+          </div>
+          <div class='td-form-grid'>
+            <div class='td-field'>
+              <label class='td-label'>作者 (Creator)</label>
+              <input class='td-input' id='td-cd-creator' type='text' value='${escapeHtml(d.creator)}' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>版本 (Version)</label>
+              <input class='td-input' id='td-cd-version' type='text' value='${escapeHtml(d.version)}' />
+            </div>
+          </div>
         </div>
       </div>
-      <div class='td-form-grid'>
-        <div class='td-field'>
-          <label class='td-label'>作者 (Creator)</label>
-          <input class='td-input' id='td-cd-creator' type='text' value='${escapeHtml(d.creator)}' />
-        </div>
-        <div class='td-field'>
-          <label class='td-label'>版本 (Version)</label>
-          <input class='td-input' id='td-cd-version' type='text' value='${escapeHtml(d.version)}' />
-        </div>
+
+      <div class='td-cd-stats-row'>
+        <span class='td-meta-tag'>设定 ${coreTextTotal} 字</span>
+        <span class='td-meta-tag'>约 ${coreEstTokens} Tokens</span>
+        <span class='td-meta-tag'>开场白 ${(d.firstMessages || []).length}</span>
+        <span class='td-meta-tag'>正则 ${(pc.extOverview?.regexes || []).length}</span>
+        <span class='td-meta-tag'>脚本 ${(pc.extOverview?.scripts || []).length}</span>
       </div>
+
       <div class='td-field'>
         <label class='td-label'>绑定主世界书</label>
         <select class='td-select' id='td-cd-worldbook'>${bookOpts}</select>
       </div>
+
       <div class='td-field'>
-        <label class='td-label'>标签（逗号分隔）</label>
-        <input class='td-input' id='td-cd-tags' type='text' placeholder='例如：奇幻, 剧情向, 女主' value='${escapeHtml(d.tagsText)}' />
+        <label class='td-label'>角色标签 (${curTags.length})</label>
+        <div class='td-cd-tags-box'>
+          ${curTags.length > 0
+            ? `<div class='td-cd-tags-list'>${curTags.map((t) => (
+                `<span class='td-note-cat-chip'><span class='td-note-cat-name'>${escapeHtml(t)}</span><button type='button' class='td-note-cat-op del' data-action='char-det-del-tag' data-tag='${escapeHtml(t)}' title='移除标签'>×</button></span>`
+              )).join('')}</div>`
+            : `<div style='font-size:11.5px;color:var(--td-text-dim);'>暂无标签</div>`}
+          <div style='display:flex;gap:6px;align-items:center;'>
+            <input class='td-input' id='td-cd-tag-add-input' type='text' placeholder='输入新标签（逗号可批量添加）' style='flex:1;height:32px;font-size:12.5px;' />
+            <button type='button' class='td-btn sm primary' data-action='char-det-add-tag' style='height:32px;'>添加</button>
+          </div>
+          ${allSuggestions.length > 0
+            ? `<div class='td-cd-tag-sugs'><span style='font-size:11px;color:var(--td-text-dim);'>常用：</span>${allSuggestions.map((t) => (
+                `<button type='button' class='td-chip sm' data-action='char-det-pick-sug-tag' data-tag='${escapeHtml(t)}'>+ ${escapeHtml(t)}</button>`
+              )).join('')}</div>`
+            : ''}
+        </div>
       </div>
-      <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:110px;'>
+
+      <div class='td-field'>
         <label class='td-label'>作者注释 (Creator Notes)</label>
-        <textarea class='td-textarea td-scroll' id='td-cd-notes' style='flex:1;min-height:110px;font-family:inherit;'>${escapeHtml(d.creatorNotes)}</textarea>
+        <textarea class='td-textarea td-scroll' id='td-cd-notes' style='min-height:110px;height:130px;font-family:inherit;font-size:13px;'>${escapeHtml(d.creatorNotes)}</textarea>
       </div>`;
   } else if (tab === 'core') {
     bodyHtml = `
-      <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:180px;'>
-        <label class='td-label'>角色描述 (Description)</label>
+      <div class='td-field'>
+        <div style='display:flex;justify-content:space-between;align-items:center;gap:6px;'>
+          <label class='td-label' style='margin:0;'>角色描述 (Description)</label>
+          <span class='td-src-badge'>${(d.description || '').length} 字 · ~${estimateTokens(d.description)} Tokens</span>
+        </div>
         ${renderQuickInsertHtml('td-cd-desc')}
-        ${renderSearchableTextareaHtml({ id: 'td-cd-desc', value: d.description, minHeight: '160px' })}
+        ${renderSearchableTextareaHtml({ id: 'td-cd-desc', value: d.description, minHeight: '180px' })}
       </div>
       <div class='td-field'>
         <label class='td-label'>性格摘要 (Personality)</label>
-        <textarea class='td-textarea td-scroll' id='td-cd-personality' style='min-height:70px;height:80px;font-family:inherit;'>${escapeHtml(d.personality)}</textarea>
+        <textarea class='td-textarea td-scroll' id='td-cd-personality' style='min-height:86px;height:96px;font-family:inherit;font-size:13px;'>${escapeHtml(d.personality)}</textarea>
       </div>
       <div class='td-field'>
         <label class='td-label'>场景背景 (Scenario)</label>
-        <textarea class='td-textarea td-scroll' id='td-cd-scenario' style='min-height:70px;height:80px;font-family:inherit;'>${escapeHtml(d.scenario)}</textarea>
+        <textarea class='td-textarea td-scroll' id='td-cd-scenario' style='min-height:86px;height:96px;font-family:inherit;font-size:13px;'>${escapeHtml(d.scenario)}</textarea>
       </div>
       <div class='td-field'>
         <label class='td-label'>对话示例 (Mes Example)</label>
-        <textarea class='td-textarea td-scroll' id='td-cd-example' style='min-height:80px;height:95px;font-family:inherit;'>${escapeHtml(d.mesExample)}</textarea>
+        <textarea class='td-textarea td-scroll' id='td-cd-example' style='min-height:110px;height:130px;font-family:inherit;font-size:13px;'>${escapeHtml(d.mesExample)}</textarea>
       </div>`;
-  } else {
+  } else if (tab === 'greetings') {
     const msgs = Array.isArray(d.firstMessages) ? d.firstMessages : [];
     const cardsHtml = msgs.map((txt, idx) => `
       <div class='td-mgr-row'>
-        <div class='td-mgr-row-head'>
-          <span class='td-idx-badge'>${idx === 0 ? '默认开场白' : `备选 #${idx}`}</span>
-          <div style='display:flex;gap:4px;'>
-            ${idx > 0 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='-1'>↑</button>` : ''}
-            ${idx < msgs.length - 1 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='1'>↓</button>` : ''}
+        <div class='td-mgr-row-head is-wrap-head'>
+          <div class='td-mgr-row-left' style='align-items:center;gap:5px;'>
+            <span class='td-mode-tag ${idx === 0 ? 'ok' : 'multi'}'>${idx === 0 ? '默认开场白' : `备选 #${idx}`}</span>
+            <span class='td-src-badge'>${String(txt || '').length} 字</span>
+          </div>
+          <div style='display:flex;gap:4px;flex-wrap:wrap;'>
+            ${idx > 0 ? `<button type='button' class='td-btn xs primary' data-action='char-fm-set-default' data-idx='${idx}' title='设为默认开场白'>设为默认</button>` : ''}
+            ${idx > 0 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='-1' title='上移'>↑</button>` : ''}
+            ${idx < msgs.length - 1 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='1' title='下移'>↓</button>` : ''}
             <button type='button' class='td-btn xs icon-only' data-action='char-fm-copy' data-idx='${idx}' title='复制'>${ICONS.copy}</button>
             ${msgs.length > 1 ? `<button type='button' class='td-btn xs icon-only danger' data-action='char-fm-del' data-idx='${idx}' title='删除'>${ICONS.trash}</button>` : ''}
           </div>
         </div>
-        <textarea class='td-textarea td-scroll' data-role='char-fm-ta' data-idx='${idx}' style='min-height:110px;height:125px;font-family:inherit;font-size:13px;'>${escapeHtml(txt)}</textarea>
+        <textarea class='td-textarea td-scroll' data-role='char-fm-ta' data-idx='${idx}' style='min-height:110px;height:130px;font-family:inherit;font-size:13px;'>${escapeHtml(txt)}</textarea>
       </div>`).join('');
     bodyHtml = `
-      <div style='display:flex;justify-content:space-between;align-items:center;'>
-        <span class='td-label'>开场白列表 (${msgs.length})</span>
+      <div style='display:flex;justify-content:space-between;align-items:center;gap:6px;'>
+        <span class='td-label' style='margin:0;'>开场白列表 (${msgs.length} 条)</span>
         <button type='button' class='td-btn sm primary' data-action='char-fm-add'>${ICONS.plus} 新增开场白</button>
       </div>
-      <div class='td-picker-list td-scroll' style='gap:8px;'>${cardsHtml}</div>`;
+      ${cardsHtml}`;
+  } else {
+    const ext = pc.extOverview || { regexes: [], scripts: [] };
+    const regexHtml = ext.regexes.length === 0
+      ? `<div style='font-size:12px;color:var(--td-text-dim);padding:6px 0;'>无内置局部正则</div>`
+      : ext.regexes.map((r) => `
+          <div class='td-storage-row' style='padding:6px 9px;'>
+            <span style='flex:1;min-width:0;font-size:12px;font-weight:600;word-break:break-word;'>${escapeHtml(r.script_name || r.id || '未命名正则')}</span>
+            <span class='td-mode-tag ${r.enabled ? 'ok' : 'is-ignored'}'>${r.enabled ? '启用' : '关闭'}</span>
+          </div>`).join('');
+    const scriptHtml = ext.scripts.length === 0
+      ? `<div style='font-size:12px;color:var(--td-text-dim);padding:6px 0;'>无内置酒馆助手脚本</div>`
+      : ext.scripts.map((s) => `
+          <div class='td-storage-row' style='padding:6px 9px;'>
+            <span style='flex:1;min-width:0;font-size:12px;font-weight:600;word-break:break-word;'>${s.folder ? `[${escapeHtml(s.folder)}] ` : ''}${escapeHtml(s.name)}</span>
+            <span class='td-mode-tag ${s.enabled ? 'ok' : 'is-ignored'}'>${s.enabled ? '启用' : '关闭'}</span>
+          </div>`).join('');
+
+    bodyHtml = `
+      <div class='td-field'>
+        <label class='td-label'>角色专属系统提示词 (System Prompt)</label>
+        <textarea class='td-textarea td-scroll' id='td-cd-sys-prompt' style='min-height:84px;height:94px;font-family:inherit;font-size:13px;' placeholder='覆盖默认主提示词（留空则使用全局预设）...'>${escapeHtml(d.systemPrompt || '')}</textarea>
+      </div>
+      <div class='td-field'>
+        <label class='td-label'>历史后指令 (Post-History Instructions)</label>
+        <textarea class='td-textarea td-scroll' id='td-cd-phi' style='min-height:84px;height:94px;font-family:inherit;font-size:13px;' placeholder='在聊天记录之后注入的角色专属指令...'>${escapeHtml(d.postHistoryInstructions || '')}</textarea>
+      </div>
+      <div class='td-cd-subcard'>
+        <div class='td-label' style='margin:0;'>深度提示词 (Depth Prompt)</div>
+        <div class='td-form-grid'>
+          <div class='td-field'>
+            <label class='td-label'>插入深度 (Depth)</label>
+            <input class='td-input' id='td-cd-dp-depth' type='number' min='0' max='999' value='${escapeHtml(d.depthPrompt?.depth ?? 4)}' />
+          </div>
+          <div class='td-field'>
+            <label class='td-label'>身份 (Role)</label>
+            <select class='td-select' id='td-cd-dp-role'>
+              <option value='system' ${(d.depthPrompt?.role || 'system') === 'system' ? 'selected' : ''}>System</option>
+              <option value='user' ${d.depthPrompt?.role === 'user' ? 'selected' : ''}>User</option>
+              <option value='assistant' ${d.depthPrompt?.role === 'assistant' ? 'selected' : ''}>Assistant</option>
+            </select>
+          </div>
+        </div>
+        <textarea class='td-textarea td-scroll' id='td-cd-dp-prompt' style='min-height:76px;height:84px;font-family:inherit;font-size:13px;' placeholder='按深度注入的提示词内容...'>${escapeHtml(d.depthPrompt?.prompt || '')}</textarea>
+      </div>
+      <details class='td-attr-diff-box' open>
+        <summary class='td-attr-diff-head'><span>内置局部正则 (${ext.regexes.length})</span></summary>
+        <div class='td-storage-sublist' style='padding:6px;border-top:1px solid var(--td-border);'>${regexHtml}</div>
+      </details>
+      <details class='td-attr-diff-box' open>
+        <summary class='td-attr-diff-head'><span>内置酒馆助手脚本 (${ext.scripts.length})</span></summary>
+        <div class='td-storage-sublist' style='padding:6px;border-top:1px solid var(--td-border);'>${scriptHtml}</div>
+      </details>`;
   }
 
   previewLayerEl.classList.add('is-open');
@@ -376,14 +448,15 @@ function renderCharDetailPreview(pc, previewLayerEl) {
           <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
         </div>
       </div>
-      <div class='td-modal-body ${tab === 'greetings' ? 'td-picker-body' : ''}' style='gap:8px;'>
-        <div class='td-source-tabs cols-3'>
-          <button type='button' class='td-source-tab ${tab === 'basic' ? 'active' : ''}' data-action='char-det-tab' data-tab='basic'>基础信息</button>
-          <button type='button' class='td-source-tab ${tab === 'core' ? 'active' : ''}' data-action='char-det-tab' data-tab='core'>核心设定</button>
+      <div class='td-cd-tabs-wrap'>
+        <div class='td-source-tabs'>
+          <button type='button' class='td-source-tab ${tab === 'basic' ? 'active' : ''}' data-action='char-det-tab' data-tab='basic'>基础</button>
+          <button type='button' class='td-source-tab ${tab === 'core' ? 'active' : ''}' data-action='char-det-tab' data-tab='core'>设定</button>
           <button type='button' class='td-source-tab ${tab === 'greetings' ? 'active' : ''}' data-action='char-det-tab' data-tab='greetings'>开场白 (${(d.firstMessages || []).length})</button>
+          <button type='button' class='td-source-tab ${tab === 'advanced' ? 'active' : ''}' data-action='char-det-tab' data-tab='advanced'>高级</button>
         </div>
-        ${bodyHtml}
       </div>
+      <div class='td-modal-body td-cd-scroll'>${bodyHtml}</div>
       <div class='td-modal-foot'>
         <button type='button' class='td-btn' data-action='close-preview'>取消</button>
         <button type='button' class='td-btn primary' data-action='char-save-detail'>${ICONS.save} 保存修改</button>
@@ -402,12 +475,16 @@ function syncDetailDraftFromDom(pc, previewLayerEl) {
   if (q('#td-cd-creator')) d.creator = q('#td-cd-creator').value;
   if (q('#td-cd-version')) d.version = q('#td-cd-version').value;
   if (q('#td-cd-worldbook')) d.worldbook = q('#td-cd-worldbook').value;
-  if (q('#td-cd-tags')) d.tagsText = q('#td-cd-tags').value;
   if (q('#td-cd-notes')) d.creatorNotes = q('#td-cd-notes').value;
   if (q('#td-cd-desc')) d.description = q('#td-cd-desc').value;
   if (q('#td-cd-personality')) d.personality = q('#td-cd-personality').value;
   if (q('#td-cd-scenario')) d.scenario = q('#td-cd-scenario').value;
   if (q('#td-cd-example')) d.mesExample = q('#td-cd-example').value;
+  if (q('#td-cd-sys-prompt')) d.systemPrompt = q('#td-cd-sys-prompt').value;
+  if (q('#td-cd-phi')) d.postHistoryInstructions = q('#td-cd-phi').value;
+  if (q('#td-cd-dp-depth')) d.depthPrompt.depth = Math.max(0, Number(q('#td-cd-dp-depth').value) || 0);
+  if (q('#td-cd-dp-role')) d.depthPrompt.role = q('#td-cd-dp-role').value || 'system';
+  if (q('#td-cd-dp-prompt')) d.depthPrompt.prompt = q('#td-cd-dp-prompt').value;
   previewLayerEl.querySelectorAll("textarea[data-role='char-fm-ta']").forEach((ta) => {
     const idx = Number(ta.getAttribute('data-idx'));
     if (!Number.isNaN(idx) && d.firstMessages) d.firstMessages[idx] = ta.value;
@@ -416,11 +493,18 @@ function syncDetailDraftFromDom(pc, previewLayerEl) {
 
 function renderCharChatsPreview(pc, previewLayerEl) {
   const chats = Array.isArray(pc.chats) ? pc.chats : [];
+  const q = (pc.query || '').trim().toLowerCase();
+  const visible = chats.filter((c) => {
+    if (!q) return true;
+    return String(c.file_name || c.name || '').toLowerCase().includes(q)
+      || String(c.mes || c.preview || '').toLowerCase().includes(q);
+  });
+
   const rowsHtml = pc.loading
     ? "<div class='td-group-empty'>正在读取历史对话列表...</div>"
-    : (chats.length === 0
-      ? "<div class='td-group-empty'>该角色卡暂无历史对话记录</div>"
-      : chats.map((c) => {
+    : (visible.length === 0
+      ? "<div class='td-group-empty'>暂无匹配的历史对话记录</div>"
+      : visible.map((c) => {
           const fname = String(c.file_name || c.name || '');
           const label = fname.replace(/\.jsonl$/i, '');
           const count = c.chat_items ?? c.message_count ?? '?';
@@ -447,7 +531,8 @@ function renderCharChatsPreview(pc, previewLayerEl) {
         <div class='td-modal-title'>${ICONS.messageSquare} 历史对话 · ${escapeHtml(pc.name)} (${chats.length})</div>
         <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
       </div>
-      <div class='td-modal-body td-picker-body'>
+      <div class='td-modal-body td-picker-body' style='gap:7px;'>
+        ${chats.length > 0 ? `<input class='td-input' id='td-char-chat-search' type='text' placeholder='搜索对话名称或最新内容...' value='${escapeHtml(pc.query || '')}' style='height:32px;font-size:12.5px;' />` : ''}
         <div class='td-picker-list td-scroll'>${rowsHtml}</div>
       </div>
       <div class='td-modal-foot'>
@@ -458,6 +543,140 @@ function renderCharChatsPreview(pc, previewLayerEl) {
 }
 
 export const charactersUiModule = {
+  renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'charAvatarPreview') {
+      const url = getAvatarFullUrl(sp.avatar);
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${escapeHtml(sp.name || sp.avatar)}</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='align-items:center;gap:10px;'>
+            <img src='${escapeHtml(url)}' alt='${escapeHtml(sp.name)}' style='max-width:100%;max-height:58vh;border-radius:12px;border:1px solid var(--td-border-strong);object-fit:contain;' />
+            <div style='font-size:11.5px;color:var(--td-text-muted);word-break:break-all;'>文件：${escapeHtml(sp.avatar)}</div>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'charCreate') {
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.plus} 新建或导入角色卡</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:10px;'>
+            <button type='button' class='td-btn primary' data-action='char-trigger-import' style='width:100%;min-height:38px;'>${ICONS.upload} 从本地导入角色卡 (.png / .json)</button>
+            <input type='file' id='td-char-import-input' accept='.png,.json,image/png,application/json' style='display:none;' />
+            <div style='border-top:1px dashed var(--td-border-strong);padding-top:10px;display:flex;flex-direction:column;gap:8px;'>
+              <div class='td-field'>
+                <label class='td-label'>新建空白角色卡名称</label>
+                <input class='td-input' id='td-char-new-name' type='text' placeholder='输入角色名称...' />
+              </div>
+              <div class='td-field'>
+                <label class='td-label'>初始标签（可选，逗号分隔）</label>
+                <input class='td-input' id='td-char-new-tags' type='text' placeholder='例如：奇幻, 原创' />
+              </div>
+              <button type='button' class='td-btn' data-action='char-create-submit' style='width:100%;'>${ICONS.plus} 创建并进入编辑</button>
+            </div>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'charTagManager') {
+      const tags = getAllTagsSummary(collectCharacters());
+      const rowsHtml = tags.length === 0
+        ? "<div class='td-group-empty'>当前没有任何角色卡标签</div>"
+        : tags.map(({ tag, count }) => `
+            <div class='td-storage-row' style='padding:7px 10px;'>
+              <div style='display:flex;align-items:center;gap:6px;flex:1;min-width:0;'>
+                <span class='td-mode-tag multi'>${escapeHtml(tag)}</span>
+                <span class='td-src-badge'>${count} 张</span>
+              </div>
+              <div style='display:flex;gap:4px;'>
+                <button type='button' class='td-btn xs' data-action='char-tm-filter' data-tag='${escapeHtml(tag)}'>筛选</button>
+                <button type='button' class='td-btn xs' data-action='char-tm-rename' data-tag='${escapeHtml(tag)}'>重命名</button>
+                <button type='button' class='td-btn xs danger' data-action='char-tm-del' data-tag='${escapeHtml(tag)}'>移除</button>
+              </div>
+            </div>`).join('');
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.sliders} 角色卡标签管理 (${tags.length})</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body td-picker-body'>
+            <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'charBatchTags') {
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>批量管理标签 (${sp.count} 张)</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:9px;'>
+            <div class='td-field'>
+              <label class='td-label'>添加标签（逗号分隔）</label>
+              <input class='td-input' id='td-char-bt-add' type='text' placeholder='留空则不添加' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>移除标签（逗号分隔）</label>
+              <input class='td-input' id='td-char-bt-rem' type='text' placeholder='留空则不移除' />
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='char-batch-tags-confirm'>应用</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'charBatchWb') {
+      const books = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
+      const opts = [
+        `<option value=''>（解除主世界书绑定）</option>`,
+        ...books.map((b) => `<option value='${escapeHtml(b)}'>${escapeHtml(b)}</option>`),
+      ].join('');
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>批量绑定主世界书 (${sp.count} 张)</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body'>
+            <div class='td-field'>
+              <label class='td-label'>选择目标世界书</label>
+              <select class='td-select' id='td-char-bwb-sel' style='flex:none;width:100%;height:36px;'>${opts}</select>
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='char-batch-wb-confirm'>应用</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    return false;
+  },
+
   renderModal(m, modalLayerEl) {
     if (m.type === 'characterManager') {
       renderCharacterListModal(m, modalLayerEl);
@@ -482,19 +701,154 @@ export const charactersUiModule = {
 
   handleClick(e, actionEl, action) {
     const previewLayerEl = uiCtx.getPreviewLayer();
+    const selectLayerEl = uiCtx.getSelectLayer();
 
     if (action === 'open-character-manager') {
       withBtnLoading(actionEl, () => {
-        state.modal = { type: 'characterManager', query: '', filter: 'all', tagFilter: '', sortMode: 'default' };
+        state.modal = {
+          type: 'characterManager',
+          query: '',
+          filter: 'all',
+          tagFilter: '',
+          sortMode: 'default',
+          viewMode: 'list',
+          batchMode: false,
+          selectedAvatars: new Set(),
+        };
         uiCtx.renderModal();
       }, '加载中...');
+      return true;
+    }
+
+    if (action === 'char-preview-avatar') {
+      e.stopPropagation();
+      state.selectPopup = {
+        type: 'charAvatarPreview',
+        avatar: actionEl.getAttribute('data-avatar') || '',
+        name: actionEl.getAttribute('data-name') || '',
+      };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+
+    if (action === 'char-trigger-import') {
+      selectLayerEl?.querySelector('#td-char-import-input')?.click();
+      return true;
+    }
+
+    if (action === 'char-create-submit' && state.selectPopup?.type === 'charCreate') {
+      const name = String(selectLayerEl?.querySelector('#td-char-new-name')?.value || '').trim();
+      const tags = parseTagsStr(selectLayerEl?.querySelector('#td-char-new-tags')?.value || '');
+      if (!name) { notify('warning', '请输入新角色卡名称'); return true; }
+      if (!hasTH('createCharacter')) { notify('warning', '当前环境不支持 createCharacter 接口'); return true; }
+      withBtnLoading(actionEl, async () => {
+        const ok = await callTH('createCharacter', name, { description: '', first_messages: [''] });
+        if (!ok) throw new Error('创建失败，可能已存在同名角色卡');
+        await syncAllCharsAndCatalogs();
+        const created = collectCharacters().find((c) => c.name === name);
+        if (created && tags.length > 0) {
+          await mergeCharAttributes({ avatar: created.avatar, tags });
+          await syncAllCharsAndCatalogs();
+        }
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        notify('success', `已创建角色卡「${name}」`);
+      }, '创建中...').catch((err) => { logError('新建角色卡失败', err); notify('error', err.message || String(err)); });
+      return true;
+    }
+
+    if (state.selectPopup?.type === 'charTagManager') {
+      if (action === 'char-tm-filter') {
+        if (state.modal?.type === 'characterManager') {
+          state.modal.tagFilter = actionEl.getAttribute('data-tag') || '';
+        }
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'char-tm-rename') {
+        const oldTag = actionEl.getAttribute('data-tag') || '';
+        openPrompt({
+          title: `重命名标签 · ${oldTag}`,
+          placeholder: '输入新标签名',
+          defaultValue: oldTag,
+          confirmText: '应用',
+          onConfirm: (raw) => {
+            const next = String(raw || '').trim();
+            if (!next || next === oldTag) return;
+            renameTagAcrossAll(collectCharacters(), oldTag, next)
+              .then(syncAllCharsAndCatalogs)
+              .then(() => {
+                if (state.modal?.type === 'characterManager' && state.modal.tagFilter === oldTag) state.modal.tagFilter = next;
+                uiCtx.renderSelectPopup();
+                uiCtx.renderModal();
+                notify('success', `已将标签「${oldTag}」重命名为「${next}」`);
+              })
+              .catch((err) => { logError('重命名标签失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+        return true;
+      }
+      if (action === 'char-tm-del') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        openConfirm({
+          title: `移除标签 · ${tag}`,
+          message: `确定要从所有角色卡中移除标签「${tag}」吗？`,
+          confirmText: '确认移除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            deleteTagAcrossAll(collectCharacters(), tag)
+              .then(syncAllCharsAndCatalogs)
+              .then(() => {
+                if (state.modal?.type === 'characterManager' && state.modal.tagFilter === tag) state.modal.tagFilter = '';
+                uiCtx.renderSelectPopup();
+                uiCtx.renderModal();
+                notify('info', `已移除标签「${tag}」`);
+              })
+              .catch((err) => { logError('移除标签失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+        return true;
+      }
+    }
+
+    if (action === 'char-batch-tags-confirm' && state.selectPopup?.type === 'charBatchTags' && state.modal?.type === 'characterManager') {
+      const addTags = parseTagsStr(selectLayerEl?.querySelector('#td-char-bt-add')?.value || '');
+      const remTags = parseTagsStr(selectLayerEl?.querySelector('#td-char-bt-rem')?.value || '');
+      const targets = collectCharacters().filter((c) => state.modal.selectedAvatars.has(c.avatar));
+      withBtnLoading(actionEl, () => batchUpdateTags(targets, addTags, remTags)
+        .then(syncAllCharsAndCatalogs)
+        .then((cnt) => {
+          state.selectPopup = null;
+          uiCtx.renderSelectPopup();
+          uiCtx.renderModal();
+          notify('success', `已更新 ${cnt} 张角色卡的标签`);
+        })
+        .catch((err) => { logError('批量更新标签失败', err); notify('error', err.message || String(err)); }), '应用中...');
+      return true;
+    }
+
+    if (action === 'char-batch-wb-confirm' && state.selectPopup?.type === 'charBatchWb' && state.modal?.type === 'characterManager') {
+      const book = selectLayerEl?.querySelector('#td-char-bwb-sel')?.value || '';
+      const targets = collectCharacters().filter((c) => state.modal.selectedAvatars.has(c.avatar));
+      withBtnLoading(actionEl, () => batchBindWorldbook(targets, book)
+        .then(syncAllCharsAndCatalogs)
+        .then((cnt) => {
+          state.selectPopup = null;
+          uiCtx.renderSelectPopup();
+          uiCtx.renderModal();
+          notify('success', book ? `已为 ${cnt} 张角色卡绑定世界书「${book}」` : `已解绑 ${cnt} 张角色卡的主世界书`);
+        })
+        .catch((err) => { logError('批量绑定世界书失败', err); notify('error', err.message || String(err)); }), '应用中...');
       return true;
     }
 
     if (state.modal?.type === 'characterManager') {
       const m = state.modal;
       if (action === 'char-refresh') {
-        withBtnLoading(actionEl, () => refreshHostCharacters().then(() => {
+        withBtnLoading(actionEl, () => syncAllCharsAndCatalogs().then(() => {
           uiCtx.renderModal();
           notify('success', '角色卡列表已刷新');
         }).catch((err) => { logError('刷新角色卡列表失败', err); notify('error', err.message || String(err)); }));
@@ -503,34 +857,79 @@ export const charactersUiModule = {
       if (action === 'char-clear-search') { m.query = ''; uiCtx.renderModal(); return true; }
       if (action === 'char-set-filter') { m.filter = actionEl.getAttribute('data-filter') || 'all'; uiCtx.renderModal(); return true; }
       if (action === 'char-set-tag') { m.tagFilter = actionEl.getAttribute('data-tag') || ''; uiCtx.renderModal(); return true; }
-      if (action === 'char-open-create') {
-        openPrompt({
-          title: '新建角色卡',
-          placeholder: '请输入新角色卡名称',
-          defaultValue: '',
-          confirmText: '创建',
-          onConfirm: (rawName) => {
-            const name = String(rawName || '').trim();
-            if (!name) return;
-            if (!hasTH('createCharacter')) { notify('warning', '当前环境不支持 createCharacter 接口'); return; }
-            callTH('createCharacter', name, { description: '', first_messages: [''] })
-              .then((ok) => {
-                if (!ok) throw new Error('创建失败，可能已存在同名角色卡');
-                return refreshHostCharacters();
-              })
-              .then(() => { uiCtx.renderModal(); notify('success', `已创建角色卡「${name}」`); })
-              .catch((err) => { logError('新建角色卡失败', err); notify('error', err.message || String(err)); });
-          },
+      if (action === 'char-toggle-view') { m.viewMode = m.viewMode === 'grid' ? 'list' : 'grid'; uiCtx.renderModal(); return true; }
+      if (action === 'char-open-tag-mgr') { state.selectPopup = { type: 'charTagManager' }; uiCtx.renderSelectPopup(); return true; }
+      if (action === 'char-open-create') { state.selectPopup = { type: 'charCreate' }; uiCtx.renderSelectPopup(); return true; }
+      if (action === 'char-toggle-batch') {
+        m.batchMode = !m.batchMode;
+        if (!m.batchMode) m.selectedAvatars.clear();
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'char-batch-check' || action === 'char-batch-check-tile') {
+        e.stopPropagation();
+        const av = actionEl.getAttribute('data-avatar') || '';
+        if (!av) return true;
+        if (m.selectedAvatars.has(av)) m.selectedAvatars.delete(av);
+        else m.selectedAvatars.add(av);
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'char-batch-all') {
+        (m._lastVisibleAvatars || []).forEach((av) => m.selectedAvatars.add(av));
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'char-batch-none') { m.selectedAvatars.clear(); uiCtx.renderModal(); return true; }
+      if (action === 'char-batch-fav') {
+        const val = actionEl.getAttribute('data-val') === '1';
+        const targets = collectCharacters().filter((c) => m.selectedAvatars.has(c.avatar));
+        withBtnLoading(actionEl, () => batchToggleFav(targets, val)
+          .then(syncAllCharsAndCatalogs)
+          .then((cnt) => { uiCtx.renderModal(); notify('success', `已${val ? '收藏' : '取消收藏'} ${cnt} 张角色卡`); })
+          .catch((err) => { logError('批量收藏操作失败', err); notify('error', err.message || String(err)); }));
+        return true;
+      }
+      if (action === 'char-batch-tags') { state.selectPopup = { type: 'charBatchTags', count: m.selectedAvatars.size }; uiCtx.renderSelectPopup(); return true; }
+      if (action === 'char-batch-wb') { state.selectPopup = { type: 'charBatchWb', count: m.selectedAvatars.size }; uiCtx.renderSelectPopup(); return true; }
+      if (action === 'char-batch-export') {
+        const targets = collectCharacters().filter((c) => m.selectedAvatars.has(c.avatar));
+        withBtnLoading(actionEl, () => exportCharactersBundle(targets)
+          .then(() => notify('success', `已打包导出 ${targets.length} 张角色卡`))
+          .catch((err) => { logError('打包导出角色卡失败', err); notify('error', err.message || String(err)); }), '打包中...');
+        return true;
+      }
+      if (action === 'char-batch-del') {
+        const targets = collectCharacters().filter((c) => m.selectedAvatars.has(c.avatar));
+        if (targets.length === 0) return true;
+        const doBatchDel = (delChats) => {
+          withBtnLoading(actionEl, async () => {
+            for (const c of targets) await callTH('deleteCharacter', c.avatar, { delete_chats: delChats });
+            m.selectedAvatars.clear();
+            m.batchMode = false;
+            await syncAllCharsAndCatalogs();
+            uiCtx.renderModal();
+            notify('info', `已删除 ${targets.length} 张角色卡`);
+          }, '删除中...').catch((err) => { logError('批量删除角色卡失败', err); notify('error', err.message || String(err)); });
+        };
+        openConfirm({
+          title: `批量删除角色卡 (${targets.length} 张)`,
+          message: `确定要删除选中的 ${targets.length} 张角色卡吗？此操作不可撤销。`,
+          confirmText: '仅删卡片',
+          confirmClass: 'warn',
+          extraButton: { text: '连同聊天删除', className: 'danger', onClick: () => doBatchDel(true) },
+          onConfirm: () => doBatchDel(false),
         });
         return true;
       }
       if (action === 'char-toggle-fav') {
+        e.stopPropagation();
         const avatar = actionEl.getAttribute('data-avatar') || '';
         const item = collectCharacters().find((c) => c.avatar === avatar);
         if (!item) return true;
         const nextFav = !item.fav;
         withBtnLoading(actionEl, () => mergeCharAttributes({ avatar, fav: String(nextFav) })
-          .then(() => refreshHostCharacters())
+          .then(syncAllCharsAndCatalogs)
           .then(() => {
             uiCtx.renderModal();
             notify('success', nextFav ? `已收藏「${item.name}」` : `已取消收藏「${item.name}」`);
@@ -560,16 +959,22 @@ export const charactersUiModule = {
           }
           const raw = item.raw || {};
           const v2 = raw.data || {};
+          const dp = v2.extensions?.depth_prompt || {};
           const firstMessages = Array.isArray(thChar?.first_messages) && thChar.first_messages.length > 0
             ? thChar.first_messages.slice()
             : [String(raw.first_mes || v2.first_mes || ''), ...(Array.isArray(v2.alternate_greetings) ? v2.alternate_greetings.map(String) : [])];
           if (firstMessages.length === 0) firstMessages.push('');
+          const extOverview = await loadCharacterExtensionOverview(avatar);
 
           state.previewKey = null;
           state.snapshotDetailId = null;
           state.previewCtx = {
             type: 'charDetail',
             avatar,
+            thumbUrl: item.thumbUrl,
+            pendingAvatarBlob: null,
+            pendingAvatarUrl: '',
+            extOverview,
             tab: 'basic',
             draft: {
               name: item.name,
@@ -577,12 +982,19 @@ export const charactersUiModule = {
               creator: thChar?.creator ?? item.creator,
               version: thChar?.version ?? item.version,
               worldbook: thChar?.worldbook ?? item.worldbook,
-              tagsText: item.tags.join(', '),
+              tags: item.tags.slice(),
               creatorNotes: thChar?.creator_notes ?? item.creatorNotes,
               description: thChar?.description ?? item.desc,
-              personality: String(raw.personality || v2.personality || ''),
-              scenario: String(raw.scenario || v2.scenario || ''),
-              mesExample: String(raw.mes_example || v2.mes_example || ''),
+              personality: item.personality,
+              scenario: item.scenario,
+              mesExample: item.mesExample,
+              systemPrompt: String(v2.system_prompt || ''),
+              postHistoryInstructions: String(v2.post_history_instructions || ''),
+              depthPrompt: {
+                depth: Number(dp.depth ?? 4),
+                role: String(dp.role || 'system'),
+                prompt: String(dp.prompt || ''),
+              },
               firstMessages,
             },
           };
@@ -596,7 +1008,7 @@ export const charactersUiModule = {
         if (!item) return true;
         state.previewKey = null;
         state.snapshotDetailId = null;
-        state.previewCtx = { type: 'charChats', avatar, name: item.name, loading: true, chats: [] };
+        state.previewCtx = { type: 'charChats', avatar, name: item.name, query: '', loading: true, chats: [] };
         uiCtx.renderPreviewModal();
         if (hasTH('getChatHistoryBrief')) {
           callTH('getChatHistoryBrief', avatar, true)
@@ -644,7 +1056,7 @@ export const charactersUiModule = {
                 first_messages: Array.isArray(src?.first_messages) ? src.first_messages.slice() : [String(item.raw?.first_mes || '')],
                 extensions: src?.extensions ? JSON.parse(JSON.stringify(src.extensions)) : undefined,
               });
-              await refreshHostCharacters();
+              await syncAllCharsAndCatalogs();
               uiCtx.renderModal();
               notify('success', `已复制角色卡「${newName}」`);
             }).catch((err) => { logError('复制角色卡失败', err); notify('error', err.message || String(err)); });
@@ -656,13 +1068,9 @@ export const charactersUiModule = {
         const avatar = actionEl.getAttribute('data-avatar') || '';
         const item = collectCharacters().find((c) => c.avatar === avatar);
         if (!item) return true;
-        withBtnLoading(actionEl, async () => {
-          const thChar = hasTH('getCharacter') ? await callTH('getCharacter', avatar).catch(() => null) : null;
-          const cardObj = buildV2ExportCard(item, thChar);
-          const safe = item.name.replace(/[\\/:*?"<>|]/g, '_');
-          downloadJsonFile(cardObj, `${safe}.json`);
-          notify('success', `已导出角色卡「${item.name}」`);
-        }).catch((err) => { logError('导出角色卡失败', err); notify('error', err.message || String(err)); });
+        withBtnLoading(actionEl, () => exportSingleCharacter(item)
+          .then(() => notify('success', `已导出角色卡「${item.name}」`))
+          .catch((err) => { logError('导出角色卡失败', err); notify('error', err.message || String(err)); }));
         return true;
       }
       if (action === 'char-del') {
@@ -678,14 +1086,14 @@ export const charactersUiModule = {
             className: 'danger',
             onClick: () => {
               callTH('deleteCharacter', avatar, { delete_chats: true })
-                .then(() => refreshHostCharacters())
+                .then(syncAllCharsAndCatalogs)
                 .then(() => { uiCtx.renderModal(); notify('info', `已删除角色卡「${name}」及聊天记录`); })
                 .catch((err) => { logError('删除角色卡失败', err); notify('error', err.message || String(err)); });
             },
           },
           onConfirm: () => {
             callTH('deleteCharacter', avatar, { delete_chats: false })
-              .then(() => refreshHostCharacters())
+              .then(syncAllCharsAndCatalogs)
               .then(() => { uiCtx.renderModal(); notify('info', `已删除角色卡「${name}」`); })
               .catch((err) => { logError('删除角色卡失败', err); notify('error', err.message || String(err)); });
           },
@@ -701,15 +1109,10 @@ export const charactersUiModule = {
       const st = getST();
       withBtnLoading(actionEl, async () => {
         const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
-        if (avatar && avatar !== curAvatar) {
-          await openCharByAvatar(avatar);
-        }
+        if (avatar && avatar !== curAvatar) await openCharByAvatar(avatar);
         const chatName = fname.replace(/\.jsonl$/i, '');
-        if (typeof st?.openCharacterChat === 'function') {
-          await st.openCharacterChat(chatName);
-        } else {
-          throw new Error('当前酒馆版本不支持 openCharacterChat 接口');
-        }
+        if (typeof st?.openCharacterChat === 'function') await st.openCharacterChat(chatName);
+        else throw new Error('当前酒馆版本不支持 openCharacterChat 接口');
         state.previewCtx = null;
         uiCtx.setPanelOpen(false, true);
         notify('success', `已打开对话：${chatName}`);
@@ -719,9 +1122,36 @@ export const charactersUiModule = {
 
     if (state.previewCtx?.type === 'charDetail') {
       const pc = state.previewCtx;
+      if (action === 'char-trigger-avatar') {
+        previewLayerEl?.querySelector('#td-cd-avatar-input')?.click();
+        return true;
+      }
       if (action === 'char-det-tab') {
         syncDetailDraftFromDom(pc, previewLayerEl);
         pc.tab = actionEl.getAttribute('data-tab') || 'basic';
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'char-det-add-tag') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        const inp = previewLayerEl?.querySelector('#td-cd-tag-add-input');
+        const added = parseTagsStr(inp?.value || '');
+        if (added.length === 0) return true;
+        pc.draft.tags = Array.from(new Set([...(pc.draft.tags || []), ...added]));
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'char-det-pick-sug-tag') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        const t = actionEl.getAttribute('data-tag') || '';
+        if (t && !pc.draft.tags.includes(t)) pc.draft.tags.push(t);
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'char-det-del-tag') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        const t = actionEl.getAttribute('data-tag') || '';
+        pc.draft.tags = (pc.draft.tags || []).filter((x) => x !== t);
         uiCtx.renderPreviewModal();
         return true;
       }
@@ -737,6 +1167,17 @@ export const charactersUiModule = {
         if (pc.draft.firstMessages.length > 1 && idx >= 0 && idx < pc.draft.firstMessages.length) {
           pc.draft.firstMessages.splice(idx, 1);
           uiCtx.renderPreviewModal();
+        }
+        return true;
+      }
+      if (action === 'char-fm-set-default') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        if (idx > 0 && idx < pc.draft.firstMessages.length) {
+          const [picked] = pc.draft.firstMessages.splice(idx, 1);
+          pc.draft.firstMessages.unshift(picked);
+          uiCtx.renderPreviewModal();
+          notify('info', '已设为默认开场白（记得点击「保存修改」）');
         }
         return true;
       }
@@ -763,7 +1204,6 @@ export const charactersUiModule = {
         const d = pc.draft;
         const cleanName = String(d.name || '').trim();
         if (!cleanName) { notify('warning', '角色名称不能为空'); return true; }
-        const tags = parseTagsStr(d.tagsText);
 
         withBtnLoading(actionEl, async () => {
           if (hasTH('updateCharacterWith')) {
@@ -774,6 +1214,7 @@ export const charactersUiModule = {
               ch.worldbook = d.worldbook ? String(d.worldbook) : null;
               ch.description = String(d.description || '');
               ch.first_messages = Array.isArray(d.firstMessages) && d.firstMessages.length > 0 ? d.firstMessages.slice() : [''];
+              if (pc.pendingAvatarBlob) ch.avatar = pc.pendingAvatarBlob;
               return ch;
             });
           }
@@ -784,9 +1225,23 @@ export const charactersUiModule = {
             personality: String(d.personality || ''),
             scenario: String(d.scenario || ''),
             mes_example: String(d.mesExample || ''),
-            tags,
+            tags: Array.isArray(d.tags) ? d.tags.slice() : [],
+            data: {
+              system_prompt: String(d.systemPrompt || ''),
+              post_history_instructions: String(d.postHistoryInstructions || ''),
+              extensions: {
+                depth_prompt: {
+                  depth: Math.max(0, Number(d.depthPrompt?.depth) || 0),
+                  role: d.depthPrompt?.role || 'system',
+                  prompt: String(d.depthPrompt?.prompt || ''),
+                },
+              },
+            },
           });
-          await refreshHostCharacters();
+          if (pc.pendingAvatarUrl) {
+            try { URL.revokeObjectURL(pc.pendingAvatarUrl); } catch (err) {}
+          }
+          await syncAllCharsAndCatalogs();
           state.previewCtx = null;
           uiCtx.renderPreviewModal();
           uiCtx.renderModal();
@@ -807,6 +1262,11 @@ export const charactersUiModule = {
       scheduleCharRender();
       return true;
     }
+    if (target.id === 'td-char-chat-search' && state.previewCtx?.type === 'charChats') {
+      state.previewCtx.query = target.value;
+      uiCtx.renderPreviewModal();
+      return true;
+    }
     return false;
   },
 
@@ -816,6 +1276,36 @@ export const charactersUiModule = {
     if (target.id === 'td-char-sort' && state.modal?.type === 'characterManager') {
       state.modal.sortMode = target.value || 'default';
       uiCtx.renderModal();
+      return true;
+    }
+    if (target.id === 'td-char-import-input') {
+      const file = target.files?.[0];
+      target.value = '';
+      if (!file) return true;
+      importCharacterFile(file)
+        .then(syncAllCharsAndCatalogs)
+        .then(() => {
+          state.selectPopup = null;
+          uiCtx.renderSelectPopup();
+          uiCtx.renderModal();
+          notify('success', `已导入角色卡「${file.name}」`);
+        })
+        .catch((err) => { logError('导入角色卡失败', err); notify('error', err.message || String(err)); });
+      return true;
+    }
+    if (target.id === 'td-cd-avatar-input' && state.previewCtx?.type === 'charDetail') {
+      const file = target.files?.[0];
+      target.value = '';
+      if (!file) return true;
+      const pc = state.previewCtx;
+      if (pc.pendingAvatarUrl) {
+        try { URL.revokeObjectURL(pc.pendingAvatarUrl); } catch (err) {}
+      }
+      pc.pendingAvatarBlob = file;
+      pc.pendingAvatarUrl = URL.createObjectURL(file);
+      syncDetailDraftFromDom(pc, uiCtx.getPreviewLayer());
+      uiCtx.renderPreviewModal();
+      notify('info', '已选择新头像，点击「保存修改」生效');
       return true;
     }
     return false;
