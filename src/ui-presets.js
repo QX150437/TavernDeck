@@ -9,14 +9,14 @@ import {
   getPresetRegexes, savePresetRegexes, buildDefaultPresetRegex,
 } from './preset-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, withBtnLoading, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents, setEditorSearchQuery } from './ui-editor-search.js';
 import {
   makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft,
-  saveDetailEditDraft, getDetailEditDraftsByKind, getDetailEditDraft, clearDetailEditDraft,
+  scheduleDetailEditDraftSave, getDetailEditDraftsByKind, getDetailEditDraft, clearDetailEditDraft,
 } from './edit-draft.js';
 import { createAiEditPreviewCtx } from './ui-ai-assistant.js';
 import {
@@ -41,7 +41,7 @@ function syncPresetDetailDirty(m) {
     m.dirty = dataChanged || regexChanged;
   }
   if (m.dirty) {
-    saveDetailEditDraft('preset', m.presetName, { data: m.data, regexes: m.regexes });
+    scheduleDetailEditDraftSave('preset', m.presetName, { data: m.data, regexes: m.regexes });
   }
   return !!m.dirty;
 }
@@ -847,7 +847,14 @@ export const presetsUiModule = {
       if (prevName && prevName !== nextPreset && hasUnsavedPresetChanges(prevName)) {
         let diffDetails = [];
         try {
-          diffDetails = describePresetChanges(getPresetDetail(prevName), getPresetDetail('in_use')).lines;
+          const prevDetail = getPresetDetail(prevName);
+          const inUseDetail = getPresetDetail('in_use');
+          diffDetails = describePresetChanges(
+            prevDetail,
+            inUseDetail,
+            getPresetRegexes(prevName, prevDetail),
+            getPresetRegexes('in_use', inUseDetail),
+          ).lines;
         } catch (err) {}
         openConfirm({
           title: '检测到未保存的预设修改',
@@ -875,7 +882,14 @@ export const presetsUiModule = {
       const name = actionEl.getAttribute('data-name');
       let diffRes = { hasChanges: false, count: 0, lines: [] };
       try {
-        diffRes = describePresetChanges(getPresetDetail(name), getPresetDetail('in_use'));
+        const savedDetail = getPresetDetail(name);
+        const inUseDetail = getPresetDetail('in_use');
+        diffRes = describePresetChanges(
+          savedDetail,
+          inUseDetail,
+          getPresetRegexes(name, savedDetail),
+          getPresetRegexes('in_use', inUseDetail),
+        );
       } catch (err) {}
       openConfirm({
         title: `保存实时修改确认 · ${name}`,
@@ -896,19 +910,47 @@ export const presetsUiModule = {
       return true;
     }
     if (action === 'pm-save-inuse-as') {
-      const name = window.prompt('将当前实时预设另存为：', `${state.presetName || '预设'}-副本`); if (!name || !name.trim()) return true;
-      createNewPresetSafe(name.trim(), 'in_use').then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('另存预设失败', err); notify('error', err.message || String(err)); });
+      openPrompt({
+        title: '另存实时预设',
+        placeholder: '请输入新预设名称',
+        defaultValue: `${state.presetName || '预设'}-副本`,
+        confirmText: '保存',
+        onConfirm: (rawName) => {
+          const name = (rawName || '').trim();
+          if (!name) return;
+          createNewPresetSafe(name, 'in_use').then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('另存预设失败', err); notify('error', err.message || String(err)); });
+        },
+      });
       return true;
     }
     if (action === 'pm-duplicate') {
-      const src = actionEl.getAttribute('data-name'); const name = window.prompt(`复制预设「${src}」为：`, `${src}-副本`); if (!name || !name.trim()) return true;
-      withBtnLoading(actionEl, () => createNewPresetSafe(name.trim(), src).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制预设失败', err); notify('error', err.message || String(err)); }));
+      const src = actionEl.getAttribute('data-name');
+      openPrompt({
+        title: `复制预设 · ${src}`,
+        placeholder: '请输入副本预设名称',
+        defaultValue: `${src}-副本`,
+        confirmText: '复制',
+        onConfirm: (rawName) => {
+          const name = (rawName || '').trim();
+          if (!name) return;
+          withBtnLoading(actionEl, () => createNewPresetSafe(name, src).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制预设失败', err); notify('error', err.message || String(err)); }));
+        },
+      });
       return true;
     }
     if (action === 'pm-rename') {
-      const oldName = actionEl.getAttribute('data-name'); const newName = window.prompt(`重命名预设「${oldName}」为：`, oldName);
-      if (!newName || !newName.trim() || newName.trim() === oldName) return true;
-      withBtnLoading(actionEl, () => renameSavedPresetSafe(oldName, newName.trim()).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名预设失败', err); notify('error', err.message || String(err)); }));
+      const oldName = actionEl.getAttribute('data-name');
+      openPrompt({
+        title: `重命名预设 · ${oldName}`,
+        placeholder: '请输入新预设名称',
+        defaultValue: oldName,
+        confirmText: '重命名',
+        onConfirm: (rawName) => {
+          const newName = (rawName || '').trim();
+          if (!newName || newName === oldName) return;
+          withBtnLoading(actionEl, () => renameSavedPresetSafe(oldName, newName).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名预设失败', err); notify('error', err.message || String(err)); }));
+        },
+      });
       return true;
     }
     if (action === 'pm-export') {

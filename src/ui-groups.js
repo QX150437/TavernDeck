@@ -14,7 +14,7 @@ import {
   toggleEntryInGroup, toggleMultiGroupAll, saveEditedEntry,
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
-import { getPresetDetail } from './preset-manager.js';
+import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
 import { ICONS, uiCtx, openConfirm, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
@@ -821,7 +821,14 @@ export const groupsUiModule = {
       if (hasUnsavedPresetChanges(prevName)) {
         let diffDetails = [];
         try {
-          diffDetails = describePresetChanges(getPresetDetail(prevName), getPresetDetail('in_use')).lines;
+          const prevDetail = getPresetDetail(prevName);
+          const inUseDetail = getPresetDetail('in_use');
+          diffDetails = describePresetChanges(
+            prevDetail,
+            inUseDetail,
+            getPresetRegexes(prevName, prevDetail),
+            getPresetRegexes('in_use', inUseDetail),
+          ).lines;
         } catch (err) {}
         openConfirm({
           title: '检测到未保存的预设修改',

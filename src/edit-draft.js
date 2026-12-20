@@ -4,6 +4,7 @@ import { state, serializeRegExpDeep, reviveRegExpDeep } from './store.js';
 export const EDIT_DRAFTS_STORAGE_KEY = 'TavernDeck_editDrafts_v1';
 
 let editDraftTimer = null;
+const detailDraftTimers = new Map();
 
 function readAllEditDrafts() {
   try {
@@ -115,9 +116,26 @@ export function getDetailEditDraft(kind, name) {
   return raw;
 }
 
+export function scheduleDetailEditDraftSave(kind, name, payload, delayMs = 600) {
+  if (!kind || !name || !payload) return;
+  const dKey = `${kind}::${name}`;
+  const prev = detailDraftTimers.get(dKey);
+  if (prev) clearTimeout(prev);
+  const timer = setTimeout(() => {
+    detailDraftTimers.delete(dKey);
+    saveDetailEditDraft(kind, name, payload);
+  }, delayMs);
+  detailDraftTimers.set(dKey, timer);
+}
+
 export function clearDetailEditDraft(kind, name) {
   if (!kind || !name) return;
   const dKey = `${kind}::${name}`;
+  const prev = detailDraftTimers.get(dKey);
+  if (prev) {
+    clearTimeout(prev);
+    detailDraftTimers.delete(dKey);
+  }
   const doc = readAllEditDrafts();
   if (Object.prototype.hasOwnProperty.call(doc.details, dKey)) {
     delete doc.details[dKey];

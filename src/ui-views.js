@@ -27,13 +27,23 @@ export function renderConfirmModal() {
   const detailsHtml = detailsArr.length > 0
     ? `<div class='td-confirm-details td-scroll'>${detailsArr.map((line) => `<div class='td-confirm-detail-line'>• ${escapeHtml(line)}</div>`).join('')}</div>`
     : '';
+  const inputHtml = c.input
+    ? `<input class='td-input' id='td-confirm-input' type='text' placeholder='${escapeHtml(c.input.placeholder || '')}' value='${escapeHtml(c.input.defaultValue || '')}' style='height:36px;font-size:13.5px;' />`
+    : '';
   confirmLayerEl.innerHTML = `
     <div class='td-modal ${detailsArr.length > 0 ? '' : 'td-modal-sm'}'>
       <div class='td-modal-head'><div class='td-modal-title'>${escapeHtml(c.title || '确认操作')}</div><button class='td-icon-btn' data-action='confirm-cancel'>${ICONS.close}</button></div>
-      <div class='td-modal-body'><div style='font-size:14px;color:var(--td-text);line-height:1.6;white-space:pre-line;'>${escapeHtml(c.message || '确定要执行此操作吗？')}</div>${detailsHtml}</div>
+      <div class='td-modal-body'>${c.message || !c.input ? `<div style='font-size:14px;color:var(--td-text);line-height:1.6;white-space:pre-line;'>${escapeHtml(c.message || '确定要执行此操作吗？')}</div>` : ''}${inputHtml}${detailsHtml}</div>
       <div class='td-modal-foot'><button class='td-btn' data-action='confirm-cancel'>取消</button>${extraHtml}${extrasHtml}<button class='td-btn ${escapeHtml(c.confirmClass || 'danger')}' data-action='confirm-ok'>${escapeHtml(c.confirmText || '确认')}</button></div>
     </div>`;
   uiCtx.syncOverlayBounds();
+  if (c.input) {
+    const inp = confirmLayerEl.querySelector('#td-confirm-input');
+    if (inp) {
+      inp.focus();
+      try { inp.select(); } catch (e) {}
+    }
+  }
 }
 
 export function renderModal() {

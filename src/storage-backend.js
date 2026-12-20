@@ -388,6 +388,10 @@ const pendingBackendLogs = [];
 let backendLogFlushTimer = null;
 let backendLogTaskChain = Promise.resolve();
 
+export function isBackendStorageAvailable() {
+  return (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore();
+}
+
 export function getPendingBackendLogCount() {
   return pendingBackendLogs.length;
 }

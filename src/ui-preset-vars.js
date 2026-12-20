@@ -3,6 +3,16 @@ import { state, saveStore } from './store.js';
 import { buildNewPromptEntry } from './preset-manager.js';
 import { ICONS, uiCtx } from './ui-common.js';
 
+let pvSearchTimer = null;
+
+function schedulePvPreviewRender() {
+  if (pvSearchTimer) clearTimeout(pvSearchTimer);
+  pvSearchTimer = setTimeout(() => {
+    pvSearchTimer = null;
+    uiCtx.renderPreviewModal();
+  }, 120);
+}
+
 function getPresetVarIgnoreKey() {
   if (state.modal?.type !== 'presetDetail') return '';
   return state.modal.presetName === 'in_use'
@@ -1030,7 +1040,7 @@ export const presetVarsUiModule = {
     if (state.previewCtx?.type !== 'pmVarCheck') return false;
     if (e.target?.id === 'td-pv-search') {
       state.previewCtx.query = e.target.value;
-      uiCtx.renderPreviewModal();
+      schedulePvPreviewRender();
       return true;
     }
     return false;

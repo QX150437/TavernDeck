@@ -9,17 +9,27 @@ import {
   renderCollapsibleAiApiBoxHtml, saveSharedAiApiFieldsFromPreview,
   syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
+import {
+  ICONS, uiCtx, withBtnLoading, editHistory, readPreviewSnapshot,
+  updatePreviewHistoryButtons, pushEditSnapshot,
+} from './ui-common.js';
+import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
+
+let mvuSearchTimer = null;
+
+function scheduleMvuRender(renderFn) {
+  if (mvuSearchTimer) clearTimeout(mvuSearchTimer);
+  mvuSearchTimer = setTimeout(() => {
+    mvuSearchTimer = null;
+    renderFn();
+  }, 120);
+}
 
 function getMvuAiRunLabel(ai) {
   if (!ai?.loading) return '调用 AI 生成更新';
   const sec = Math.max(0, Math.floor((Date.now() - (ai.startedAt || Date.now())) / 1000));
   return `停止生成 (${sec}s)`;
 }
-import {
-  ICONS, uiCtx, withBtnLoading, editHistory, readPreviewSnapshot,
-  updatePreviewHistoryButtons, pushEditSnapshot,
-} from './ui-common.js';
-import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
 
 const STAR_OUTLINE_SVG = "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/></svg>";
 const STAR_FILLED_SVG = "<svg viewBox='0 0 24 24' fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/></svg>";
@@ -1275,7 +1285,7 @@ export const mvuUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id || '';
-    if (id === 'td-mvu-search' && state.modal?.type === 'mvuViewer') { state.modal.query = target.value; uiCtx.renderModal(); return true; }
+    if (id === 'td-mvu-search' && state.modal?.type === 'mvuViewer') { state.modal.query = target.value; scheduleMvuRender(uiCtx.renderModal); return true; }
     if (id === 'td-mvu-ai-reply' && state.previewCtx?.type === 'mvuAiUpdate') {
       const ai = state.previewCtx;
       const val = target.value;
@@ -1301,7 +1311,7 @@ export const mvuUiModule = {
       return true;
     }
     if (id === 'td-mvu-ai-instruction' && state.previewCtx?.type === 'mvuAiUpdate') { state.previewCtx.instruction = target.value; return true; }
-    if (id === 'td-mvu-rule-search' && state.previewCtx?.type === 'mvuAiUpdate') { state.previewCtx.ruleSearch = target.value; uiCtx.renderPreviewModal(); return true; }
+    if (id === 'td-mvu-rule-search' && state.previewCtx?.type === 'mvuAiUpdate') { state.previewCtx.ruleSearch = target.value; scheduleMvuRender(uiCtx.renderPreviewModal); return true; }
     return false;
   },
 
