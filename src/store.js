@@ -299,6 +299,7 @@ export function createDefaultStore() {
       autoScrollToBottomOnChatOpen: false,
       autoScrollToNewMessageTop: false,
       enableSelectionQuickBar: true,
+      previewFontSize: 13,
       takeoverNativeToast: false,
       nativeToastTheme: 'glass',
       nativeToastPosition: 'top-right',
@@ -420,6 +421,8 @@ export function loadStore() {
     settings.autoScrollToBottomOnChatOpen = !!settings.autoScrollToBottomOnChatOpen;
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;
     settings.enableSelectionQuickBar = settings.enableSelectionQuickBar !== false;
+    const rawFs = Number(settings.previewFontSize);
+    settings.previewFontSize = (!Number.isNaN(rawFs) && rawFs >= 11 && rawFs <= 24) ? Math.round(rawFs) : 13;
     settings.takeoverNativeToast = !!settings.takeoverNativeToast;
     if (!settings.nativeToastTheme) settings.nativeToastTheme = 'glass';
     if (!['top-right', 'top-center', 'bottom-right'].includes(settings.nativeToastPosition)) {

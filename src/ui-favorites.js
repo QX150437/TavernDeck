@@ -12,6 +12,105 @@ const FAV_FILE_NAME = 'taverndeck_favorites.json';
 const NOTE_FILE_NAME = 'taverndeck_notes.json';
 const EXTRA_BLOCK_RE = /<(think|thinking|thought|UpdateVariable|status|status_bar|statusbar|state|mini_theater|theater|剧场|小剧场|状态栏|details)\b[^>]*>[\s\S]*?<\/\1>/gi;
 
+const HL_COLORS = [
+  { id: 'yellow', label: '荧光黄', bg: 'rgba(250, 204, 21, 0.48)', swatch: '#facc15' },
+  { id: 'green', label: '薄荷绿', bg: 'rgba(52, 211, 153, 0.42)', swatch: '#34d399' },
+  { id: 'blue', label: '天空蓝', bg: 'rgba(56, 189, 248, 0.42)', swatch: '#38bdf8' },
+  { id: 'pink', label: '樱花粉', bg: 'rgba(244, 114, 182, 0.42)', swatch: '#f472b6' },
+  { id: 'purple', label: '星云紫', bg: 'rgba(167, 139, 250, 0.44)', swatch: '#a78bfa' },
+];
+const HL_COLOR_MAP = Object.fromEntries(HL_COLORS.map((c) => [c.id, c.bg]));
+
+function getPreviewFontSize() {
+  const n = Number(state.store?.settings?.previewFontSize);
+  return (!Number.isNaN(n) && n >= 11 && n <= 24) ? Math.round(n) : 13;
+}
+
+function normalizeHighlightItem(item) {
+  if (!item) return null;
+  if (typeof item === 'string') {
+    const text = item.trim();
+    return text ? { text, color: 'yellow' } : null;
+  }
+  if (typeof item === 'object' && typeof item.text === 'string') {
+    const text = item.text.trim();
+    if (!text) return null;
+    return { text, color: HL_COLOR_MAP[item.color] ? item.color : 'yellow' };
+  }
+  return null;
+}
+
+function getNormalizedHighlights(fav) {
+  return Array.isArray(fav?.highlights) ? fav.highlights.map(normalizeHighlightItem).filter(Boolean) : [];
+}
+
+function postToPreviewIframe(payload) {
+  const iframe = uiCtx.getPreviewLayer()?.querySelector('iframe.td-regex-render-frame');
+  if (iframe?.contentWindow) {
+    try { iframe.contentWindow.postMessage(Object.assign({ source: 'td-fav-host' }, payload), '*'); } catch (e) {}
+  }
+}
+
+function renderHlSwatchesHtml(activeColor) {
+  const cur = HL_COLOR_MAP[activeColor] ? activeColor : 'yellow';
+  return `<span class='td-hl-swatches'>${HL_COLORS.map((c) => (
+    `<button type='button' class='td-hl-swatch ${c.id === cur ? 'is-active' : ''}' data-action='fav-set-hl-color' data-color='${c.id}' style='background:${c.swatch};' title='高亮颜色：${c.label}'></button>`
+  )).join('')}</span>`;
+}
+
+function renderFavHlPanelInnerHtml(fav, pc) {
+  const hlList = getNormalizedHighlights(fav);
+  const curSel = String(pc.selectedText || '').trim();
+  const activeColor = HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'yellow';
+  const chipsHtml = hlList.length > 0
+    ? `<div class='td-fav-hl-chips td-scroll'>
+        ${hlList.map((item, idx) => {
+          const bg = HL_COLOR_MAP[item.color] || HL_COLOR_MAP.yellow;
+          return `
+            <span class='td-fav-hl-chip' style='background:${bg};border-color:${bg};'>
+              <button type='button' class='td-fav-hl-txt' data-action='fav-copy-highlight' data-idx='${idx}' title='点击复制：${escapeHtml(item.text)}'>${escapeHtml(item.text)}</button>
+              <button type='button' class='td-fav-hl-del' data-action='fav-del-highlight' data-idx='${idx}' title='移除此高亮'>×</button>
+            </span>`;
+        }).join('')}
+      </div>`
+    : '';
+  return `
+    <div class='td-fav-hl-bar'>
+      ${renderHlSwatchesHtml(activeColor)}
+      <button type='button' class='td-btn xs ${curSel ? 'warn' : ''}' data-action='fav-add-highlight'>${curSel ? `高亮 (${curSel.length}字)` : '+ 高亮'}</button>
+      ${curSel ? `
+        <button type='button' class='td-btn xs primary' data-action='fav-sel-to-highlight'>转为划线</button>
+        <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>转为笔记</button>` : ''}
+      ${!curSel && hlList.length > 0 ? `<span class='td-src-badge'>已高亮 ${hlList.length} 处</span>` : ''}
+      ${!curSel && hlList.length === 0 ? `<span style='font-size:11px;color:var(--td-text-dim);'>选中文字可高亮/转划线/记笔记</span>` : ''}
+    </div>
+    ${chipsHtml}`;
+}
+
+function renderFavFsSelBarInnerHtml(pc) {
+  const curSel = String(pc.selectedText || '').trim();
+  if (!curSel) return '';
+  const activeColor = HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'yellow';
+  return `
+    ${renderHlSwatchesHtml(activeColor)}
+    <button type='button' class='td-btn xs warn' data-action='fav-add-highlight'>高亮 (${curSel.length})</button>
+    <button type='button' class='td-btn xs primary' data-action='fav-sel-to-highlight'>划线</button>
+    <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>笔记</button>`;
+}
+
+function syncFavSelectionUi(fav, pc) {
+  const pl = uiCtx.getPreviewLayer();
+  if (!pl || !fav || !pc) return;
+  const panel = pl.querySelector("[data-role='fav-hl-panel']");
+  if (panel) panel.innerHTML = renderFavHlPanelInnerHtml(fav, pc);
+  const fsBar = pl.querySelector("[data-role='fav-fs-sel-bar']");
+  if (fsBar) {
+    const html = renderFavFsSelBarInnerHtml(pc);
+    fsBar.innerHTML = html;
+    fsBar.classList.toggle('is-open', !!html);
+  }
+}
+
 const favStore = {
   loaded: false,
   loading: false,
@@ -376,17 +475,34 @@ function captureRenderedCache(rawText, role, charName, mvuData) {
   return text;
 }
 
-function buildFavBridgeScript(highlights = []) {
-  const hlJson = escapeJsonForScript(Array.isArray(highlights) ? highlights.filter(Boolean) : []);
+function buildFavBridgeScript(highlights = [], fontSize = 13) {
+  const norm = (Array.isArray(highlights) ? highlights : []).map(normalizeHighlightItem).filter(Boolean);
+  const hlJson = escapeJsonForScript(norm);
+  const cmapJson = escapeJsonForScript(HL_COLOR_MAP);
+  const fsNum = (!Number.isNaN(Number(fontSize)) && Number(fontSize) >= 11 && Number(fontSize) <= 24) ? Math.round(Number(fontSize)) : 13;
   return `<style>.td-fav-mark{background:rgba(250,204,21,0.48);color:inherit;border-radius:3px;padding:0 2px;}</style><script>(function(){
-  var __HL=${hlJson};
+  var __HL=${hlJson},__CM=${cmapJson};
+  function __clearMarks(){
+    var ms=document.querySelectorAll('mark.td-fav-mark');
+    for(var i=0;i<ms.length;i++){
+      var m=ms[i],p=m.parentNode;
+      if(!p)continue;
+      p.replaceChild(document.createTextNode(m.textContent||''),m);
+      if(p.normalize)p.normalize();
+    }
+  }
   function __applyMarks(){
+    __clearMarks();
     if(!__HL||!__HL.length||!document.body)return;
-    var sorted=__HL.slice().sort(function(a,b){return b.length-a.length;});
+    var items=__HL.map(function(h){return typeof h==='string'?{text:h,color:'yellow'}:h;}).filter(function(h){return h&&h.text;});
+    if(!items.length)return;
+    items.sort(function(a,b){return b.text.length-a.text.length;});
+    var colorByText={};
+    items.forEach(function(h){if(!colorByText[h.text])colorByText[h.text]=__CM[h.color]||__CM.yellow;});
     var skip={SCRIPT:1,STYLE:1,TEXTAREA:1,IFRAME:1,MARK:1,NOSCRIPT:1};
     var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null),nodes=[],n;
     while((n=walker.nextNode())){if(n.nodeValue&&n.nodeValue.trim()&&n.parentElement&&!skip[n.parentElement.tagName])nodes.push(n);}
-    var esc=sorted.filter(Boolean).map(function(s){return s.replace(/[.*+?^\${}()|[\\]\\\\]/g,'\\\\$&');});
+    var esc=Object.keys(colorByText).sort(function(a,b){return b.length-a.length;}).map(function(s){return s.replace(/[.*+?^\${}()|[\\]\\\\]/g,'\\\\$&');});
     if(!esc.length)return;
     var re=new RegExp('('+esc.join('|')+')','g');
     nodes.forEach(function(node){
@@ -395,13 +511,23 @@ function buildFavBridgeScript(highlights = []) {
       var frag=document.createDocumentFragment();
       parts.forEach(function(part,idx){
         if(!part)return;
-        if(idx%2===1){var m=document.createElement('mark');m.className='td-fav-mark';m.textContent=part;frag.appendChild(m);}
+        if(idx%2===1){var m=document.createElement('mark');m.className='td-fav-mark';m.style.background=colorByText[part]||__CM.yellow;m.textContent=part;frag.appendChild(m);}
         else frag.appendChild(document.createTextNode(part));
       });
       if(node.parentNode)node.parentNode.replaceChild(frag,node);
     });
   }
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',__applyMarks);else __applyMarks();
+  function __applyFontSize(px){
+    var n=Number(px);if(isNaN(n)||n<11||n>24)return;
+    document.documentElement.style.fontSize=n+'px';
+    if(document.body)document.body.style.fontSize=n+'px';
+  }
+  function __relayToChildren(msg){
+    var fs=document.querySelectorAll('iframe.td-fav-embed-frame');
+    for(var i=0;i<fs.length;i++){try{if(fs[i].contentWindow)fs[i].contentWindow.postMessage(msg,'*');}catch(e){}}
+  }
+  __applyFontSize(${fsNum});
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){__applyFontSize(${fsNum});__applyMarks();});else __applyMarks();
   setTimeout(__applyMarks,180);
   var __t=null,__sw=null;
   function __postSel(){
@@ -427,7 +553,13 @@ function buildFavBridgeScript(highlights = []) {
     }
   },{passive:true});
   window.addEventListener('message',function(ev){
-    if(ev.data&&ev.data.source==='td-fav-preview'&&(ev.data.type==='sel'||ev.data.type==='err'||ev.data.type==='swipe')){try{window.parent.postMessage(ev.data,'*');}catch(e){}}
+    var d=ev.data;if(!d)return;
+    if(d.source==='td-fav-preview'&&(d.type==='sel'||d.type==='err'||d.type==='swipe')){try{window.parent.postMessage(d,'*');}catch(e){}}
+    else if(d.source==='td-fav-host'){
+      if(d.type==='setHighlights'){__HL=Array.isArray(d.highlights)?d.highlights:[];__applyMarks();__relayToChildren(d);}
+      else if(d.type==='setFontSize'){__applyFontSize(d.fontSize);__relayToChildren(d);}
+      else if(d.type==='clearSelection'){try{if(window.getSelection)window.getSelection().removeAllRanges();}catch(e){}__relayToChildren(d);}
+    }
   });
 })();<\/script>`;
 }
@@ -526,8 +658,8 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
 })();<\/script>`;
 }
 
-function prepareEmbedDocHtml(rawDoc, mvuData, floorId, highlights, embedMeta = null) {
-  const shim = `${buildMvuShimScript(mvuData, floorId, embedMeta)}${buildFavBridgeScript(highlights)}`;
+function prepareEmbedDocHtml(rawDoc, mvuData, floorId, highlights, embedMeta = null, fontSize = 13) {
+  const shim = `${buildMvuShimScript(mvuData, floorId, embedMeta)}${buildFavBridgeScript(highlights, fontSize)}`;
   const doc = String(rawDoc || '');
   if (/<head\b[^>]*>/i.test(doc)) return doc.replace(/<head\b[^>]*>/i, (m) => `${m}${shim}`);
   if (/<html\b[^>]*>/i.test(doc)) return doc.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${shim}</head>`);
@@ -549,12 +681,12 @@ function extractEmbeddedHtmlDocs(text) {
   return { text: out, embeds };
 }
 
-function restoreEmbeddedHtmlDocs(html, embeds, mvuData, floorId, highlights, embedMeta = null) {
+function restoreEmbeddedHtmlDocs(html, embeds, mvuData, floorId, highlights, embedMeta = null, fontSize = 13) {
   if (!Array.isArray(embeds) || embeds.length === 0) return html;
   return String(html || '').replace(/(?:<p>\s*)?TDEMBEDSLOT(\d+)END(?:\s*<\/p>)?/gi, (m, idxStr) => {
     const doc = embeds[Number(idxStr)];
     if (!doc) return '';
-    return `<iframe class='td-fav-embed-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(prepareEmbedDocHtml(doc, mvuData, floorId, highlights, embedMeta))}"></iframe>`;
+    return `<iframe class='td-fav-embed-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(prepareEmbedDocHtml(doc, mvuData, floorId, highlights, embedMeta, fontSize))}"></iframe>`;
   });
 }
 
@@ -603,26 +735,27 @@ function applyTavernBeautifyForPreview(rawText, fav = null) {
 
 function buildPreviewSrcdoc(rawText, fav = null) {
   const { html, embeds, mvuData } = applyTavernBeautifyForPreview(rawText, fav);
-  const highlights = Array.isArray(fav?.highlights) ? fav.highlights : [];
+  const highlights = getNormalizedHighlights(fav);
+  const fontSize = getPreviewFontSize();
   let userName = fav?.userName || '';
   if (!userName) { try { userName = String(getST()?.name1 || '').trim(); } catch (e) {} }
   const embedMeta = { userName, speaker: fav?.speaker || '', role: fav?.role || 'assistant', message: String(rawText || '') };
-  const safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights, embedMeta);
+  const safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights, embedMeta, fontSize);
   const theme = state.store?.settings?.theme || 'dark';
   const isLight = theme === 'light' || theme === 'parchment';
   const fg = isLight ? '#0f172a' : '#f1f5f9';
   const bg = theme === 'parchment' ? '#ede0c2' : (theme === 'light' ? '#f8fafc' : '#0b0d14');
   return `<!DOCTYPE html><html><head><meta charset='utf-8'><style>
 *{box-sizing:border-box;}
-html,body{margin:0;padding:10px 12px;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:13px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
+html,body{margin:0;padding:10px 12px;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:${fontSize}px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
 img{max-width:100%;height:auto;}p{margin:0 0 8px;}p:last-child{margin-bottom:0;}
-pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background:rgba(128,128,128,0.16);border-radius:4px;}
+pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.92em;background:rgba(128,128,128,0.16);border-radius:4px;}
 pre{padding:8px 10px;overflow-x:auto;}code{padding:1px 4px;}
 details{border:1px solid rgba(128,128,128,0.32);border-radius:8px;padding:6px 10px;margin:6px 0;}
 summary{cursor:pointer;font-weight:700;}hr{border:none;border-top:1px solid rgba(128,128,128,0.3);margin:8px 0;}
 blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,0.55);opacity:0.9;}
 .td-fav-embed-frame{display:block;width:100%;min-height:360px;border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:8px 0;background:transparent;}
-</style>${buildFavBridgeScript(highlights)}</head><body>${safeBody}</body></html>`;
+</style>${buildFavBridgeScript(highlights, fontSize)}</head><body>${safeBody}</body></html>`;
 }
 
 function getAllChatMessagesSafe() {
@@ -981,11 +1114,8 @@ function onPreviewIframeMessage(ev) {
   if (data.type !== 'sel') return;
   const txt = String(data.text || '').trim().slice(0, 500);
   pc.selectedText = txt;
-  const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='fav-add-highlight']");
-  if (btn) {
-    btn.classList.toggle('warn', !!txt);
-    btn.textContent = txt ? `高亮选中 (${txt.length}字)` : '+ 高亮词句';
-  }
+  const fav = favStore.items.find((x) => x.id === pc.favId);
+  if (fav) syncFavSelectionUi(fav, pc);
 }
 
 function onPreviewTouchStart(ev) {
@@ -1315,35 +1445,28 @@ export const favoritesUiModule = {
       const hasNext = navIdx >= 0 && navIdx < navIds.length - 1;
       const isFs = !!pc.isFullscreen;
 
+      const fontSize = getPreviewFontSize();
       const effectiveMvu = viewMode === 'render' ? getEffectiveMvuDataForFav(fav) : fav.mvuSnapshot;
       const bodyViewHtml = viewMode === 'render'
         ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`
-        : `<textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:220px;font-size:12.5px;'>${escapeHtml(fav.content)}</textarea>`;
-      const hlList = Array.isArray(fav.highlights) ? fav.highlights.filter(Boolean) : [];
-      const curSel = String(pc.selectedText || '').trim();
-      const hlBarHtml = viewMode === 'render' ? `
-        <div class='td-fav-hl-bar'>
-          <button type='button' class='td-btn xs ${curSel ? 'warn' : ''}' data-action='fav-add-highlight'>${curSel ? `高亮选中 (${curSel.length}字)` : '+ 高亮词句'}</button>
-          ${hlList.length > 0 ? `<span class='td-src-badge'>已高亮 ${hlList.length} 处</span>` : `<span style='font-size:11px;color:var(--td-text-dim);'>选中正文文字后点此高亮</span>`}
-        </div>
-        ${hlList.length > 0 ? `
-          <div class='td-fav-hl-chips td-scroll'>
-            ${hlList.map((txt, idx) => `
-              <span class='td-fav-hl-chip'>
-                <button type='button' class='td-fav-hl-txt' data-action='fav-copy-highlight' data-idx='${idx}' title='点击复制：${escapeHtml(txt)}'>${escapeHtml(txt)}</button>
-                <button type='button' class='td-fav-hl-del' data-action='fav-del-highlight' data-idx='${idx}' title='移除此高亮'>×</button>
-              </span>`).join('')}
-          </div>` : ''}` : '';
+        : `<textarea class='td-textarea td-scroll' data-role='fav-raw-ta' readonly style='flex:1;min-height:220px;font-size:${fontSize}px;'>${escapeHtml(fav.content)}</textarea>`;
+      const hlBarHtml = viewMode === 'render'
+        ? `<div data-role='fav-hl-panel' style='display:flex;flex-direction:column;gap:5px;flex-shrink:0;'>${renderFavHlPanelInnerHtml(fav, pc)}</div>`
+        : '';
+      const fsSelInner = viewMode === 'render' ? renderFavFsSelBarInnerHtml(pc) : '';
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = isFs
         ? `
           <div class='td-modal td-modal-tall td-preview-fullscreen'>
             <div class='td-modal-body'>${bodyViewHtml}</div>
+            ${viewMode === 'render' ? `<div class='td-fav-fs-sel-bar ${fsSelInner ? 'is-open' : ''}' data-role='fav-fs-sel-bar'>${fsSelInner}</div>` : ''}
             <div class='td-fs-float-bar'>
               <button type='button' class='td-btn xs' data-action='fav-detail-step' data-dir='-1' ${hasPrev ? '' : 'disabled'} title='上一条'>‹</button>
               <span class='td-src-badge'>${navIdx >= 0 ? `${navIdx + 1}/${navIds.length}` : '1/1'}</span>
               <button type='button' class='td-btn xs' data-action='fav-detail-step' data-dir='1' ${hasNext ? '' : 'disabled'} title='下一条'>›</button>
+              <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='-1' title='减小字号'>A-</button>
+              <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='1' title='增大字号'>A+</button>
               <button type='button' class='td-btn xs' data-action='fav-detail-mode' data-mode='${viewMode === 'render' ? 'raw' : 'render'}'>${viewMode === 'render' ? '原文' : '渲染'}</button>
               <button type='button' class='td-btn xs primary' data-action='fav-detail-fullscreen'>${ICONS.minimize} 退出</button>
             </div>
@@ -1353,7 +1476,6 @@ export const favoritesUiModule = {
             <div class='td-modal-head'>
               <div class='td-modal-title'>${ICONS.bookmark} ${escapeHtml(fav.title || (fav.kind === 'message' ? '消息回复收藏' : '划线高亮收藏'))}</div>
               <div class='td-modal-head-actions'>
-                <button type='button' class='td-icon-btn' data-action='fav-to-note' title='转为聊天笔记'>${ICONS.note}</button>
                 <button type='button' class='td-icon-btn' data-action='fav-detail-copy' title='复制原文'>${ICONS.copy}</button>
                 <button type='button' class='td-icon-btn' data-action='fav-detail-fullscreen' title='内容全屏'>${ICONS.maximize}</button>
                 <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
@@ -1372,8 +1494,12 @@ export const favoritesUiModule = {
                   <button type='button' class='td-pv-seg-btn ${viewMode === 'render' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='render'>渲染预览</button>
                   <button type='button' class='td-pv-seg-btn ${viewMode === 'raw' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='raw'>原文${hasExtra ? '(含附加块)' : ''}</button>
                 </div>
-                <div style='display:flex;gap:5px;'>
-                  <button type='button' class='td-btn xs' data-action='fav-to-note'>转为笔记</button>
+                <div style='display:flex;align-items:center;gap:5px;'>
+                  <div class='td-font-ctl'>
+                    <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='-1' title='减小字号'>A-</button>
+                    <span class='td-font-val' data-role='fav-font-val'>${fontSize}px</span>
+                    <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='1' title='增大字号'>A+</button>
+                  </div>
                   ${canJump ? `<button type='button' class='td-btn xs' data-action='fav-jump' data-floor='${fav.floorId}' data-id='${escapeHtml(fav.id)}'>定位 #${fav.floorId}</button>` : ''}
                 </div>
               </div>
@@ -1679,13 +1805,24 @@ export const favoritesUiModule = {
       const pc = state.previewCtx;
       const fav = favStore.items.find((x) => x.id === pc.favId);
       if (!fav) return false;
-      if (action === 'fav-to-note') {
-        const text = fav.note ? `${fav.content}\n\n[备注] ${fav.note}` : fav.content;
-        withBtnLoading(actionEl, () => appendNoteToBackend({
-          id: genId(), content: text, tag: '', folderId: '', pinned: false,
-          charId: fav.charId || '', charName: fav.charName || '', chatId: fav.chatId || '',
-          createdAt: Date.now(), updatedAt: Date.now(),
-        }).then(() => notify('success', '已转为聊天笔记')).catch((err) => notify('error', `转为笔记失败：${err?.message || err}`)));
+      if (action === 'fav-font-step') {
+        const step = Number(actionEl.getAttribute('data-step')) || 0;
+        const nextSz = Math.max(11, Math.min(24, getPreviewFontSize() + step));
+        state.store.settings.previewFontSize = nextSz;
+        saveStore(state.store);
+        const valEl = previewLayerEl?.querySelector("[data-role='fav-font-val']");
+        if (valEl) valEl.textContent = `${nextSz}px`;
+        const rawTa = previewLayerEl?.querySelector("[data-role='fav-raw-ta']");
+        if (rawTa) rawTa.style.fontSize = `${nextSz}px`;
+        postToPreviewIframe({ type: 'setFontSize', fontSize: nextSz });
+        return true;
+      }
+      if (action === 'fav-set-hl-color') {
+        const color = actionEl.getAttribute('data-color') || 'yellow';
+        pc.hlColor = HL_COLOR_MAP[color] ? color : 'yellow';
+        previewLayerEl?.querySelectorAll("[data-action='fav-set-hl-color']").forEach((btn) => {
+          btn.classList.toggle('is-active', btn.getAttribute('data-color') === pc.hlColor);
+        });
         return true;
       }
       if (action === 'fav-detail-fullscreen') { pc.isFullscreen = !pc.isFullscreen; uiCtx.renderPreviewModal(); return true; }
@@ -1695,24 +1832,80 @@ export const favoritesUiModule = {
         const pushHighlight = (rawPhrase) => {
           const phrase = String(rawPhrase || '').trim();
           if (!phrase) return;
-          fav.highlights = Array.isArray(fav.highlights) ? fav.highlights : [];
-          if (!fav.highlights.includes(phrase)) { fav.highlights.unshift(phrase); persistFavoritesToBackend(); notify('success', '已高亮并保存该词句'); }
-          else notify('info', '该词句已在高亮列表中');
+          const color = HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'yellow';
+          const list = getNormalizedHighlights(fav);
+          const existing = list.find((it) => it.text === phrase);
+          if (existing) {
+            existing.color = color;
+            notify('success', '已更新高亮颜色');
+          } else {
+            list.unshift({ text: phrase, color });
+            notify('success', '已高亮并保存该词句');
+          }
+          fav.highlights = list;
+          persistFavoritesToBackend();
           pc.selectedText = '';
-          uiCtx.renderPreviewModal();
+          postToPreviewIframe({ type: 'setHighlights', highlights: list });
+          postToPreviewIframe({ type: 'clearSelection' });
+          syncFavSelectionUi(fav, pc);
         };
         if (pc.selectedText?.trim()) pushHighlight(pc.selectedText);
         else openPrompt({ title: '手动高亮词句', placeholder: '粘贴或输入要高亮的词句...', defaultValue: '', confirmText: '高亮', onConfirm: pushHighlight });
         return true;
       }
+      if (action === 'fav-sel-to-highlight') {
+        const txt = String(pc.selectedText || '').trim();
+        if (!txt) { notify('warning', '请先在预览中选中词句'); return true; }
+        const added = addFavoriteItem({
+          kind: 'highlight',
+          text: txt,
+          folderId: getActiveFolderId(state.modal) || fav.folderId || '',
+          floorId: fav.floorId,
+          role: fav.role || 'assistant',
+          speaker: fav.speaker || '',
+          meta: { charId: fav.charId || '', charName: fav.charName || '', chatId: fav.chatId || '' },
+        });
+        if (added) {
+          pc.selectedText = '';
+          postToPreviewIframe({ type: 'clearSelection' });
+          syncFavSelectionUi(fav, pc);
+          if (state.modal?.type === 'favorites') uiCtx.renderModal();
+          notify('success', '已将选中词句转为划线收藏');
+        }
+        return true;
+      }
+      if (action === 'fav-sel-to-note') {
+        const txt = String(pc.selectedText || '').trim();
+        if (!txt) { notify('warning', '请先在预览中选中词句'); return true; }
+        withBtnLoading(actionEl, () => appendNoteToBackend({
+          id: genId(), content: txt, tag: '', folderId: '', pinned: false,
+          charId: fav.charId || '', charName: fav.charName || '', chatId: fav.chatId || '',
+          createdAt: Date.now(), updatedAt: Date.now(),
+        }).then(() => {
+          pc.selectedText = '';
+          postToPreviewIframe({ type: 'clearSelection' });
+          syncFavSelectionUi(fav, pc);
+          notify('success', '已将选中词句保存为笔记');
+        }).catch((err) => notify('error', `保存笔记失败：${err?.message || err}`)));
+        return true;
+      }
       if (action === 'fav-copy-highlight') {
-        const txt = Array.isArray(fav.highlights) ? fav.highlights[Number(actionEl.getAttribute('data-idx'))] : '';
+        const list = getNormalizedHighlights(fav);
+        const txt = list[Number(actionEl.getAttribute('data-idx'))]?.text || '';
         if (txt) copyToClipboard(txt).then(() => notify('success', '已复制高亮词句')).catch(() => notify('error', '复制失败'));
         return true;
       }
       if (action === 'fav-del-highlight') {
         const idx = Number(actionEl.getAttribute('data-idx'));
-        if (Array.isArray(fav.highlights) && idx >= 0 && idx < fav.highlights.length) { fav.highlights.splice(idx, 1); persistFavoritesToBackend(); uiCtx.renderPreviewModal(); notify('info', '已移除高亮'); }
+        const list = getNormalizedHighlights(fav);
+        if (idx >= 0 && idx < list.length) {
+          list.splice(idx, 1);
+          fav.highlights = list;
+          persistFavoritesToBackend();
+          postToPreviewIframe({ type: 'setHighlights', highlights: list });
+          syncFavSelectionUi(fav, pc);
+          notify('info', '已移除高亮');
+        }
         return true;
       }
       if (action === 'fav-detail-toggle-meta') { pc.editMetaOpen = !pc.editMetaOpen; return true; }

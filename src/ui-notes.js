@@ -6,11 +6,15 @@ import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile,
 } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
-import { ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, openPrompt } from './ui-common.js';
 
 const NOTE_FILE_NAME = 'taverndeck_notes.json';
-const FAV_FILE_NAME = 'taverndeck_favorites.json';
 const DEFAULT_NOTE_TAGS = ['约定', '生日', '喜好', '设定', '重要', '待办'];
+
+function getPreviewFontSize() {
+  const n = Number(state.store?.settings?.previewFontSize);
+  return (!Number.isNaN(n) && n >= 11 && n <= 24) ? Math.round(n) : 13;
+}
 
 const noteStore = {
   loaded: false,
@@ -100,30 +104,6 @@ function persistNotesToBackend() {
     notify('warning', `笔记写入后端失败：${err?.message || err}`);
   });
   return noteWriteChain;
-}
-
-async function appendFavoriteToBackend(favObj) {
-  const ext = state.store.extensions = state.store.extensions || {};
-  const meta = ext.favoritesMeta || null;
-  const doc = (await readBackendJsonFile(FAV_FILE_NAME, meta?.fileName || '')) || {};
-  const items = Array.isArray(doc.items) ? doc.items : [];
-  const folders = Array.isArray(doc.folders) ? doc.folders : [];
-  items.unshift(favObj);
-  const nextDoc = {
-    app: 'TavernDeck',
-    updatedAt: Date.now(),
-    folders,
-    items,
-  };
-  const res = await writeBackendJsonFile(FAV_FILE_NAME, nextDoc, { prevFileName: meta?.fileName || '' });
-  ext.favoritesMeta = {
-    fileName: res.fileName || FAV_FILE_NAME,
-    count: items.length,
-    folderCount: folders.length,
-    bytes: res.bytes,
-    updatedAt: nextDoc.updatedAt,
-  };
-  saveStore(state.store, { silent: true });
 }
 
 function saveNoteCategories(list) {
@@ -451,18 +431,21 @@ export const notesUiModule = {
     const hasPrev = navIdx > 0;
     const hasNext = navIdx >= 0 && navIdx < navIds.length - 1;
     const isFs = !!pc.isFullscreen;
+    const fontSize = getPreviewFontSize();
 
     previewLayerEl.classList.add('is-open');
     previewLayerEl.innerHTML = isFs
       ? `
         <div class='td-modal td-modal-tall td-preview-fullscreen'>
           <div class='td-modal-body'>
-            <div class='td-jrn-note-detail-box td-scroll'>${escapeHtml(note.content)}</div>
+            <div class='td-jrn-note-detail-box td-scroll' style='font-size:${fontSize}px;'>${escapeHtml(note.content)}</div>
           </div>
           <div class='td-fs-float-bar'>
             <button type='button' class='td-btn xs' data-action='note-detail-step' data-dir='-1' ${hasPrev ? '' : 'disabled'} title='上一条'>‹</button>
             <span class='td-src-badge'>${navIdx >= 0 ? `${navIdx + 1}/${navIds.length}` : '1/1'}</span>
             <button type='button' class='td-btn xs' data-action='note-detail-step' data-dir='1' ${hasNext ? '' : 'disabled'} title='下一条'>›</button>
+            <button type='button' class='td-btn xs' data-action='note-font-step' data-step='-1' title='减小字号'>A-</button>
+            <button type='button' class='td-btn xs' data-action='note-font-step' data-step='1' title='增大字号'>A+</button>
             <button type='button' class='td-btn xs primary' data-action='note-detail-fullscreen'>${ICONS.minimize} 退出</button>
           </div>
         </div>`
@@ -471,21 +454,27 @@ export const notesUiModule = {
           <div class='td-modal-head'>
             <div class='td-modal-title'>${ICONS.note} 笔记预览${fName ? ` · ${escapeHtml(fName)}` : ''}</div>
             <div class='td-modal-head-actions'>
-              <button type='button' class='td-icon-btn' data-action='note-to-fav' title='加入收藏夹'>${ICONS.bookmark}</button>
               <button type='button' class='td-icon-btn' data-action='note-detail-copy' title='复制笔记'>${ICONS.copy}</button>
               <button type='button' class='td-icon-btn' data-action='note-detail-fullscreen' title='内容全屏'>${ICONS.maximize}</button>
               <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
             </div>
           </div>
           <div class='td-modal-body' style='gap:8px;'>
-            <div class='td-preview-meta'>
-              ${note.pinned ? "<span class='td-meta-tag'>置顶</span>" : ''}
-              ${fName ? `<span class='td-meta-tag'>📁 ${escapeHtml(fName)}</span>` : "<span class='td-meta-tag'>未归类</span>"}
-              ${note.tag ? `<span class='td-meta-tag'>${escapeHtml(note.tag)}</span>` : ''}
-              ${note.charName ? `<span class='td-meta-tag'>${escapeHtml(note.charName)}</span>` : ''}
-              <span class='td-meta-tag'>${escapeHtml(formatTime(note.updatedAt || note.createdAt))}</span>
+            <div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;'>
+              <div class='td-preview-meta'>
+                ${note.pinned ? "<span class='td-meta-tag'>置顶</span>" : ''}
+                ${fName ? `<span class='td-meta-tag'>📁 ${escapeHtml(fName)}</span>` : "<span class='td-meta-tag'>未归类</span>"}
+                ${note.tag ? `<span class='td-meta-tag'>${escapeHtml(note.tag)}</span>` : ''}
+                ${note.charName ? `<span class='td-meta-tag'>${escapeHtml(note.charName)}</span>` : ''}
+                <span class='td-meta-tag'>${escapeHtml(formatTime(note.updatedAt || note.createdAt))}</span>
+              </div>
+              <div class='td-font-ctl'>
+                <button type='button' class='td-btn xs' data-action='note-font-step' data-step='-1' title='减小字号'>A-</button>
+                <span class='td-font-val' data-role='note-font-val'>${fontSize}px</span>
+                <button type='button' class='td-btn xs' data-action='note-font-step' data-step='1' title='增大字号'>A+</button>
+              </div>
             </div>
-            <div class='td-jrn-note-detail-box td-scroll'>${escapeHtml(note.content)}</div>
+            <div class='td-jrn-note-detail-box td-scroll' style='font-size:${fontSize}px;'>${escapeHtml(note.content)}</div>
           </div>
           <div class='td-modal-foot' style='justify-content:space-between;'>
             <div class='td-jrn-nav-bar'>
@@ -548,15 +537,16 @@ export const notesUiModule = {
 
     if (state.previewCtx?.type === 'noteDetail') {
       const pc = state.previewCtx;
-      if (action === 'note-to-fav') {
-        const note = noteStore.items.find((x) => x.id === pc.noteId);
-        if (!note) return true;
-        withBtnLoading(actionEl, () => appendFavoriteToBackend({
-          id: genId(), kind: 'highlight', title: note.tag ? `笔记 · ${note.tag}` : '来自笔记',
-          content: note.content, folderId: '', highlights: [], note: '', tags: note.tag ? [note.tag] : [],
-          pinned: false, charId: note.charId || '', charName: note.charName || '', userName: '',
-          chatId: note.chatId || '', floorId: null, role: 'note', speaker: '', createdAt: Date.now(),
-        }).then(() => notify('success', '已加入收藏夹')).catch((err) => notify('error', `加入收藏夹失败：${err?.message || err}`)));
+      if (action === 'note-font-step') {
+        const step = Number(actionEl.getAttribute('data-step')) || 0;
+        const nextSz = Math.max(11, Math.min(24, getPreviewFontSize() + step));
+        state.store.settings.previewFontSize = nextSz;
+        saveStore(state.store);
+        const pl = uiCtx.getPreviewLayer();
+        const box = pl?.querySelector('.td-jrn-note-detail-box');
+        if (box) box.style.fontSize = `${nextSz}px`;
+        const valEl = pl?.querySelector("[data-role='note-font-val']");
+        if (valEl) valEl.textContent = `${nextSz}px`;
         return true;
       }
       if (action === 'note-detail-fullscreen') { pc.isFullscreen = !pc.isFullscreen; uiCtx.renderPreviewModal(); return true; }
