@@ -113,9 +113,42 @@ function isMobileSelectionViewport() {
   return false;
 }
 
+function sanitizeEmbedDocHtml(rawDoc) {
+  return String(rawDoc || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+}
+
+function extractEmbeddedHtmlDocs(text) {
+  const embeds = [];
+  const makePlaceholder = (docHtml) => {
+    const idx = embeds.length;
+    embeds.push(String(docHtml || '').trim());
+    return `\n\nTDEMBEDSLOT${idx}END\n\n`;
+  };
+
+  let out = String(text || '').replace(/```(?:html|htm)?\s*([\s\S]*?)```/gi, (match, inner) => {
+    if (/<!doctype\s+html|<html[\s>]/i.test(inner)) {
+      return makePlaceholder(inner);
+    }
+    return match;
+  });
+
+  out = out.replace(/<!doctype\s+html[\s\S]*?(?:<\/html>|$)/gi, (match) => makePlaceholder(match));
+  out = out.replace(/<html\b[^>]*>[\s\S]*?(?:<\/html>|$)/gi, (match) => makePlaceholder(match));
+  return { text: out, embeds };
+}
+
+function restoreEmbeddedHtmlDocs(html, embeds) {
+  if (!Array.isArray(embeds) || embeds.length === 0) return html;
+  return String(html || '').replace(/(?:<p>\s*)?TDEMBEDSLOT(\d+)END(?:\s*<\/p>)?/gi, (m, idxStr) => {
+    const doc = embeds[Number(idxStr)];
+    if (!doc) return '';
+    return `<iframe class='td-fav-embed-frame' sandbox='' referrerpolicy='no-referrer' srcdoc="${escapeHtml(sanitizeEmbedDocHtml(doc))}"></iframe>`;
+  });
+}
+
 function applyTavernBeautifyForPreview(rawText, fav = null) {
   let text = String(rawText || '');
-  if (!text) return '';
+  if (!text) return { html: '', embeds: [] };
   const source = fav?.role === 'user' ? 'user_input' : 'ai_output';
   const charName = fav?.charName || '';
 
@@ -149,23 +182,32 @@ function applyTavernBeautifyForPreview(rawText, fav = null) {
 
   if (!regexApplied && hasTH('formatAsDisplayedMessage')) {
     try {
-      return callTH('formatAsDisplayedMessage', String(rawText || ''), { message_id: 'last' });
+      return {
+        html: callTH('formatAsDisplayedMessage', String(rawText || ''), { message_id: 'last' }),
+        embeds: [],
+      };
     } catch (e) {}
   }
 
+  const extracted = extractEmbeddedHtmlDocs(text);
+  let html = '';
   try {
     const th = getTH();
     if (typeof th?.builtin?.renderMarkdown === 'function') {
-      return th.builtin.renderMarkdown(text);
+      html = th.builtin.renderMarkdown(extracted.text);
+    } else {
+      html = escapeHtml(extracted.text).replace(/\n/g, '<br>');
     }
   } catch (e) {
     logWarn('渲染收藏 Markdown 失败', e);
+    html = escapeHtml(extracted.text).replace(/\n/g, '<br>');
   }
-  return escapeHtml(text).replace(/\n/g, '<br>');
+  return { html, embeds: extracted.embeds };
 }
 
 function buildPreviewSrcdoc(rawText, fav = null) {
-  const html = applyTavernBeautifyForPreview(rawText, fav);
+  const { html, embeds } = applyTavernBeautifyForPreview(rawText, fav);
+  const safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds);
   const theme = state.store?.settings?.theme || 'dark';
   const isLight = theme === 'light' || theme === 'parchment';
   const fg = isLight ? '#0f172a' : '#f1f5f9';
@@ -181,7 +223,8 @@ details{border:1px solid rgba(128,128,128,0.32);border-radius:8px;padding:6px 10
 summary{cursor:pointer;font-weight:700;}
 hr{border:none;border-top:1px solid rgba(128,128,128,0.3);margin:8px 0;}
 blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,0.55);opacity:0.9;}
-</style></head><body>${sanitizeRenderHtml(html)}</body></html>`;
+.td-fav-embed-frame{display:block;width:100%;min-height:360px;border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:8px 0;background:transparent;}
+</style></head><body>${safeBody}</body></html>`;
 }
 
 function getAllChatMessagesSafe() {
@@ -337,6 +380,7 @@ function handleChatSelectionChange() {
     selQuickBarEl.className = 'td-sel-quickbar';
     selQuickBarEl.innerHTML = `
       <button type='button' class='td-sel-qb-btn primary' data-sel-act='fav'>${ICONS.bookmark} 收藏划线</button>
+      <button type='button' class='td-sel-qb-btn' data-sel-act='favFloor'>${ICONS.layers} 收藏本楼层</button>
       <button type='button' class='td-sel-qb-btn' data-sel-act='note'>${ICONS.note} 记为笔记</button>
       <button type='button' class='td-sel-qb-close' data-sel-act='close' title='关闭'>×</button>`;
     selQuickBarEl.addEventListener('pointerdown', (ev) => {
@@ -371,6 +415,34 @@ function handleChatSelectionChange() {
           notify('success', `已收藏划线（${info.text.slice(0, 18)}${info.text.length > 18 ? '…' : ''}）`);
           if (state.panelOpen && state.modal?.type === 'favorites') uiCtx.renderModal();
         }
+      } else if (act === 'favFloor') {
+        if (typeof info.floorId !== 'number' || Number.isNaN(info.floorId) || !hasTH('getChatMessages')) {
+          notify('warning', '未能定位到当前楼层消息');
+        } else {
+          let msg = null;
+          try {
+            msg = callTH('getChatMessages', info.floorId)?.[0] || null;
+          } catch (err) {
+            logWarn('读取当前楼层消息失败', err);
+          }
+          if (!msg || !msg.message) {
+            notify('warning', `未读取到楼层 #${info.floorId} 的消息内容`);
+          } else {
+            const fav = addFavoriteItem({
+              kind: 'message',
+              title: `${msg.name || (msg.role === 'user' ? '用户' : 'AI')} #${msg.message_id}`,
+              text: msg.message,
+              floorId: msg.message_id,
+              role: msg.role,
+              speaker: msg.name || '',
+              meta: info.meta,
+            });
+            if (fav) {
+              notify('success', `已收藏楼层 #${msg.message_id} 的完整回复`);
+              if (state.panelOpen && state.modal?.type === 'favorites') uiCtx.renderModal();
+            }
+          }
+        }
       } else if (act === 'note') {
         const n = addNoteItem({
           content: info.text,
@@ -396,7 +468,7 @@ function handleChatSelectionChange() {
       selQuickBarEl.style.top = `${Math.round(vp.y + vp.h - 58)}px`;
     } else {
       selQuickBarEl.classList.remove('is-docked-bottom');
-      const barW = 216;
+      const barW = 304;
       const rawLeft = rect.left + rect.width / 2 - barW / 2;
       const left = Math.max(vp.x + 8, Math.min(vp.x + vp.w - barW - 8, Math.round(rawLeft)));
       const topAbove = rect.top - 42;
@@ -689,20 +761,15 @@ export const journalUiModule = {
         state.previewCtx = null;
         return false;
       }
-      const viewMode = pc.viewMode || (fav.kind === 'message' ? 'render' : 'raw');
-      const cleanBody = extractCleanBody(fav.content);
+      const rawMode = pc.viewMode || (fav.kind === 'message' ? 'render' : 'raw');
+      const viewMode = rawMode === 'raw' ? 'raw' : 'render';
       const hasExtra = hasExtraBlocks(fav.content);
       const meta = getCurrentChatMeta();
       const canJump = !!(meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number');
 
-      let bodyViewHtml = '';
-      if (viewMode === 'render') {
-        bodyViewHtml = `<iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`;
-      } else if (viewMode === 'clean') {
-        bodyViewHtml = `<textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:220px;font-family:inherit;font-size:13.5px;'>${escapeHtml(cleanBody || '（剥离附加块后为空，可切换「原文」查看完整内容）')}</textarea>`;
-      } else {
-        bodyViewHtml = `<textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:220px;font-size:12.5px;'>${escapeHtml(fav.content)}</textarea>`;
-      }
+      const bodyViewHtml = viewMode === 'render'
+        ? `<iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`
+        : `<textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:220px;font-size:12.5px;'>${escapeHtml(fav.content)}</textarea>`;
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
@@ -725,7 +792,6 @@ export const journalUiModule = {
             <div class='td-pv-seg' style='align-self:flex-start;'>
               <button type='button' class='td-pv-seg-btn ${viewMode === 'render' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='render'>渲染预览</button>
               <button type='button' class='td-pv-seg-btn ${viewMode === 'raw' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='raw'>原文${hasExtra ? '(含附加块)' : ''}</button>
-              <button type='button' class='td-pv-seg-btn ${viewMode === 'clean' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='clean'>仅正文</button>
             </div>
             <div style='flex:1;min-height:200px;display:flex;flex-direction:column;'>${bodyViewHtml}</div>
             <details class='td-attr-diff-box' ${pc.editMetaOpen ? 'open' : ''}>
@@ -1008,8 +1074,7 @@ export const journalUiModule = {
         return true;
       }
       if (action === 'fav-detail-copy') {
-        const txt = pc.viewMode === 'clean' ? (extractCleanBody(fav.content) || fav.content) : fav.content;
-        copyToClipboard(txt || '').then(() => notify('success', '已复制到剪贴板')).catch(() => notify('error', '复制失败'));
+        copyToClipboard(fav.content || '').then(() => notify('success', '已复制到剪贴板')).catch(() => notify('error', '复制失败'));
         return true;
       }
       if (action === 'fav-detail-save-meta') {
