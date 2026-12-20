@@ -4,7 +4,7 @@ import {
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
-import { ICONS, uiCtx, openConfirm, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
 
 const NOTE_TAGS = ['约定', '生日', '喜好', '设定', '重要', '待办'];
 const EXTRA_BLOCK_RE = /<(think|thinking|thought|UpdateVariable|status|status_bar|statusbar|state|mini_theater|theater|剧场|小剧场|状态栏|details)\b[^>]*>[\s\S]*?<\/\1>/gi;
@@ -113,8 +113,268 @@ function isMobileSelectionViewport() {
   return false;
 }
 
-function sanitizeEmbedDocHtml(rawDoc) {
-  return String(rawDoc || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+function escapeJsonForScript(obj) {
+  return JSON.stringify(obj ?? null)
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function captureFloorMvuSnapshot(floorId) {
+  if (typeof floorId !== 'number' || Number.isNaN(floorId) || floorId < 0) return null;
+  const opt = { type: 'message', message_id: floorId };
+  let raw = null;
+  try {
+    if (typeof window !== 'undefined' && window.Mvu && typeof window.Mvu.getMvuData === 'function') {
+      raw = window.Mvu.getMvuData(opt);
+    } else if (hasTH('getVariables')) {
+      raw = callTH('getVariables', opt);
+    }
+  } catch (e) {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  try {
+    return JSON.parse(JSON.stringify(raw));
+  } catch (e) {
+    return null;
+  }
+}
+
+function resolveMvuPathValue(rootObj, rawPath) {
+  if (!rootObj || typeof rootObj !== 'object') return undefined;
+  const cleaned = String(rawPath || '').trim();
+  if (!cleaned) return undefined;
+  const parts = cleaned.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
+  let cur = rootObj;
+  for (let i = 0; i < parts.length; i++) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    const k = parts[i];
+    if (!Object.prototype.hasOwnProperty.call(cur, k)) return undefined;
+    cur = cur[k];
+  }
+  return cur;
+}
+
+function resolveMvuMacrosInText(text, mvuData) {
+  const src = String(text || '');
+  if (!src || !mvuData || typeof mvuData !== 'object') return src;
+  return src.replace(/\{\{\s*(get_message_variable|getvar)\s*::\s*([^}]+?)\s*\}\}/gi, (m, _op, path) => {
+    const p = String(path || '').trim();
+    let val = resolveMvuPathValue(mvuData, p);
+    if (val === undefined && mvuData.stat_data) {
+      val = resolveMvuPathValue(mvuData.stat_data, p.replace(/^stat_data\./, ''));
+    }
+    if (val === undefined) return m;
+    if (val === null) return '';
+    if (typeof val === 'object') {
+      if (Array.isArray(val) && val.length >= 1 && (typeof val[0] !== 'object' || val[0] === null)) {
+        return String(val[0]);
+      }
+      try { return JSON.stringify(val); } catch (e) { return m; }
+    }
+    return String(val);
+  });
+}
+
+function compileTavernRegexPattern(rawPattern) {
+  const raw = String(rawPattern || '');
+  if (!raw) return null;
+  try {
+    const th = getTH();
+    if (typeof th?.builtin?.parseRegexFromString === 'function') {
+      const parsed = th.builtin.parseRegexFromString(raw);
+      if (parsed instanceof RegExp) return parsed;
+    }
+  } catch (e) {}
+  const m = raw.match(/^\/([\s\S]*)\/([gimsuydv]*)$/);
+  try {
+    if (m) return new RegExp(m[1], m[2]);
+    return new RegExp(raw, 'g');
+  } catch (e) {
+    return null;
+  }
+}
+
+function applyRegexListToText(text, regexList, source) {
+  let out = String(text || '');
+  const srcKey = source === 'user_input' ? 'user_input' : 'ai_output';
+  (Array.isArray(regexList) ? regexList : []).forEach((r) => {
+    if (!r || !r.enabled || !r.destination?.display) return;
+    if (r.source && !r.source[srcKey]) return;
+    const re = compileTavernRegexPattern(r.find_regex);
+    if (!re) return;
+    const repTpl = String(r.replace_string ?? '');
+    const trims = Array.isArray(r.trim_strings) ? r.trim_strings.filter(Boolean) : [];
+    try {
+      out = out.replace(re, (...args) => {
+        const fullMatch = args[0];
+        const hasGroupsObj = typeof args[args.length - 1] === 'object' && args[args.length - 1] !== null;
+        const groupsObj = hasGroupsObj ? args[args.length - 1] : null;
+        const offset = Number(hasGroupsObj ? args[args.length - 3] : args[args.length - 2]) || 0;
+        const captures = hasGroupsObj ? args.slice(1, -3) : args.slice(1, -2);
+        let trimmed = fullMatch;
+        trims.forEach((t) => { trimmed = trimmed.split(t).join(''); });
+        let replaced = repTpl.replace(/\{\{match\}\}/gi, () => trimmed);
+        replaced = replaced.replace(/\$([1-9]\d*|&|\$|`|'|<([^>]+)>)/g, (tok, key, groupName) => {
+          if (key === '$') return '$';
+          if (key === '&') return trimmed;
+          if (key === '`') return out.slice(0, offset);
+          if (key === "'") return out.slice(offset + fullMatch.length);
+          if (groupName) return (groupsObj && groupsObj[groupName] !== undefined) ? String(groupsObj[groupName]) : '';
+          const idx = Number(key) - 1;
+          return (idx >= 0 && idx < captures.length) ? String(captures[idx] ?? '') : tok;
+        });
+        return replaced;
+      });
+    } catch (e) {}
+  });
+  return out;
+}
+
+function captureRenderedCache(rawText, role, charName, mvuData) {
+  let text = String(rawText || '');
+  if (!text) return '';
+  const source = role === 'user' ? 'user_input' : 'ai_output';
+  if (mvuData) text = resolveMvuMacrosInText(text, mvuData);
+  if (hasTH('substitudeMacros')) {
+    try { text = callTH('substitudeMacros', text); } catch (e) {}
+  }
+  if (hasTH('formatAsTavernRegexedString')) {
+    try {
+      const opt = charName ? { character_name: charName } : {};
+      text = callTH('formatAsTavernRegexedString', text, source, 'display', opt);
+    } catch (e) {
+      if (charName) {
+        try { text = callTH('formatAsTavernRegexedString', text, source, 'display', {}); } catch (err2) {}
+      }
+    }
+  }
+  return text;
+}
+
+function buildFavBridgeScript(highlights = []) {
+  const hlJson = escapeJsonForScript(Array.isArray(highlights) ? highlights.filter(Boolean) : []);
+  return `<style>.td-fav-mark{background:rgba(250,204,21,0.48);color:inherit;border-radius:3px;padding:0 2px;}</style><script>(function(){
+  var __HL = ${hlJson};
+  function __applyMarks(){
+    if (!__HL || !__HL.length || !document.body) return;
+    var sorted = __HL.slice().sort(function(a,b){ return b.length - a.length; });
+    var skip = { SCRIPT:1, STYLE:1, TEXTAREA:1, IFRAME:1, MARK:1, NOSCRIPT:1 };
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    var nodes = [];
+    var n;
+    while ((n = walker.nextNode())) {
+      if (!n.nodeValue || !n.nodeValue.trim()) continue;
+      var p = n.parentElement;
+      if (!p || skip[p.tagName]) continue;
+      nodes.push(n);
+    }
+    nodes.forEach(function(node){
+      var txt = node.nodeValue;
+      var hit = false;
+      for (var i = 0; i < sorted.length; i++) {
+        if (sorted[i] && txt.indexOf(sorted[i]) >= 0) { hit = true; break; }
+      }
+      if (!hit) return;
+      var escaped = sorted.filter(Boolean).map(function(s){ return s.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&'); });
+      if (!escaped.length) return;
+      var re = new RegExp('(' + escaped.join('|') + ')', 'g');
+      var parts = txt.split(re);
+      if (parts.length <= 1) return;
+      var frag = document.createDocumentFragment();
+      parts.forEach(function(part, idx){
+        if (!part) return;
+        if (idx % 2 === 1) {
+          var m = document.createElement('mark');
+          m.className = 'td-fav-mark';
+          m.textContent = part;
+          frag.appendChild(m);
+        } else {
+          frag.appendChild(document.createTextNode(part));
+        }
+      });
+      if (node.parentNode) node.parentNode.replaceChild(frag, node);
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __applyMarks);
+  else __applyMarks();
+  setTimeout(__applyMarks, 180);
+  var __t = null;
+  function __postSel(){
+    var s = window.getSelection ? window.getSelection() : null;
+    var txt = s && !s.isCollapsed ? String(s.toString() || '').trim() : '';
+    try { window.parent.postMessage({ source: 'td-fav-preview', type: 'sel', text: txt }, '*'); } catch(e){}
+  }
+  document.addEventListener('selectionchange', function(){
+    if (__t) clearTimeout(__t);
+    __t = setTimeout(__postSel, 120);
+  });
+  document.addEventListener('mouseup', function(){ setTimeout(__postSel, 30); });
+  document.addEventListener('touchend', function(){ setTimeout(__postSel, 80); });
+  window.addEventListener('message', function(ev){
+    if (ev.data && ev.data.source === 'td-fav-preview' && ev.data.type === 'sel') {
+      try { window.parent.postMessage(ev.data, '*'); } catch(e){}
+    }
+  });
+})();<\/script>`;
+}
+
+function buildMvuShimScript(mvuData, floorId) {
+  const mvuJson = escapeJsonForScript(mvuData || { initialized_lorebooks: {}, stat_data: {} });
+  const floorVal = (typeof floorId === 'number' && !Number.isNaN(floorId)) ? floorId : 0;
+  return `<script>(function(){
+  var __TD_MVU = ${mvuJson};
+  var __TD_FLOOR = ${floorVal};
+  function __clone(v){ try { return JSON.parse(JSON.stringify(v)); } catch(e){ return v; } }
+  function __getVars(){ return __clone(__TD_MVU || { initialized_lorebooks: {}, stat_data: {} }); }
+  function __getAll(){
+    var base = __clone(__TD_MVU || {});
+    if (base && base.stat_data && typeof base.stat_data === 'object') {
+      return Object.assign({}, base, base.stat_data);
+    }
+    return base;
+  }
+  window.getCurrentMessageId = function(){ return __TD_FLOOR; };
+  window.getVariables = __getVars;
+  window.getAllVariables = __getAll;
+  window.Mvu = window.Mvu || {
+    events: {
+      VARIABLE_INITIALIZED: 'mag_variable_initiailized',
+      VARIABLE_UPDATE_STARTED: 'mag_variable_update_started',
+      COMMAND_PARSED: 'mag_command_parsed',
+      VARIABLE_UPDATE_ENDED: 'mag_variable_update_ended',
+      BEFORE_MESSAGE_UPDATE: 'mag_before_message_update'
+    },
+    getMvuData: __getVars,
+    replaceMvuData: function(){ return Promise.resolve(); },
+    parseMessage: function(){ return Promise.resolve(__getVars()); }
+  };
+  window.TavernHelper = window.TavernHelper || {
+    getVariables: __getVars,
+    getAllVariables: __getAll,
+    getCurrentMessageId: window.getCurrentMessageId
+  };
+  window.waitGlobalInitialized = function(name){
+    if (name === 'Mvu') return Promise.resolve(window.Mvu);
+    return Promise.resolve(window[name]);
+  };
+  window.eventOn = function(){ return { stop: function(){} }; };
+  window.eventOnce = function(){ return { stop: function(){} }; };
+  window.eventEmit = function(){ return Promise.resolve(); };
+})();<\/script>`;
+}
+
+function prepareEmbedDocHtml(rawDoc, mvuData, floorId, highlights) {
+  const shim = `${buildMvuShimScript(mvuData, floorId)}${buildFavBridgeScript(highlights)}`;
+  const doc = String(rawDoc || '');
+  if (/<head\b[^>]*>/i.test(doc)) {
+    return doc.replace(/<head\b[^>]*>/i, (m) => `${m}${shim}`);
+  }
+  if (/<html\b[^>]*>/i.test(doc)) {
+    return doc.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${shim}</head>`);
+  }
+  return `<!DOCTYPE html><html><head><meta charset='utf-8'>${shim}</head><body>${doc}</body></html>`;
 }
 
 function extractEmbeddedHtmlDocs(text) {
@@ -137,56 +397,77 @@ function extractEmbeddedHtmlDocs(text) {
   return { text: out, embeds };
 }
 
-function restoreEmbeddedHtmlDocs(html, embeds) {
+function restoreEmbeddedHtmlDocs(html, embeds, mvuData, floorId, highlights) {
   if (!Array.isArray(embeds) || embeds.length === 0) return html;
   return String(html || '').replace(/(?:<p>\s*)?TDEMBEDSLOT(\d+)END(?:\s*<\/p>)?/gi, (m, idxStr) => {
     const doc = embeds[Number(idxStr)];
     if (!doc) return '';
-    return `<iframe class='td-fav-embed-frame' sandbox='' referrerpolicy='no-referrer' srcdoc="${escapeHtml(sanitizeEmbedDocHtml(doc))}"></iframe>`;
+    const prepared = prepareEmbedDocHtml(doc, mvuData, floorId, highlights);
+    return `<iframe class='td-fav-embed-frame' sandbox='allow-scripts' referrerpolicy='no-referrer' srcdoc="${escapeHtml(prepared)}"></iframe>`;
   });
 }
 
+function getEffectiveMvuDataForFav(fav) {
+  if (fav?.mvuSnapshot && typeof fav.mvuSnapshot === 'object') return fav.mvuSnapshot;
+  const meta = getCurrentChatMeta();
+  if (fav && meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number') {
+    return captureFloorMvuSnapshot(fav.floorId);
+  }
+  return null;
+}
+
 function applyTavernBeautifyForPreview(rawText, fav = null) {
-  let text = String(rawText || '');
-  if (!text) return { html: '', embeds: [] };
-  const source = fav?.role === 'user' ? 'user_input' : 'ai_output';
-  const charName = fav?.charName || '';
+  const mvuData = getEffectiveMvuDataForFav(fav);
+  let text = '';
 
-  if (hasTH('substitudeMacros')) {
-    try {
-      text = callTH('substitudeMacros', text);
-    } catch (e) {
-      logWarn('渲染收藏宏替换失败', e);
+  if (fav?.renderedCache && typeof fav.renderedCache === 'string') {
+    text = mvuData ? resolveMvuMacrosInText(fav.renderedCache, mvuData) : fav.renderedCache;
+  } else {
+    text = String(rawText || '');
+    if (!text) return { html: '', embeds: [], mvuData };
+    const source = fav?.role === 'user' ? 'user_input' : 'ai_output';
+    const charName = fav?.charName || '';
+    const charId = fav?.charId || '';
+    const meta = getCurrentChatMeta();
+
+    if (mvuData) text = resolveMvuMacrosInText(text, mvuData);
+    if (hasTH('substitudeMacros')) {
+      try { text = callTH('substitudeMacros', text); } catch (e) {}
     }
-  }
 
-  let regexApplied = false;
-  if (hasTH('formatAsTavernRegexedString')) {
-    try {
-      const opt = charName ? { character_name: charName } : {};
-      text = callTH('formatAsTavernRegexedString', text, source, 'display', opt);
-      regexApplied = true;
-    } catch (e) {
-      if (charName) {
-        try {
-          text = callTH('formatAsTavernRegexedString', text, source, 'display', {});
-          regexApplied = true;
-        } catch (err2) {
-          logWarn('渲染收藏应用酒馆正则失败', err2);
-        }
-      } else {
-        logWarn('渲染收藏应用酒馆正则失败', e);
+    const inSameChar = !!(charId && meta.charId === charId) || (!charId && (!charName || meta.charName === charName));
+    if (inSameChar && hasTH('formatAsTavernRegexedString')) {
+      try {
+        const opt = charName ? { character_name: charName } : {};
+        text = callTH('formatAsTavernRegexedString', text, source, 'display', opt);
+      } catch (e) {
+        try { text = callTH('formatAsTavernRegexedString', text, source, 'display', {}); } catch (err2) {}
       }
+    } else if (hasTH('getTavernRegexes')) {
+      const mergedRegexes = [];
+      try { mergedRegexes.push(...(callTH('getTavernRegexes', { type: 'global' }) || [])); } catch (e) {}
+      try { mergedRegexes.push(...(callTH('getTavernRegexes', { type: 'preset', name: 'in_use' }) || [])); } catch (e) {}
+      if (charId || charName) {
+        try {
+          mergedRegexes.push(...(callTH('getTavernRegexes', { type: 'character', name: charId || charName }) || []));
+        } catch (e) {
+          if (charId && charName && charId !== charName) {
+            try {
+              mergedRegexes.push(...(callTH('getTavernRegexes', { type: 'character', name: charName }) || []));
+            } catch (e2) {}
+          }
+        }
+      }
+      text = applyRegexListToText(text, mergedRegexes, source);
+    } else if (hasTH('formatAsDisplayedMessage')) {
+      try {
+        return {
+          html: callTH('formatAsDisplayedMessage', String(rawText || ''), { message_id: 'last' }),
+          embeds: [],
+          mvuData,
+        };
+      } catch (e) {}
     }
-  }
-
-  if (!regexApplied && hasTH('formatAsDisplayedMessage')) {
-    try {
-      return {
-        html: callTH('formatAsDisplayedMessage', String(rawText || ''), { message_id: 'last' }),
-        embeds: [],
-      };
-    } catch (e) {}
   }
 
   const extracted = extractEmbeddedHtmlDocs(text);
@@ -202,12 +483,14 @@ function applyTavernBeautifyForPreview(rawText, fav = null) {
     logWarn('渲染收藏 Markdown 失败', e);
     html = escapeHtml(extracted.text).replace(/\n/g, '<br>');
   }
-  return { html, embeds: extracted.embeds };
+  return { html, embeds: extracted.embeds, mvuData };
 }
 
 function buildPreviewSrcdoc(rawText, fav = null) {
-  const { html, embeds } = applyTavernBeautifyForPreview(rawText, fav);
-  const safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds);
+  const { html, embeds, mvuData } = applyTavernBeautifyForPreview(rawText, fav);
+  const highlights = Array.isArray(fav?.highlights) ? fav.highlights : [];
+  const safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights);
+  const bridgeScript = buildFavBridgeScript(highlights);
   const theme = state.store?.settings?.theme || 'dark';
   const isLight = theme === 'light' || theme === 'parchment';
   const fg = isLight ? '#0f172a' : '#f1f5f9';
@@ -224,7 +507,7 @@ summary{cursor:pointer;font-weight:700;}
 hr{border:none;border-top:1px solid rgba(128,128,128,0.3);margin:8px 0;}
 blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,0.55);opacity:0.9;}
 .td-fav-embed-frame{display:block;width:100%;min-height:360px;border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:8px 0;background:transparent;}
-</style></head><body>${safeBody}</body></html>`;
+</style>${bridgeScript}</head><body>${safeBody}</body></html>`;
 }
 
 function getAllChatMessagesSafe() {
@@ -253,18 +536,25 @@ function addFavoriteItem({ kind, text, title = '', floorId = null, role = '', sp
   const cleanText = String(text || '').trim();
   if (!cleanText) return null;
   const ctxMeta = meta || getCurrentChatMeta();
+  const resolvedFloorId = (typeof floorId === 'number' && !Number.isNaN(floorId)) ? floorId : null;
+  const isMsg = kind === 'message';
+  const mvuSnapshot = (isMsg && resolvedFloorId !== null) ? captureFloorMvuSnapshot(resolvedFloorId) : null;
+  const renderedCache = isMsg ? captureRenderedCache(cleanText, role, ctxMeta.charName || '', mvuSnapshot) : '';
   const fav = {
     id: genId(),
-    kind: kind === 'message' ? 'message' : 'highlight',
+    kind: isMsg ? 'message' : 'highlight',
     title: String(title || '').trim(),
     content: cleanText,
+    ...(mvuSnapshot ? { mvuSnapshot } : {}),
+    ...(renderedCache ? { renderedCache } : {}),
+    highlights: [],
     note: String(note || '').trim(),
     tags: Array.isArray(tags) ? tags.filter(Boolean) : [],
     pinned: false,
     charId: ctxMeta.charId || '',
     charName: ctxMeta.charName || '',
     chatId: ctxMeta.chatId || '',
-    floorId: (typeof floorId === 'number' && !Number.isNaN(floorId)) ? floorId : null,
+    floorId: resolvedFloorId,
     role: String(role || ''),
     speaker: String(speaker || ''),
     createdAt: Date.now(),
@@ -491,11 +781,26 @@ function onDocScrollHideSel() {
   }
 }
 
+function onPreviewIframeMessage(ev) {
+  const data = ev?.data;
+  if (!data || data.source !== 'td-fav-preview' || data.type !== 'sel') return;
+  const pc = state.previewCtx;
+  if (!pc || pc.type !== 'favDetail') return;
+  const txt = String(data.text || '').trim().slice(0, 500);
+  pc.selectedText = txt;
+  const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='fav-add-highlight']");
+  if (btn) {
+    btn.classList.toggle('warn', !!txt);
+    btn.textContent = txt ? `高亮选中 (${txt.length}字)` : '+ 高亮词句';
+  }
+}
+
 export function initSelectionQuickBar() {
   if (selListenersBound) return;
   selListenersBound = true;
   document.addEventListener('selectionchange', onDocSelectionChange);
   document.addEventListener('scroll', onDocScrollHideSel, true);
+  window.addEventListener('message', onPreviewIframeMessage);
 }
 
 export function destroySelectionQuickBar() {
@@ -509,6 +814,7 @@ export function destroySelectionQuickBar() {
   }
   document.removeEventListener('selectionchange', onDocSelectionChange);
   document.removeEventListener('scroll', onDocScrollHideSel, true);
+  window.removeEventListener('message', onPreviewIframeMessage);
   selQuickBarEl?.remove();
   selQuickBarEl = null;
   pendingSelectionInfo = null;
@@ -768,8 +1074,25 @@ export const journalUiModule = {
       const canJump = !!(meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number');
 
       const bodyViewHtml = viewMode === 'render'
-        ? `<iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`
+        ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`
         : `<textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:220px;font-size:12.5px;'>${escapeHtml(fav.content)}</textarea>`;
+      const hlList = Array.isArray(fav.highlights) ? fav.highlights.filter(Boolean) : [];
+      const curSel = String(pc.selectedText || '').trim();
+      const hlBarHtml = viewMode === 'render'
+        ? `
+          <div class='td-fav-hl-bar'>
+            <button type='button' class='td-btn xs ${curSel ? 'warn' : ''}' data-action='fav-add-highlight'>${curSel ? `高亮选中 (${curSel.length}字)` : '+ 高亮词句'}</button>
+            ${hlList.length > 0 ? `<span class='td-src-badge'>已高亮 ${hlList.length} 处</span>` : `<span style='font-size:11px;color:var(--td-text-dim);'>选中正文文字后点此高亮</span>`}
+          </div>
+          ${hlList.length > 0 ? `
+            <div class='td-fav-hl-chips td-scroll'>
+              ${hlList.map((txt, idx) => `
+                <span class='td-fav-hl-chip'>
+                  <button type='button' class='td-fav-hl-txt' data-action='fav-copy-highlight' data-idx='${idx}' title='点击复制：${escapeHtml(txt)}'>${escapeHtml(txt)}</button>
+                  <button type='button' class='td-fav-hl-del' data-action='fav-del-highlight' data-idx='${idx}' title='移除此高亮'>×</button>
+                </span>`).join('')}
+            </div>` : ''}`
+        : '';
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
@@ -787,12 +1110,14 @@ export const journalUiModule = {
               ${fav.charName ? `<span class='td-meta-tag'>${escapeHtml(fav.charName)}</span>` : ''}
               ${typeof fav.floorId === 'number' ? `<span class='td-meta-tag'>楼层 #${fav.floorId}</span>` : ''}
               ${fav.speaker ? `<span class='td-meta-tag'>${escapeHtml(fav.speaker)}</span>` : ''}
+              ${fav.mvuSnapshot ? `<span class='td-meta-tag'>含 MVU 快照</span>` : ''}
               <span class='td-meta-tag'>${escapeHtml(formatTime(fav.createdAt))}</span>
             </div>
             <div class='td-pv-seg' style='align-self:flex-start;'>
               <button type='button' class='td-pv-seg-btn ${viewMode === 'render' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='render'>渲染预览</button>
               <button type='button' class='td-pv-seg-btn ${viewMode === 'raw' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='raw'>原文${hasExtra ? '(含附加块)' : ''}</button>
             </div>
+            ${hlBarHtml}
             <div style='flex:1;min-height:200px;display:flex;flex-direction:column;'>${bodyViewHtml}</div>
             <details class='td-attr-diff-box' ${pc.editMetaOpen ? 'open' : ''}>
               <summary class='td-attr-diff-head' data-action='fav-detail-toggle-meta'>
@@ -1056,7 +1381,9 @@ export const journalUiModule = {
 
     if (action === 'fav-jump') {
       const floor = Number(actionEl.getAttribute('data-floor'));
-      jumpToChatFloor(floor);
+      if (jumpToChatFloor(floor)) {
+        uiCtx.setPanelOpen(false, true);
+      }
       return true;
     }
 
@@ -1066,7 +1393,54 @@ export const journalUiModule = {
       if (!fav) return false;
       if (action === 'fav-detail-mode') {
         pc.viewMode = actionEl.getAttribute('data-mode') || 'raw';
+        pc.selectedText = '';
         uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'fav-add-highlight') {
+        const pushHighlight = (rawPhrase) => {
+          const phrase = String(rawPhrase || '').trim();
+          if (!phrase) return;
+          fav.highlights = Array.isArray(fav.highlights) ? fav.highlights : [];
+          if (!fav.highlights.includes(phrase)) {
+            fav.highlights.unshift(phrase);
+            saveStore(state.store);
+            notify('success', '已高亮并保存该词句');
+          } else {
+            notify('info', '该词句已在高亮列表中');
+          }
+          pc.selectedText = '';
+          uiCtx.renderPreviewModal();
+        };
+        if (pc.selectedText && pc.selectedText.trim()) {
+          pushHighlight(pc.selectedText);
+        } else {
+          openPrompt({
+            title: '手动高亮词句',
+            placeholder: '粘贴或输入要高亮的词句...',
+            defaultValue: '',
+            confirmText: '高亮',
+            onConfirm: pushHighlight,
+          });
+        }
+        return true;
+      }
+      if (action === 'fav-copy-highlight') {
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        const txt = Array.isArray(fav.highlights) ? fav.highlights[idx] : '';
+        if (txt) {
+          copyToClipboard(txt).then(() => notify('success', '已复制高亮词句')).catch(() => notify('error', '复制失败'));
+        }
+        return true;
+      }
+      if (action === 'fav-del-highlight') {
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        if (Array.isArray(fav.highlights) && idx >= 0 && idx < fav.highlights.length) {
+          fav.highlights.splice(idx, 1);
+          saveStore(state.store);
+          uiCtx.renderPreviewModal();
+          notify('info', '已移除高亮');
+        }
         return true;
       }
       if (action === 'fav-detail-toggle-meta') {

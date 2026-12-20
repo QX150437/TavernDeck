@@ -1759,3 +1759,24 @@
   width: 26px;
   height: 26px;
 }
+.td-fav-hl-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0;
+}
+.td-fav-hl-chips {
+  display: flex; flex-wrap: wrap; gap: 5px; max-height: 62px; overflow-y: auto; flex-shrink: 0;
+}
+.td-fav-hl-chip {
+  display: inline-flex; align-items: center; max-width: 100%;
+  border-radius: 99px; border: 1px solid rgba(250, 204, 21, 0.55);
+  background: rgba(250, 204, 21, 0.16); overflow: hidden;
+}
+.td-fav-hl-txt {
+  border: none; background: transparent; color: var(--td-text);
+  font-size: 11px; font-weight: 600; padding: 2px 6px 2px 9px;
+  max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.td-fav-hl-del {
+  border: none; background: transparent; color: var(--td-text-muted);
+  font-size: 13px; line-height: 1; padding: 2px 7px 2px 2px; cursor: pointer;
+}
+.td-fav-hl-del:hover { color: var(--td-danger); }
