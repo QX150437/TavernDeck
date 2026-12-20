@@ -1,5 +1,8 @@
 # TavernDeck 更新日志
 
+- **v1.8.9** (2026-12-20)
+  - 修复收藏夹「渲染预览」中角色卡美化脚本因缺少 jQuery 报 `Uncaught ReferenceError: $ is not defined` 的问题：在隔离 `iframe` 中内联注入轻量 `$` / `jQuery` 兼容层（支持选择器、DOM/样式/属性操作、事件委托与常用静态方法）。
+
 - **v1.8.8** (2026-12-20)
   - 增强收藏夹 MVU 快照采集：补充 `swipes_data`、酒馆原生 `chat[floor].variables` 读取与向前楼层回溯查找 `stat_data`（与 MVU 查看器一致）。
   - 在收藏夹预览隔离 `iframe` 中补齐轻量 Lodash `_` 常用方法、`getIframeName`、`errorCatched` 等兼容接口，并增加脚本运行报错轻量回显条与「无 MVU 快照」状态标签，便于直接定位美化脚本异常。
