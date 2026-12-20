@@ -1102,6 +1102,9 @@ function handleRootKeydown(e) {
     else if (e.target.id === 'td-panel-width-input' || e.target.id === 'td-panel-height-input') {
       modalLayerEl.querySelector("[data-action='apply-panel-size']")?.click();
     }
+    else if (e.target.id === 'td-note-cat-new-input') {
+      modalLayerEl.querySelector("[data-action='note-cat-add']")?.click();
+    }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {
     e.preventDefault();

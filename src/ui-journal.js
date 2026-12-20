@@ -6,8 +6,28 @@ import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
 
-const NOTE_TAGS = ['约定', '生日', '喜好', '设定', '重要', '待办'];
+const DEFAULT_NOTE_TAGS = ['约定', '生日', '喜好', '设定', '重要', '待办'];
 const EXTRA_BLOCK_RE = /<(think|thinking|thought|UpdateVariable|status|status_bar|statusbar|state|mini_theater|theater|剧场|小剧场|状态栏|details)\b[^>]*>[\s\S]*?<\/\1>/gi;
+
+function getNoteCategories() {
+  const ext = state.store?.extensions;
+  if (Array.isArray(ext?.noteCategories)) {
+    return ext.noteCategories.filter((x) => typeof x === 'string' && x.trim());
+  }
+  return DEFAULT_NOTE_TAGS.slice();
+}
+
+function saveNoteCategories(list) {
+  state.store.extensions = state.store.extensions || {};
+  const cleaned = Array.from(new Set(
+    (Array.isArray(list) ? list : [])
+      .map((s) => String(s || '').trim())
+      .filter(Boolean),
+  ));
+  state.store.extensions.noteCategories = cleaned;
+  saveStore(state.store);
+  return cleaned;
+}
 
 let journalSearchTimer = null;
 let selQuickBarEl = null;
@@ -123,19 +143,32 @@ function escapeJsonForScript(obj) {
 function captureFloorMvuSnapshot(floorId) {
   if (typeof floorId !== 'number' || Number.isNaN(floorId) || floorId < 0) return null;
   const opt = { type: 'message', message_id: floorId };
-  let raw = null;
+  const candidates = [];
   try {
     if (typeof window !== 'undefined' && window.Mvu && typeof window.Mvu.getMvuData === 'function') {
-      raw = window.Mvu.getMvuData(opt);
-    } else if (hasTH('getVariables')) {
-      raw = callTH('getVariables', opt);
+      const d = window.Mvu.getMvuData(opt);
+      if (d && typeof d === 'object') candidates.push(d);
     }
-  } catch (e) {
-    return null;
-  }
-  if (!raw || typeof raw !== 'object') return null;
+  } catch (e) {}
   try {
-    return JSON.parse(JSON.stringify(raw));
+    if (hasTH('getVariables')) {
+      const d = callTH('getVariables', opt);
+      if (d && typeof d === 'object') candidates.push(d);
+    }
+  } catch (e) {}
+  try {
+    if (hasTH('getChatMessages')) {
+      const msg = callTH('getChatMessages', floorId)?.[0];
+      if (msg?.data && typeof msg.data === 'object') candidates.push(msg.data);
+    }
+  } catch (e) {}
+
+  const best = candidates.find((d) => d && d.stat_data && typeof d.stat_data === 'object')
+    || candidates.find((d) => d && Object.keys(d).length > 0)
+    || null;
+  if (!best) return null;
+  try {
+    return JSON.parse(JSON.stringify(best));
   } catch (e) {
     return null;
   }
@@ -320,12 +353,18 @@ function buildFavBridgeScript(highlights = []) {
 })();<\/script>`;
 }
 
-function buildMvuShimScript(mvuData, floorId) {
+function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
   const mvuJson = escapeJsonForScript(mvuData || { initialized_lorebooks: {}, stat_data: {} });
   const floorVal = (typeof floorId === 'number' && !Number.isNaN(floorId)) ? floorId : 0;
+  const metaJson = escapeJsonForScript({
+    speaker: embedMeta?.speaker || '',
+    role: embedMeta?.role || 'assistant',
+    message: embedMeta?.message || '',
+  });
   return `<script>(function(){
   var __TD_MVU = ${mvuJson};
   var __TD_FLOOR = ${floorVal};
+  var __TD_META = ${metaJson};
   function __clone(v){ try { return JSON.parse(JSON.stringify(v)); } catch(e){ return v; } }
   function __getVars(){ return __clone(__TD_MVU || { initialized_lorebooks: {}, stat_data: {} }); }
   function __getAll(){
@@ -335,9 +374,37 @@ function buildMvuShimScript(mvuData, floorId) {
     }
     return base;
   }
+  function __getChatMsgs(){
+    return [{
+      message_id: __TD_FLOOR,
+      name: __TD_META.speaker || '',
+      role: __TD_META.role || 'assistant',
+      is_hidden: false,
+      message: __TD_META.message || '',
+      data: __getVars(),
+      extra: {}
+    }];
+  }
+  function __noop(){ return { stop: function(){} }; }
+  function __noopAsync(){ return Promise.resolve(); }
   window.getCurrentMessageId = function(){ return __TD_FLOOR; };
+  window.getLastMessageId = function(){ return __TD_FLOOR; };
   window.getVariables = __getVars;
   window.getAllVariables = __getAll;
+  window.getChatMessages = __getChatMsgs;
+  window.substitudeMacros = function(s){ return String(s == null ? '' : s); };
+  window.triggerSlash = function(){ return Promise.resolve(''); };
+  window.eventOn = __noop;
+  window.eventOnce = __noop;
+  window.eventMakeLast = __noop;
+  window.eventMakeFirst = __noop;
+  window.eventRemoveListener = function(){};
+  window.eventEmit = __noopAsync;
+  window.eventEmitAndWait = function(){};
+  window.toastr = window.toastr || {
+    info: function(){}, success: function(){}, warning: function(){}, error: function(){},
+    clear: function(){}, remove: function(){}
+  };
   window.Mvu = window.Mvu || {
     events: {
       VARIABLE_INITIALIZED: 'mag_variable_initiailized',
@@ -347,26 +414,42 @@ function buildMvuShimScript(mvuData, floorId) {
       BEFORE_MESSAGE_UPDATE: 'mag_before_message_update'
     },
     getMvuData: __getVars,
-    replaceMvuData: function(){ return Promise.resolve(); },
-    parseMessage: function(){ return Promise.resolve(__getVars()); }
+    replaceMvuData: __noopAsync,
+    parseMessage: function(){ return Promise.resolve(__getVars()); },
+    isDuringExtraAnalysis: function(){ return false; }
   };
   window.TavernHelper = window.TavernHelper || {
     getVariables: __getVars,
     getAllVariables: __getAll,
-    getCurrentMessageId: window.getCurrentMessageId
+    getChatMessages: __getChatMsgs,
+    getCurrentMessageId: window.getCurrentMessageId,
+    getLastMessageId: window.getLastMessageId,
+    substitudeMacros: window.substitudeMacros,
+    triggerSlash: window.triggerSlash,
+    eventOn: __noop,
+    eventOnce: __noop,
+    eventEmit: __noopAsync,
+    builtin: { renderMarkdown: function(s){ return String(s == null ? '' : s); }, uuidv4: function(){ return 'td-fav'; } }
+  };
+  window.SillyTavern = window.SillyTavern || {
+    getContext: function(){
+      return {
+        chat: __getChatMsgs(),
+        name1: 'User',
+        name2: __TD_META.speaker || '',
+        chatId: 'td-fav-preview'
+      };
+    }
   };
   window.waitGlobalInitialized = function(name){
     if (name === 'Mvu') return Promise.resolve(window.Mvu);
     return Promise.resolve(window[name]);
   };
-  window.eventOn = function(){ return { stop: function(){} }; };
-  window.eventOnce = function(){ return { stop: function(){} }; };
-  window.eventEmit = function(){ return Promise.resolve(); };
 })();<\/script>`;
 }
 
-function prepareEmbedDocHtml(rawDoc, mvuData, floorId, highlights) {
-  const shim = `${buildMvuShimScript(mvuData, floorId)}${buildFavBridgeScript(highlights)}`;
+function prepareEmbedDocHtml(rawDoc, mvuData, floorId, highlights, embedMeta = null) {
+  const shim = `${buildMvuShimScript(mvuData, floorId, embedMeta)}${buildFavBridgeScript(highlights)}`;
   const doc = String(rawDoc || '');
   if (/<head\b[^>]*>/i.test(doc)) {
     return doc.replace(/<head\b[^>]*>/i, (m) => `${m}${shim}`);
@@ -397,13 +480,13 @@ function extractEmbeddedHtmlDocs(text) {
   return { text: out, embeds };
 }
 
-function restoreEmbeddedHtmlDocs(html, embeds, mvuData, floorId, highlights) {
+function restoreEmbeddedHtmlDocs(html, embeds, mvuData, floorId, highlights, embedMeta = null) {
   if (!Array.isArray(embeds) || embeds.length === 0) return html;
   return String(html || '').replace(/(?:<p>\s*)?TDEMBEDSLOT(\d+)END(?:\s*<\/p>)?/gi, (m, idxStr) => {
     const doc = embeds[Number(idxStr)];
     if (!doc) return '';
-    const prepared = prepareEmbedDocHtml(doc, mvuData, floorId, highlights);
-    return `<iframe class='td-fav-embed-frame' sandbox='allow-scripts' referrerpolicy='no-referrer' srcdoc="${escapeHtml(prepared)}"></iframe>`;
+    const prepared = prepareEmbedDocHtml(doc, mvuData, floorId, highlights, embedMeta);
+    return `<iframe class='td-fav-embed-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(prepared)}"></iframe>`;
   });
 }
 
@@ -489,7 +572,12 @@ function applyTavernBeautifyForPreview(rawText, fav = null) {
 function buildPreviewSrcdoc(rawText, fav = null) {
   const { html, embeds, mvuData } = applyTavernBeautifyForPreview(rawText, fav);
   const highlights = Array.isArray(fav?.highlights) ? fav.highlights : [];
-  const safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights);
+  const embedMeta = {
+    speaker: fav?.speaker || '',
+    role: fav?.role || 'assistant',
+    message: String(rawText || ''),
+  };
+  const safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights, embedMeta);
   const bridgeScript = buildFavBridgeScript(highlights);
   const theme = state.store?.settings?.theme || 'dark';
   const isLight = theme === 'light' || theme === 'parchment';
@@ -960,22 +1048,45 @@ function renderNotesModal(m, modalLayerEl) {
     .slice()
     .sort((a, b) => (!!b.pinned - !!a.pinned) || ((b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)));
 
-  const draftTagChips = NOTE_TAGS.map((t) => (
+  const categories = getNoteCategories();
+  const catMgrOpen = !!m.catMgrOpen;
+
+  const draftTagChips = categories.map((t) => (
     `<button type='button' class='td-chip sm ${draftTag === t ? 'active' : ''}' data-action='note-pick-draft-tag' data-tag='${escapeHtml(t)}'>${escapeHtml(t)}</button>`
   )).join('');
 
-  const filterTagChips = NOTE_TAGS.map((t) => (
+  const filterTagChips = categories.map((t) => (
     `<button type='button' class='td-chip sm ${tagFilter === t ? 'active' : ''}' data-action='note-set-tag-filter' data-tag='${escapeHtml(t)}'>${escapeHtml(t)}</button>`
   )).join('');
+
+  const catMgrHtml = catMgrOpen ? `
+    <div class='td-note-cat-mgr'>
+      <div style='display:flex;gap:6px;align-items:center;'>
+        <input class='td-input' id='td-note-cat-new-input' type='text' placeholder='新分类名称（回车添加）...' style='flex:1;height:28px;font-size:12px;border-radius:8px;' />
+        <button type='button' class='td-btn sm primary' data-action='note-cat-add' style='height:28px;'>${ICONS.plus} 添加</button>
+        <button type='button' class='td-btn sm' data-action='note-cat-reset' style='height:28px;' title='恢复默认分类'>默认</button>
+      </div>
+      <div class='td-note-cat-list'>
+        ${categories.length > 0
+          ? categories.map((t) => `
+              <span class='td-note-cat-chip'>
+                <span class='td-note-cat-name'>${escapeHtml(t)}</span>
+                <button type='button' class='td-note-cat-op' data-action='note-cat-rename' data-tag='${escapeHtml(t)}' title='重命名'>${ICONS.edit}</button>
+                <button type='button' class='td-note-cat-op del' data-action='note-cat-del' data-tag='${escapeHtml(t)}' title='删除分类'>×</button>
+              </span>`).join('')
+          : `<span style='font-size:11.5px;color:var(--td-text-dim);'>暂无自定义分类，请在上方添加</span>`}
+      </div>
+    </div>` : '';
 
   const rowsHtml = filtered.map((it) => {
     const isEditing = m.editingId === it.id;
     const metaText = [it.charName || '', formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
     if (isEditing) {
+      const editTags = categories.includes(m.editTag) || !m.editTag ? categories : [m.editTag, ...categories];
       return `
         <div class='td-mgr-row is-active'>
           <div class='td-filter-bar' style='gap:4px;'>
-            ${NOTE_TAGS.map((t) => `<button type='button' class='td-chip sm ${m.editTag === t ? 'active' : ''}' data-action='note-pick-edit-tag' data-tag='${escapeHtml(t)}'>${escapeHtml(t)}</button>`).join('')}
+            ${editTags.map((t) => `<button type='button' class='td-chip sm ${m.editTag === t ? 'active' : ''}' data-action='note-pick-edit-tag' data-tag='${escapeHtml(t)}'>${escapeHtml(t)}</button>`).join('')}
           </div>
           <textarea class='td-textarea td-scroll' id='td-note-edit-text' style='min-height:76px;height:84px;font-size:13px;font-family:inherit;'>${escapeHtml(m.editContent ?? it.content)}</textarea>
           <div class='td-mgr-row-actions' style='justify-content:flex-end;'>
@@ -1032,7 +1143,9 @@ function renderNotesModal(m, modalLayerEl) {
           <span style='opacity:0.35;'>|</span>
           <button type='button' class='td-chip sm ${tagFilter === 'all' ? 'active' : ''}' data-action='note-set-tag-filter' data-tag='all'>全部标签</button>
           ${filterTagChips}
+          <button type='button' class='td-chip sm ${catMgrOpen ? 'active' : ''}' data-action='note-toggle-cat-mgr' style='margin-left:auto;'>${ICONS.sliders} 管理分类</button>
         </div>
+        ${catMgrHtml}
         <div class='td-picker-list td-scroll'>
           ${rowsHtml || "<div class='td-group-empty'>暂无笔记，在上方输入即可快速记录</div>"}
         </div>
@@ -1074,7 +1187,7 @@ export const journalUiModule = {
       const canJump = !!(meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number');
 
       const bodyViewHtml = viewMode === 'render'
-        ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`
+        ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`
         : `<textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:220px;font-size:12.5px;'>${escapeHtml(fav.content)}</textarea>`;
       const hlList = Array.isArray(fav.highlights) ? fav.highlights.filter(Boolean) : [];
       const curSel = String(pc.selectedText || '').trim();
@@ -1573,6 +1686,90 @@ export const journalUiModule = {
       if (action === 'note-set-tag-filter') {
         m.tagFilter = actionEl.getAttribute('data-tag') || 'all';
         uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'note-toggle-cat-mgr') {
+        m.catMgrOpen = !m.catMgrOpen;
+        uiCtx.renderModal();
+        if (m.catMgrOpen) modalLayerEl?.querySelector('#td-note-cat-new-input')?.focus();
+        return true;
+      }
+      if (action === 'note-cat-add') {
+        const inp = modalLayerEl?.querySelector('#td-note-cat-new-input');
+        const name = (inp?.value || '').trim();
+        if (!name) {
+          notify('warning', '请输入分类名称');
+          inp?.focus();
+          return true;
+        }
+        const cats = getNoteCategories();
+        if (cats.includes(name)) {
+          notify('info', `分类「${name}」已存在`);
+          return true;
+        }
+        saveNoteCategories([...cats, name]);
+        uiCtx.renderModal();
+        modalLayerEl?.querySelector('#td-note-cat-new-input')?.focus();
+        notify('success', `已添加分类「${name}」`);
+        return true;
+      }
+      if (action === 'note-cat-rename') {
+        const oldTag = actionEl.getAttribute('data-tag') || '';
+        if (!oldTag) return true;
+        openPrompt({
+          title: `重命名分类 · ${oldTag}`,
+          placeholder: '请输入新分类名称',
+          defaultValue: oldTag,
+          confirmText: '保存',
+          onConfirm: (rawName) => {
+            const newTag = String(rawName || '').trim();
+            if (!newTag || newTag === oldTag) return;
+            const cats = getNoteCategories().map((c) => (c === oldTag ? newTag : c));
+            saveNoteCategories(cats);
+            ensureNotesStore().forEach((n) => {
+              if (n && n.tag === oldTag) n.tag = newTag;
+            });
+            if (m.draftTag === oldTag) m.draftTag = newTag;
+            if (m.tagFilter === oldTag) m.tagFilter = newTag;
+            if (m.editTag === oldTag) m.editTag = newTag;
+            saveStore(state.store);
+            uiCtx.renderModal();
+            notify('success', `已将分类重命名为「${newTag}」`);
+          },
+        });
+        return true;
+      }
+      if (action === 'note-cat-del') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        if (!tag) return true;
+        const usedCnt = ensureNotesStore().filter((n) => n && n.tag === tag).length;
+        openConfirm({
+          title: '删除分类确认',
+          message: usedCnt > 0
+            ? `确定要删除分类「${tag}」吗？已有 ${usedCnt} 条笔记使用该分类，删除后这些笔记将变为未分类（内容不会丢失）。`
+            : `确定要删除分类「${tag}」吗？`,
+          confirmText: '确认删除',
+          onConfirm: () => {
+            saveNoteCategories(getNoteCategories().filter((c) => c !== tag));
+            if (usedCnt > 0) {
+              ensureNotesStore().forEach((n) => {
+                if (n && n.tag === tag) n.tag = '';
+              });
+            }
+            if (m.draftTag === tag) m.draftTag = '';
+            if (m.tagFilter === tag) m.tagFilter = 'all';
+            if (m.editTag === tag) m.editTag = '';
+            saveStore(state.store);
+            uiCtx.renderModal();
+            notify('info', `已删除分类「${tag}」`);
+          },
+        });
+        return true;
+      }
+      if (action === 'note-cat-reset') {
+        saveNoteCategories(DEFAULT_NOTE_TAGS.slice());
+        uiCtx.renderModal();
+        notify('success', '已恢复默认笔记分类');
         return true;
       }
       if (action === 'note-clear-search') {

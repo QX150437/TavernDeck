@@ -1,5 +1,9 @@
 # TavernDeck 更新日志
 
+- **v1.8.7** (2026-12-20)
+  - 修复收藏夹「渲染预览」中角色卡 MVU 数值未显示及美化内交互按钮无响应的问题：补全 `captureFloorMvuSnapshot` 多源采集兜底，并在隔离 `iframe` 中补齐 `getChatMessages`、`getLastMessageId`、`substitudeMacros`、`triggerSlash`、`toastr`、`SillyTavern.getContext` 等只读兼容接口与 `allow-forms allow-modals` 权限。
+  - 聊天笔记分类支持自由管理：新增内联「管理分类」面板，支持新增、重命名（自动同步已有笔记）、删除与恢复默认分类，持久化于全局扩展字段。
+
 - **v1.8.6** (2026-12-20)
   - 收藏消息时同步保存楼层 MVU 变量快照与正则渲染缓存，支持脱离聊天完整还原角色卡美化及对应楼层的 MVU 数值（通过 `sandbox='allow-scripts'` 隔离 iframe 注入只读 MVU 模拟接口）。
   - 收藏夹「渲染预览」支持手动高亮所选词句（含持久化 `<mark>` 高亮、一键复制与取消高亮，并支持手动粘贴补充）。

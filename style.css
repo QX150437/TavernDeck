@@ -1780,3 +1780,28 @@
   font-size: 13px; line-height: 1; padding: 2px 7px 2px 2px; cursor: pointer;
 }
 .td-fav-hl-del:hover { color: var(--td-danger); }
+.td-note-cat-mgr {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px; border-radius: 10px;
+  background: var(--td-surface); border: 1px solid var(--td-border-strong);
+  flex-shrink: 0;
+}
+.td-note-cat-list {
+  display: flex; flex-wrap: wrap; gap: 5px;
+}
+.td-note-cat-chip {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px 4px 2px 8px; border-radius: 99px;
+  border: 1px solid var(--td-border-strong); background: var(--td-bg-solid);
+  font-size: 11.5px; font-weight: 600; color: var(--td-text);
+}
+.td-note-cat-name { padding-right: 2px; }
+.td-note-cat-op {
+  width: 18px; height: 18px; border: none; border-radius: 50%;
+  background: transparent; color: var(--td-text-muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; cursor: pointer; font-size: 13px; line-height: 1;
+}
+.td-note-cat-op svg { width: 11px; height: 11px; }
+.td-note-cat-op:hover { background: var(--td-surface-hover); color: var(--td-accent); }
+.td-note-cat-op.del:hover { background: var(--td-danger-soft); color: var(--td-danger); }
