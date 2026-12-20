@@ -101,24 +101,79 @@ function sanitizeRenderHtml(rawHtml) {
   }
 }
 
-function buildPreviewSrcdoc(rawText) {
-  let html = '';
+function isMobileSelectionViewport() {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (getST()?.isMobile?.()) return true;
+  } catch (e) {}
+  if (window.innerWidth <= 768) return true;
+  try {
+    if (window.matchMedia?.('(pointer: coarse)')?.matches) return true;
+  } catch (e) {}
+  return false;
+}
+
+function applyTavernBeautifyForPreview(rawText, fav = null) {
+  let text = String(rawText || '');
+  if (!text) return '';
+  const source = fav?.role === 'user' ? 'user_input' : 'ai_output';
+  const charName = fav?.charName || '';
+
+  if (hasTH('substitudeMacros')) {
+    try {
+      text = callTH('substitudeMacros', text);
+    } catch (e) {
+      logWarn('渲染收藏宏替换失败', e);
+    }
+  }
+
+  let regexApplied = false;
+  if (hasTH('formatAsTavernRegexedString')) {
+    try {
+      const opt = charName ? { character_name: charName } : {};
+      text = callTH('formatAsTavernRegexedString', text, source, 'display', opt);
+      regexApplied = true;
+    } catch (e) {
+      if (charName) {
+        try {
+          text = callTH('formatAsTavernRegexedString', text, source, 'display', {});
+          regexApplied = true;
+        } catch (err2) {
+          logWarn('渲染收藏应用酒馆正则失败', err2);
+        }
+      } else {
+        logWarn('渲染收藏应用酒馆正则失败', e);
+      }
+    }
+  }
+
+  if (!regexApplied && hasTH('formatAsDisplayedMessage')) {
+    try {
+      return callTH('formatAsDisplayedMessage', String(rawText || ''), { message_id: 'last' });
+    } catch (e) {}
+  }
+
   try {
     const th = getTH();
     if (typeof th?.builtin?.renderMarkdown === 'function') {
-      html = th.builtin.renderMarkdown(String(rawText || ''));
-    } else {
-      html = escapeHtml(rawText || '').replace(/\n/g, '<br>');
+      return th.builtin.renderMarkdown(text);
     }
   } catch (e) {
-    html = escapeHtml(rawText || '').replace(/\n/g, '<br>');
+    logWarn('渲染收藏 Markdown 失败', e);
   }
+  return escapeHtml(text).replace(/\n/g, '<br>');
+}
+
+function buildPreviewSrcdoc(rawText, fav = null) {
+  const html = applyTavernBeautifyForPreview(rawText, fav);
   const theme = state.store?.settings?.theme || 'dark';
   const isLight = theme === 'light' || theme === 'parchment';
   const fg = isLight ? '#0f172a' : '#f1f5f9';
   const bg = theme === 'parchment' ? '#ede0c2' : (theme === 'light' ? '#f8fafc' : '#0b0d14');
   return `<!DOCTYPE html><html><head><meta charset='utf-8'><style>
+*{box-sizing:border-box;}
 html,body{margin:0;padding:10px 12px;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:13px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
+img{max-width:100%;height:auto;}
 p{margin:0 0 8px;}p:last-child{margin-bottom:0;}
 pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background:rgba(128,128,128,0.16);border-radius:4px;}
 pre{padding:8px 10px;overflow-x:auto;}code{padding:1px 4px;}
@@ -335,13 +390,20 @@ function handleChatSelectionChange() {
 
   if (selQuickBarEl) {
     const vp = uiCtx.getViewportRect();
-    const barW = 216;
-    const rawLeft = rect.left + rect.width / 2 - barW / 2;
-    const left = Math.max(vp.x + 8, Math.min(vp.x + vp.w - barW - 8, Math.round(rawLeft)));
-    const topAbove = rect.top - 42;
-    const top = topAbove >= vp.y + 8 ? Math.round(topAbove) : Math.min(vp.y + vp.h - 46, Math.round(rect.bottom + 8));
-    selQuickBarEl.style.left = `${left}px`;
-    selQuickBarEl.style.top = `${top}px`;
+    if (isMobileSelectionViewport()) {
+      selQuickBarEl.classList.add('is-docked-bottom');
+      selQuickBarEl.style.left = `${Math.round(vp.x + vp.w / 2)}px`;
+      selQuickBarEl.style.top = `${Math.round(vp.y + vp.h - 58)}px`;
+    } else {
+      selQuickBarEl.classList.remove('is-docked-bottom');
+      const barW = 216;
+      const rawLeft = rect.left + rect.width / 2 - barW / 2;
+      const left = Math.max(vp.x + 8, Math.min(vp.x + vp.w - barW - 8, Math.round(rawLeft)));
+      const topAbove = rect.top - 42;
+      const top = topAbove >= vp.y + 8 ? Math.round(topAbove) : Math.min(vp.y + vp.h - 46, Math.round(rect.bottom + 8));
+      selQuickBarEl.style.left = `${left}px`;
+      selQuickBarEl.style.top = `${top}px`;
+    }
     selQuickBarEl.classList.add('is-open');
   }
 }
@@ -635,7 +697,7 @@ export const journalUiModule = {
 
       let bodyViewHtml = '';
       if (viewMode === 'render') {
-        bodyViewHtml = `<iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content))}" style='min-height:220px;'></iframe>`;
+        bodyViewHtml = `<iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`;
       } else if (viewMode === 'clean') {
         bodyViewHtml = `<textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:220px;font-family:inherit;font-size:13.5px;'>${escapeHtml(cleanBody || '（剥离附加块后为空，可切换「原文」查看完整内容）')}</textarea>`;
       } else {
