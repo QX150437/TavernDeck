@@ -6,7 +6,7 @@ import {
   computeSnapshotDiff, computeDetailedSnapshotDiff, applySnapshot,
   applySelectiveSnapshot, saveSnapshotAsNewTarget, exportSingleSnapshotAsStandardJson,
 } from './snapshot.js';
-import { ICONS, uiCtx, formatByteSize, openConfirm, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
 
 export function updateSnapshotList() {
   const modalLayerEl = uiCtx.getModalLayer();
@@ -107,17 +107,25 @@ function promptSaveSnapshotAsNew(snap) {
   if (!snap) return;
   const isWb = snap.kind === 'worldbook';
   const defaultName = `${snap.targetName || snap.presetName || '快照'}-还原版`;
-  const newName = window.prompt(`将完整快照另存为新${isWb ? '世界书' : '预设'}名称：`, defaultName);
-  if (!newName || !newName.trim()) return;
-  saveSnapshotAsNewTarget(snap, newName.trim())
-    .then(() => {
-      uiCtx.renderMain();
-      if (state.modal?.type === 'snapshots') uiCtx.renderModal();
-    })
-    .catch((err) => {
-      logError('快照另存为失败', err);
-      notify('error', err.message || String(err));
-    });
+  openPrompt({
+    title: `快照另存为新${isWb ? '世界书' : '预设'}`,
+    placeholder: `请输入新${isWb ? '世界书' : '预设'}名称`,
+    defaultValue: defaultName,
+    confirmText: '保存',
+    onConfirm: (rawName) => {
+      const newName = (rawName || '').trim();
+      if (!newName) return;
+      saveSnapshotAsNewTarget(snap, newName)
+        .then(() => {
+          uiCtx.renderMain();
+          if (state.modal?.type === 'snapshots') uiCtx.renderModal();
+        })
+        .catch((err) => {
+          logError('快照另存为失败', err);
+          notify('error', err.message || String(err));
+        });
+    },
+  });
 }
 
 function promptApplySnapshot(snapId) {

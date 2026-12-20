@@ -170,6 +170,27 @@ export function openConfirm(opts) {
   uiCtx.renderConfirmModal();
 }
 
+export function openPrompt({
+  title = '输入',
+  message = '',
+  placeholder = '',
+  defaultValue = '',
+  confirmText = '确定',
+  confirmClass = 'primary',
+  onConfirm,
+  onCancel,
+} = {}) {
+  openConfirm({
+    title,
+    message,
+    confirmText,
+    confirmClass,
+    input: { placeholder, defaultValue },
+    onConfirm,
+    onCancel,
+  });
+}
+
 export function withBtnLoading(btn, taskFn, loadingText = '') {
   if (!btn) return Promise.resolve().then(taskFn);
   if (btn.classList.contains('is-loading')) return Promise.resolve();

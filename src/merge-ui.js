@@ -295,7 +295,7 @@ export function renderAttrDiffBoxHtml(rows, hasOld, hasNew, opts = {}) {
       <summary class='td-attr-diff-head'>
         <span>属性对比（${diffCount > 0 ? `${diffCount} 项不同` : '属性完全一致'}）</span>
         ${showApply ? `
-          <span class='td-attr-head-btns' onclick='event.stopPropagation()'>
+          <span class='td-attr-head-btns'>
             ${hasOld ? `<button type='button' class='td-chip' data-action='merge-apply-attrs' data-side='old'>属性全用${escapeHtml(oldLabel)}</button>` : ''}
             ${hasNew ? `<button type='button' class='td-chip' data-action='merge-apply-attrs' data-side='new'>属性全用${escapeHtml(newLabel)}</button>` : ''}
           </span>` : ''}
@@ -649,21 +649,15 @@ export function flushActiveMergeDraft(previewLayerEl, force = false) {
     if (session) {
       if (isPreset) syncPresetMergeCustomDraft(previewLayerEl);
       else syncWbMergeCustomDraft(previewLayerEl);
-      session._pendingCustom = session.v === 3
-        ? {
-            targetSide: ctx.targetSide || 'base',
-            targetKey: ctx.targetKey || null,
-            srcRef: ctx.srcRef || null,
-            baseRef: ctx.baseRef || null,
-            entryName: ctx.entry?.name || '',
-            contentOnly: !!ctx.contentOnly,
-            draft: JSON.parse(JSON.stringify(ctx.draft)),
-          }
-        : {
-            entryKey: ctx.entry.key,
-            contentOnly: !!ctx.contentOnly,
-            draft: JSON.parse(JSON.stringify(ctx.draft)),
-          };
+      session._pendingCustom = {
+        targetSide: ctx.targetSide || 'base',
+        targetKey: ctx.targetKey || null,
+        srcRef: ctx.srcRef || null,
+        baseRef: ctx.baseRef || null,
+        entryName: ctx.entry?.name || '',
+        contentOnly: !!ctx.contentOnly,
+        draft: JSON.parse(JSON.stringify(ctx.draft)),
+      };
       saveMergeDraft(isPreset ? 'preset' : 'worldbook', session);
       return;
     }
@@ -818,14 +812,6 @@ export function saveMergeCustomResult(previewLayerEl, hooks, explicitSide = null
       if (session.diffMarks) session.diffMarks = computePresetGlobalDiff(session).markByKey;
       if (session.dirty) saveMergeDraft('preset', session);
       else clearMergeDraft('preset');
-    } else {
-      entry.customPrompt = base;
-      entry.choice = 'custom';
-      if (session) {
-        delete session._pendingCustom;
-        session.dirty = true;
-        saveMergeDraft('preset', session);
-      }
     }
     state.previewCtx = null;
     hooks.renderPreviewModal();
@@ -908,14 +894,6 @@ export function saveMergeCustomResult(previewLayerEl, hooks, explicitSide = null
       if (session.diffMarks) session.diffMarks = computeWbGlobalDiff(session).markByKey;
       if (session.dirty) saveMergeDraft('worldbook', session);
       else clearMergeDraft('worldbook');
-    } else {
-      entry.customEntry = base;
-      entry.choice = 'custom';
-      if (session) {
-        delete session._pendingCustom;
-        session.dirty = true;
-        saveMergeDraft('worldbook', session);
-      }
     }
     state.previewCtx = null;
     hooks.renderPreviewModal();
@@ -947,6 +925,8 @@ export function handleMergeUiClick(e, actionEl, action, previewLayerEl, hooks) {
   }
 
   if (action === 'merge-apply-attrs' || action === 'merge-apply-attr-one') {
+    if (actionEl.closest('summary')) e.preventDefault();
+    e.stopPropagation();
     const side = actionEl.getAttribute('data-side');
     const attrKey = action === 'merge-apply-attr-one' ? actionEl.getAttribute('data-attr') : null;
     syncPresetMergeCustomDraft(previewLayerEl);

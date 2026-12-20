@@ -1,5 +1,10 @@
 # TavernDeck 更新日志
 
+- **v1.8.1** (2026-12-20)
+  - 全量性能优化：新增 `openPrompt` 自定义输入弹窗替换各处原生 `window.prompt`；为 MVU、变量检测、本地存储、User 人设及双栏缝合搜索框补齐 120ms 防抖；为预设/世界书详情编辑草稿增加 600ms 防抖写盘；提取轻量 `isBackendStorageAvailable()` 消除本地存储管理弹窗的重复全量诊断。
+  - 修复遗漏细节：将 `src/ui-mvu.js` 中部 `import` 移至文件顶部；在预设切换/保存实时修改确认窗中补齐预设正则变动明细；将 `mvuAiUpdate` 的定时器与请求中断接入关闭/卸载清理流程。
+  - 彻底移除旧版 v2 缝合兼容代码（`preset-merge.js`、`worldbook-merge.js`、`store.js`、`merge-ui.js`、`ui-merge-panel.js`），并清除 `merge-ui.js` 中的内联 `onclick`。
+
 - **v1.8.0** (2026-12-20)
   - 拆分超大模块 `src/store.js` 为 `src/storage-backend.js`（快照载荷、后端文件/TauriTavern 适配与按天日志队列）、`src/storage-diag.js`（`localStorage` 分类诊断与回收站）和核心 `src/store.js`，通过 re-export 保持全部对外接口 100% 兼容，单文件体量回归健康区间。
   - 修复 `src/ui-ai-ref.js` 在预设名或世界书名自身包含 `::` 时参考条目 key 解析被截断的问题，同时完全兼容既有草稿格式。

@@ -13,14 +13,14 @@ import {
   buildDefaultWorldbookEntry, disableAllRecursionInEntries,
 } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, withBtnLoading, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
 import {
   makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft,
-  saveDetailEditDraft, getDetailEditDraftsByKind, getDetailEditDraft, clearDetailEditDraft,
+  scheduleDetailEditDraftSave, getDetailEditDraftsByKind, getDetailEditDraft, clearDetailEditDraft,
 } from './edit-draft.js';
 import { createAiEditPreviewCtx } from './ui-ai-assistant.js';
 
@@ -44,7 +44,7 @@ function syncWbDetailDirty(m) {
     m.dirty = serializeWbEntries(m.entries) !== m.savedSnapshot;
   }
   if (m.dirty) {
-    saveDetailEditDraft('worldbook', m.bookName, { entries: m.entries });
+    scheduleDetailEditDraftSave('worldbook', m.bookName, { entries: m.entries });
   }
   return !!m.dirty;
 }
@@ -608,19 +608,47 @@ export const worldbooksUiModule = {
       return true;
     }
     if (action === 'wbm-create') {
-      const name = window.prompt('请输入新建世界书名称：', ''); if (!name || !name.trim()) return true;
-      withBtnLoading(actionEl, () => createWorldbookSafe(name.trim()).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('新建世界书失败', err); notify('error', err.message || String(err)); }), '创建中...');
+      openPrompt({
+        title: '新建世界书',
+        placeholder: '请输入新建世界书名称',
+        defaultValue: '',
+        confirmText: '创建',
+        onConfirm: (rawName) => {
+          const name = (rawName || '').trim();
+          if (!name) return;
+          withBtnLoading(actionEl, () => createWorldbookSafe(name).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('新建世界书失败', err); notify('error', err.message || String(err)); }), '创建中...');
+        },
+      });
       return true;
     }
     if (action === 'wbm-duplicate') {
-      const src = actionEl.getAttribute('data-name'); const name = window.prompt(`复制世界书「${src}」为：`, `${src}-副本`); if (!name || !name.trim()) return true;
-      withBtnLoading(actionEl, () => createWorldbookSafe(name.trim(), src).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制世界书失败', err); notify('error', err.message || String(err)); }));
+      const src = actionEl.getAttribute('data-name');
+      openPrompt({
+        title: `复制世界书 · ${src}`,
+        placeholder: '请输入副本世界书名称',
+        defaultValue: `${src}-副本`,
+        confirmText: '复制',
+        onConfirm: (rawName) => {
+          const name = (rawName || '').trim();
+          if (!name) return;
+          withBtnLoading(actionEl, () => createWorldbookSafe(name, src).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制世界书失败', err); notify('error', err.message || String(err)); }));
+        },
+      });
       return true;
     }
     if (action === 'wbm-rename') {
-      const oldName = actionEl.getAttribute('data-name'); const newName = window.prompt(`重命名世界书「${oldName}」为：`, oldName);
-      if (!newName || !newName.trim() || newName.trim() === oldName) return true;
-      withBtnLoading(actionEl, () => renameWorldbookSafe(oldName, newName.trim()).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名世界书失败', err); notify('error', err.message || String(err)); }));
+      const oldName = actionEl.getAttribute('data-name');
+      openPrompt({
+        title: `重命名世界书 · ${oldName}`,
+        placeholder: '请输入新世界书名称',
+        defaultValue: oldName,
+        confirmText: '重命名',
+        onConfirm: (rawName) => {
+          const newName = (rawName || '').trim();
+          if (!newName || newName === oldName) return;
+          withBtnLoading(actionEl, () => renameWorldbookSafe(oldName, newName).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名世界书失败', err); notify('error', err.message || String(err)); }));
+        },
+      });
       return true;
     }
     if (action === 'wbm-export') { withBtnLoading(actionEl, () => exportWorldbookFile(actionEl.getAttribute('data-name')).catch((err) => { logError('导出世界书失败', err); notify('error', err.message || String(err)); })); return true; }

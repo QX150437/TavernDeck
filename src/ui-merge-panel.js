@@ -1,33 +1,40 @@
 import {
-  escapeHtml, notify, findBestMatchingName, computeLineDiff,
+  escapeHtml, notify, findBestMatchingName,
   cloneWorldbookEntry, formatKeysInput, hasTH, callTH, logError,
 } from './utils.js';
 import { state, saveMergeDraft, clearMergeDraft } from './store.js';
 import { refreshAllCatalogs, refreshWorldbookCatalog } from './catalog.js';
 import { PRESET_SYSTEM_IDS } from './preset-manager.js';
 import {
-  buildPresetDiffSession, executePresetStitch, findBestMatchingOldPreset,
+  findBestMatchingOldPreset,
   buildDualPresetSession, recomputePresetSessionDirty, pushPresetSessionUndo,
   undoPresetSession, redoPresetSession, findPresetCounterpart, computePresetGlobalDiff,
   saveDualPresetSide, hydratePresetMergeDraft, describePresetChanges,
 } from './preset-merge.js';
 import {
-  buildWorldbookDiffSession, executeWorldbookStitch,
   buildDualWorldbookSession, recomputeWbSessionDirty, pushWbSessionUndo,
   undoWbSession, redoWbSession, findWbCounterpart, computeWbGlobalDiff,
   saveDualWbSide, hydrateWbMergeDraft, describeWorldbookChanges,
 } from './worldbook-merge.js';
 import {
-  initPresetMergeCustomCtx, renderPresetMergeCustomModal,
-  initWbMergeCustomCtx, renderWbMergeCustomModal,
+  renderPresetMergeCustomModal,
+  renderWbMergeCustomModal,
   handleMergeUiClick, handleMergeUiInput,
 } from './merge-ui.js';
 import {
-  ICONS, uiCtx, openConfirm, withBtnLoading, editHistory, readPreviewSnapshot,
+  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 
-const MERGE_FILTER_LABELS = { diff: '仅看差异', conflict: '冲突', added: '新增', removed: '删除', all: '全部' };
+let dualSearchTimer = null;
+
+function scheduleDualMergeRender(kind) {
+  if (dualSearchTimer) clearTimeout(dualSearchTimer);
+  dualSearchTimer = setTimeout(() => {
+    dualSearchTimer = null;
+    updateDualMergeBody(kind);
+  }, 120);
+}
 
 function persistDualDraft(session) {
   const kind = session.kind === 'worldbook' ? 'worldbook' : 'preset';
@@ -237,11 +244,7 @@ export function updateDualMergeBody(kind) {
   const modalType = kind === 'worldbook' ? 'wbMerge' : 'presetMerge';
   if (!modalLayerEl || !state.modal || state.modal.type !== modalType) return;
   const session = state.modal.session;
-  if (session.v !== 3) {
-    if (kind === 'worldbook') updateLegacyWbMergeBody();
-    else updateLegacyPresetMergeBody();
-    return;
-  }
+  if (session?.v !== 3) return;
 
   ['source', 'base'].forEach((side) => {
     const paneEl = modalLayerEl.querySelector(`.td-dual-pane[data-side='${side}']`);
@@ -282,124 +285,6 @@ export function updateDualMergeBody(kind) {
   const midWrap = modalLayerEl.querySelector("[data-role='dual-midbar-wrap']");
   if (midWrap) midWrap.innerHTML = renderDualMidBarHtml(session);
   bindDualScrollSync(modalLayerEl, session);
-}
-
-function updateLegacyPresetMergeBody() {
-  const modalLayerEl = uiCtx.getModalLayer();
-  if (!modalLayerEl || !state.modal || state.modal.type !== 'presetMerge') return;
-  const session = state.modal.session;
-  const box = modalLayerEl.querySelector("[data-role='merge-list']");
-  const ctrlBox = modalLayerEl.querySelector('.td-picker-controls');
-  const toggleBtn = modalLayerEl.querySelector("[data-action='toggle-merge-controls']");
-  const summaryEl = modalLayerEl.querySelector("[data-role='merge-summary-text']");
-  if (!box) return;
-  if (ctrlBox) ctrlBox.classList.toggle('is-open', !!session.controlsOpen);
-  if (toggleBtn) toggleBtn.classList.toggle('is-active', !!session.controlsOpen);
-  const dirtyEl = modalLayerEl.querySelector("[data-role='pm-merge-dirty']");
-  if (dirtyEl) {
-    const customCnt = session.entries.filter((e) => e.choice === 'custom').length;
-    dirtyEl.textContent = session.dirty ? `有未应用缝合${customCnt > 0 ? `（含手动缝合 ${customCnt} 项）` : ''} · 尚未写入` : '';
-    dirtyEl.style.display = session.dirty ? 'block' : 'none';
-  }
-  if (summaryEl) {
-    const totalDiff = session.stats.conflict + session.stats.added + session.stats.removed;
-    const qText = (session.query || '').trim();
-    summaryEl.textContent = `${MERGE_FILTER_LABELS[session.filter] || '差异'} · 冲突${session.stats.conflict}/增${session.stats.added}/删${session.stats.removed}${totalDiff === 0 ? ' (完全一致)' : ''}${qText ? ` · 搜"${qText}"` : ''}`;
-  }
-  modalLayerEl.querySelectorAll("[data-action='set-merge-filter']").forEach((chip) => {
-    chip.classList.toggle('active', chip.getAttribute('data-filter') === session.filter);
-  });
-  const q = (session.query || '').trim().toLowerCase();
-  const filtered = session.entries.filter((it) => {
-    if (session.filter === 'diff' && it.status === 'same') return false;
-    if (session.filter === 'conflict' && it.status !== 'conflict') return false;
-    if (session.filter === 'added' && it.status !== 'added') return false;
-    if (session.filter === 'removed' && it.status !== 'removed') return false;
-    if (!q) return true;
-    return (it.name || '').toLowerCase().includes(q) || (it.oldPrompt?.content || '').toLowerCase().includes(q) || (it.newPrompt?.content || '').toLowerCase().includes(q);
-  });
-  if (filtered.length === 0) { box.innerHTML = "<div class='td-group-empty'>当前筛选条件下没有条目</div>"; return; }
-  const prevScroll = box.scrollTop;
-  box.innerHTML = filtered.map((it) => {
-    const tag = it.status === 'conflict' ? "<span class='td-mode-tag single'>冲突差异</span>" : (it.status === 'added' ? "<span class='td-mode-tag ok'>新版新增</span>" : (it.status === 'removed' ? "<span class='td-mode-tag del'>新版删除</span>" : "<span class='td-mode-tag multi'>一致</span>"));
-    const choiceLabel = it.choice === 'old' ? '保留旧版' : (it.choice === 'custom' ? '手动缝合' : '采用新版');
-    const choiceTag = it.status === 'same' ? '' : `<span class='td-src-badge'>裁决: ${choiceLabel}</span>`;
-    let bodyHtml = '';
-    if (it.expanded) {
-      let diffHtml = '';
-      if (it.status === 'conflict' && (it.oldPrompt?.content || '') !== (it.newPrompt?.content || '')) {
-        const lines = computeLineDiff(it.oldPrompt?.content || '', it.newPrompt?.content || '');
-        diffHtml = `<div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`;
-      } else if (it.status === 'added' && it.newPrompt?.content) {
-        diffHtml = `<div class='td-diff-box td-scroll'><div class='td-diff-line add'>${escapeHtml(it.newPrompt.content)}</div></div>`;
-      } else if (it.status === 'removed' && it.oldPrompt?.content) {
-        diffHtml = `<div class='td-diff-box td-scroll'><div class='td-diff-line del'>${escapeHtml(it.oldPrompt.content)}</div></div>`;
-      }
-      const actionsHtml = it.status === 'same' ? '' : `<div class='td-merge-actions'>${it.oldPrompt ? `<button type='button' class='td-merge-choice ${it.choice === 'old' ? 'active-old' : ''}' data-action='set-merge-choice' data-entry-key='${escapeHtml(it.key)}' data-choice='old'>保留旧版</button>` : ''}<button type='button' class='td-merge-choice ${it.choice === 'new' ? 'active-new' : ''}' data-action='set-merge-choice' data-entry-key='${escapeHtml(it.key)}' data-choice='new'>${it.status === 'removed' ? '确认删除' : '采用新版'}</button><button type='button' class='td-merge-choice ${it.choice === 'custom' ? 'active-custom' : ''}' data-action='open-merge-custom' data-entry-key='${escapeHtml(it.key)}'>编辑缝合</button><button type='button' class='td-merge-choice' data-action='open-merge-custom-content-only' data-entry-key='${escapeHtml(it.key)}'>只缝合内容</button></div>`;
-      bodyHtml = `<div class='td-merge-body'><div style='font-size:11.5px;color:var(--td-text-muted);'>差异原因：${escapeHtml(it.diffReasons.join(' · ') || '无差异')}</div>${actionsHtml}${diffHtml}</div>`;
-    }
-    return `<div class='td-merge-card'><div class='td-merge-head' data-action='toggle-merge-expand' data-entry-key='${escapeHtml(it.key)}'>${tag}<span class='td-merge-title' title='${escapeHtml(it.name)}'>${escapeHtml(it.name)}</span>${choiceTag}</div>${bodyHtml}</div>`;
-  }).join('');
-  if (prevScroll > 0) box.scrollTop = prevScroll;
-}
-
-function updateLegacyWbMergeBody() {
-  const modalLayerEl = uiCtx.getModalLayer();
-  if (!modalLayerEl || !state.modal || state.modal.type !== 'wbMerge') return;
-  const session = state.modal.session;
-  const box = modalLayerEl.querySelector("[data-role='wb-merge-list']");
-  const ctrlBox = modalLayerEl.querySelector('.td-picker-controls');
-  const toggleBtn = modalLayerEl.querySelector("[data-action='toggle-wb-merge-controls']");
-  const summaryEl = modalLayerEl.querySelector("[data-role='wb-merge-summary-text']");
-  if (!box) return;
-  if (ctrlBox) ctrlBox.classList.toggle('is-open', !!session.controlsOpen);
-  if (toggleBtn) toggleBtn.classList.toggle('is-active', !!session.controlsOpen);
-  const dirtyEl = modalLayerEl.querySelector("[data-role='wb-merge-dirty']");
-  if (dirtyEl) {
-    const customCnt = session.entries.filter((e) => e.choice === 'custom').length;
-    dirtyEl.textContent = session.dirty ? `有未应用缝合${customCnt > 0 ? `（含手动缝合 ${customCnt} 项）` : ''} · 尚未写入` : '';
-    dirtyEl.style.display = session.dirty ? 'block' : 'none';
-  }
-  if (summaryEl) {
-    const totalDiff = session.stats.conflict + session.stats.added + session.stats.removed;
-    const qText = (session.query || '').trim();
-    summaryEl.textContent = `冲突${session.stats.conflict}/增${session.stats.added}/删${session.stats.removed}${totalDiff === 0 ? ' (完全一致)' : ''}${qText ? ` · 搜"${qText}"` : ''}`;
-  }
-  modalLayerEl.querySelectorAll("[data-action='set-wb-merge-filter']").forEach((chip) => {
-    chip.classList.toggle('active', chip.getAttribute('data-filter') === session.filter);
-  });
-  const q = (session.query || '').trim().toLowerCase();
-  const filtered = session.entries.filter((it) => {
-    if (session.filter === 'diff' && it.status === 'same') return false;
-    if (session.filter === 'conflict' && it.status !== 'conflict') return false;
-    if (session.filter === 'added' && it.status !== 'added') return false;
-    if (session.filter === 'removed' && it.status !== 'removed') return false;
-    if (!q) return true;
-    return (it.name || '').toLowerCase().includes(q) || (it.oldEntry?.content || '').toLowerCase().includes(q) || (it.newEntry?.content || '').toLowerCase().includes(q) || formatKeysInput(it.newEntry?.strategy?.keys).toLowerCase().includes(q);
-  });
-  if (filtered.length === 0) { box.innerHTML = "<div class='td-group-empty'>当前筛选条件下没有世界书条目</div>"; return; }
-  const prevScroll = box.scrollTop;
-  box.innerHTML = filtered.map((it) => {
-    const tag = it.status === 'conflict' ? "<span class='td-mode-tag single'>冲突差异</span>" : (it.status === 'added' ? "<span class='td-mode-tag ok'>新版新增</span>" : (it.status === 'removed' ? "<span class='td-mode-tag del'>新版删除</span>" : "<span class='td-mode-tag multi'>一致</span>"));
-    const choiceLabel = it.choice === 'old' ? '保留旧版' : (it.choice === 'custom' ? '手动缝合' : '采用新版');
-    const choiceTag = it.status === 'same' ? '' : `<span class='td-src-badge'>裁决: ${choiceLabel}</span>`;
-    let bodyHtml = '';
-    if (it.expanded) {
-      let diffHtml = '';
-      if (it.status === 'conflict' && (it.oldEntry?.content || '') !== (it.newEntry?.content || '')) {
-        const lines = computeLineDiff(it.oldEntry?.content || '', it.newEntry?.content || '');
-        diffHtml = `<div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`;
-      } else if (it.status === 'added' && it.newEntry?.content) {
-        diffHtml = `<div class='td-diff-box td-scroll'><div class='td-diff-line add'>${escapeHtml(it.newEntry.content)}</div></div>`;
-      } else if (it.status === 'removed' && it.oldEntry?.content) {
-        diffHtml = `<div class='td-diff-box td-scroll'><div class='td-diff-line del'>${escapeHtml(it.oldEntry.content)}</div></div>`;
-      }
-      const actionsHtml = it.status === 'same' ? '' : `<div class='td-merge-actions'>${it.oldEntry ? `<button type='button' class='td-merge-choice ${it.choice === 'old' ? 'active-old' : ''}' data-action='set-wb-merge-choice' data-entry-key='${escapeHtml(it.key)}' data-choice='old'>保留旧版</button>` : ''}<button type='button' class='td-merge-choice ${it.choice === 'new' ? 'active-new' : ''}' data-action='set-wb-merge-choice' data-entry-key='${escapeHtml(it.key)}' data-choice='new'>${it.status === 'removed' ? '确认删除' : '采用新版'}</button><button type='button' class='td-merge-choice ${it.choice === 'custom' ? 'active-custom' : ''}' data-action='open-wb-merge-custom' data-entry-key='${escapeHtml(it.key)}'>编辑缝合</button><button type='button' class='td-merge-choice' data-action='open-wb-merge-custom-content-only' data-entry-key='${escapeHtml(it.key)}'>只缝合内容</button></div>`;
-      bodyHtml = `<div class='td-merge-body'><div style='font-size:11.5px;color:var(--td-text-muted);'>差异原因：${escapeHtml(it.diffReasons.join(' · ') || '无差异')}</div>${actionsHtml}${diffHtml}</div>`;
-    }
-    return `<div class='td-merge-card'><div class='td-merge-head' data-action='toggle-wb-merge-expand' data-entry-key='${escapeHtml(it.key)}'>${tag}<span class='td-merge-title' title='${escapeHtml(it.name)}'>${escapeHtml(it.name)}</span>${choiceTag}</div>${bodyHtml}</div>`;
-  }).join('');
-  if (prevScroll > 0) box.scrollTop = prevScroll;
 }
 
 export function updatePresetMergeBody() { updateDualMergeBody('preset'); }
@@ -445,7 +330,7 @@ export const mergePanelUiModule = {
       const baseVal = (m.baseName && list.includes(m.baseName)) ? m.baseName : (state.presetName && state.presetName !== 'in_use' ? state.presetName : (list[0] || ''));
       const sourceVal = (m.sourceName && list.includes(m.sourceName)) ? m.sourceName : findBestMatchingOldPreset(baseVal, list);
       m.sourceName = sourceVal; m.baseName = baseVal;
-      const draft = state.mergeDrafts?.preset;
+      const draft = state.mergeDrafts?.preset?.v === 3 ? state.mergeDrafts.preset : null;
       const draftHtml = draft ? `
         <div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>
           <span style='flex:1;min-width:160px;'>有未保存的缝合草稿：${escapeHtml(draft.sourceName || draft.oldName)} ⇄ ${escapeHtml(draft.baseName || draft.newName)}${draft._pendingCustom ? '（含未保存的条目编辑）' : ''}</span>
@@ -473,13 +358,7 @@ export const mergePanelUiModule = {
 
     if (m.type === 'presetMerge') {
       const s = m.session;
-      if (s.v !== 3) {
-        const titleStr = `${s.oldName} ⇄ ${s.newName}`;
-        modalLayerEl.innerHTML = `<div class='td-modal td-modal-tall'><div class='td-modal-head'><div class='td-modal-title td-title-clickable' data-action='show-full-title' data-full-title='${escapeHtml(titleStr)}'>${escapeHtml(titleStr)}</div><div style='display:flex;gap:4px;'><button class='td-btn sm' data-action='toggle-merge-controls'>${ICONS.sliders} 筛选与批量</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div><div class='td-modal-body td-picker-body'><div class='td-picker-summary'><span data-role='merge-summary-text'></span></div><div class='td-picker-controls'><div class='td-filter-bar'><button class='td-chip' data-action='set-merge-filter' data-filter='diff'>差异</button><button class='td-chip' data-action='set-merge-filter' data-filter='conflict'>冲突</button><button class='td-chip' data-action='set-merge-filter' data-filter='added'>新增</button><button class='td-chip' data-action='set-merge-filter' data-filter='removed'>删除</button><button class='td-chip' data-action='set-merge-filter' data-filter='all'>全部</button></div><div class='td-filter-bar'><button class='td-btn sm' data-action='merge-batch-states'>仅迁移旧版开关</button><button class='td-btn sm' data-action='merge-batch-old'>全选保留旧版</button><button class='td-btn sm' data-action='merge-batch-new'>全选采用新版</button></div><input class='td-input' id='td-merge-search' type='text' value='${escapeHtml(s.query || '')}' /></div><div class='td-picker-list td-scroll' data-role='merge-list'></div></div><div class='td-modal-foot' style='flex-wrap:wrap;'><span data-role='pm-merge-dirty' style='width:100%;font-size:11.5px;font-weight:600;color:var(--td-single);display:none;'></span><div style='margin-right:auto;display:inline-flex;align-items:center;gap:6px;font-size:12px;'><input type='checkbox' class='td-checkbox' id='td-merge-settings-cb' ${s.migrateSettings ? 'checked' : ''} /><span>迁移旧版参数</span></div><button class='td-btn' data-action='merge-save-as'>另存为新预设</button><button class='td-btn primary' data-action='merge-apply-target'>覆盖新版预设</button></div></div>`;
-        updateLegacyPresetMergeBody();
-        uiCtx.syncOverlayBounds();
-        return true;
-      }
+      if (s?.v !== 3) return false;
 
       modalLayerEl.innerHTML = `
         <div class='td-dual-shell'>
@@ -496,7 +375,7 @@ export const mergePanelUiModule = {
       const baseVal = (m.baseName && books.includes(m.baseName)) ? m.baseName : (books[0] || '');
       const sourceVal = (m.sourceName && books.includes(m.sourceName)) ? m.sourceName : findBestMatchingName(baseVal, books);
       m.sourceName = sourceVal; m.baseName = baseVal;
-      const draft = state.mergeDrafts?.worldbook;
+      const draft = state.mergeDrafts?.worldbook?.v === 3 ? state.mergeDrafts.worldbook : null;
       const draftHtml = draft ? `
         <div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>
           <span style='flex:1;min-width:160px;'>有未保存的缝合草稿：${escapeHtml(draft.sourceName || draft.oldName)} ⇄ ${escapeHtml(draft.baseName || draft.newName)}${draft._pendingCustom ? '（含未保存的条目编辑）' : ''}</span>
@@ -526,13 +405,7 @@ export const mergePanelUiModule = {
 
     if (m.type === 'wbMerge') {
       const s = m.session;
-      if (s.v !== 3) {
-        const titleStr = `${s.oldName} ⇄ ${s.newName}`;
-        modalLayerEl.innerHTML = `<div class='td-modal td-modal-tall'><div class='td-modal-head'><div class='td-modal-title td-title-clickable' data-action='show-full-title' data-full-title='${escapeHtml(titleStr)}'>${escapeHtml(titleStr)}</div><div style='display:flex;gap:4px;'><button class='td-btn sm' data-action='toggle-wb-merge-controls'>${ICONS.sliders} 筛选与批量</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div><div class='td-modal-body td-picker-body'><div class='td-picker-summary'><span data-role='wb-merge-summary-text'></span></div><div class='td-picker-controls'><div class='td-filter-bar'><button class='td-chip' data-action='set-wb-merge-filter' data-filter='diff'>差异</button><button class='td-chip' data-action='set-wb-merge-filter' data-filter='conflict'>冲突</button><button class='td-chip' data-action='set-wb-merge-filter' data-filter='added'>新增</button><button class='td-chip' data-action='set-wb-merge-filter' data-filter='removed'>删除</button><button class='td-chip' data-action='set-wb-merge-filter' data-filter='all'>全部</button></div><div class='td-filter-bar'><button class='td-btn sm' data-action='wb-merge-batch-states'>仅迁移旧版开关</button><button class='td-btn sm' data-action='wb-merge-batch-old'>全选保留旧版</button><button class='td-btn sm' data-action='wb-merge-batch-new'>全选采用新版</button></div><input class='td-input' id='td-wb-merge-search' type='text' value='${escapeHtml(s.query || '')}' /></div><div class='td-picker-list td-scroll' data-role='wb-merge-list'></div></div><div class='td-modal-foot' style='flex-wrap:wrap;'><span data-role='wb-merge-dirty' style='margin-right:auto;font-size:11.5px;font-weight:600;color:var(--td-single);display:none;'></span><button class='td-btn' data-action='wb-merge-save-as'>另存为新世界书</button><button class='td-btn primary' data-action='wb-merge-apply-target'>覆盖新版世界书</button></div></div>`;
-        updateLegacyWbMergeBody();
-        uiCtx.syncOverlayBounds();
-        return true;
-      }
+      if (s?.v !== 3) return false;
 
       modalLayerEl.innerHTML = `
         <div class='td-dual-shell'>
@@ -584,46 +457,42 @@ export const mergePanelUiModule = {
       withBtnLoading(actionEl, () => {
         try {
           const session = hydratePresetMergeDraft(rawDraft);
-          if (rawDraft.v !== 2 && rawDraft.v !== 3) saveMergeDraft('preset', session);
+          if (!session) {
+            clearMergeDraft('preset');
+            uiCtx.renderModal();
+            notify('warning', '旧版缝合草稿已不兼容，已自动清理');
+            return;
+          }
           state.modal = { type: 'presetMerge', session };
           uiCtx.renderModal();
           if (session._pendingCustom) {
             const pc = session._pendingCustom;
-            if (session.v === 3) {
-              const sItem = pc.srcRef ? session.sourceEntries.find((x) => x.origRef === pc.srcRef) : null;
-              const bItem = pc.targetKey ? session.baseEntries.find((x) => x._key === pc.targetKey) : null;
-              state.previewKey = null; state.snapshotDetailId = null;
-              state.previewCtx = {
-                type: 'mergeCustom',
-                isDualV3: true,
-                targetSide: pc.targetSide || 'base',
-                targetKey: pc.targetKey || null,
-                srcKey: sItem?._key || null,
-                baseKey: bItem?._key || null,
-                srcRef: pc.srcRef || null,
-                baseRef: pc.baseRef || null,
-                entry: {
-                  key: bItem?._key || sItem?._key || 'draft',
-                  id: bItem?.data?.id || sItem?.data?.id || '',
-                  name: pc.entryName || bItem?.data?.name || sItem?.data?.name || '条目',
-                  oldPrompt: sItem ? JSON.parse(JSON.stringify(sItem.data)) : null,
-                  newPrompt: bItem ? JSON.parse(JSON.stringify(bItem.data)) : null,
-                  customPrompt: null,
-                },
-                contentOnly: !!pc.contentOnly,
-                syncScroll: false,
-                edited: true,
-                draft: JSON.parse(JSON.stringify(pc.draft)),
-              };
-              uiCtx.renderPreviewModal();
-            } else {
-              const entry = session.entries.find((x) => x.key === pc.entryKey);
-              if (entry) {
-                state.previewKey = null; state.snapshotDetailId = null;
-                state.previewCtx = { type: 'mergeCustom', entry, contentOnly: !!pc.contentOnly, syncScroll: false, edited: true, draft: JSON.parse(JSON.stringify(pc.draft)) };
-                uiCtx.renderPreviewModal();
-              }
-            }
+            const sItem = pc.srcRef ? session.sourceEntries.find((x) => x.origRef === pc.srcRef) : null;
+            const bItem = pc.targetKey ? session.baseEntries.find((x) => x._key === pc.targetKey) : null;
+            state.previewKey = null; state.snapshotDetailId = null;
+            state.previewCtx = {
+              type: 'mergeCustom',
+              isDualV3: true,
+              targetSide: pc.targetSide || 'base',
+              targetKey: pc.targetKey || null,
+              srcKey: sItem?._key || null,
+              baseKey: bItem?._key || null,
+              srcRef: pc.srcRef || null,
+              baseRef: pc.baseRef || null,
+              entry: {
+                key: bItem?._key || sItem?._key || 'draft',
+                id: bItem?.data?.id || sItem?.data?.id || '',
+                name: pc.entryName || bItem?.data?.name || sItem?.data?.name || '条目',
+                oldPrompt: sItem ? JSON.parse(JSON.stringify(sItem.data)) : null,
+                newPrompt: bItem ? JSON.parse(JSON.stringify(bItem.data)) : null,
+                customPrompt: null,
+              },
+              contentOnly: !!pc.contentOnly,
+              syncScroll: false,
+              edited: true,
+              draft: JSON.parse(JSON.stringify(pc.draft)),
+            };
+            uiCtx.renderPreviewModal();
           }
           notify('info', '已恢复上次未完成的预设缝合草稿');
         } catch (err) {
@@ -657,46 +526,42 @@ export const mergePanelUiModule = {
     if (action === 'resume-wb-merge' && state.mergeDrafts?.worldbook) {
       const rawDraft = state.mergeDrafts.worldbook;
       withBtnLoading(actionEl, () => hydrateWbMergeDraft(rawDraft).then((session) => {
-        if (rawDraft.v !== 2 && rawDraft.v !== 3) saveMergeDraft('worldbook', session);
+        if (!session) {
+          clearMergeDraft('worldbook');
+          uiCtx.renderModal();
+          notify('warning', '旧版缝合草稿已不兼容，已自动清理');
+          return;
+        }
         state.modal = { type: 'wbMerge', session };
         uiCtx.renderModal();
         if (session._pendingCustom) {
           const pc = session._pendingCustom;
-          if (session.v === 3) {
-            const sItem = pc.srcRef ? session.sourceEntries.find((x) => x.origRef === pc.srcRef) : null;
-            const bItem = pc.targetKey ? session.baseEntries.find((x) => x._key === pc.targetKey) : null;
-            state.previewKey = null; state.snapshotDetailId = null;
-            state.previewCtx = {
-              type: 'wbMergeCustom',
-              isDualV3: true,
-              targetSide: pc.targetSide || 'base',
-              targetKey: pc.targetKey || null,
-              srcKey: sItem?._key || null,
-              baseKey: bItem?._key || null,
-              srcRef: pc.srcRef || null,
-              baseRef: pc.baseRef || null,
-              entry: {
-                key: bItem?._key || sItem?._key || 'draft',
-                uid: bItem?.data?.uid ?? sItem?.data?.uid ?? 0,
-                name: pc.entryName || bItem?.data?.name || sItem?.data?.name || '条目',
-                oldEntry: sItem ? cloneWorldbookEntry(sItem.data) : null,
-                newEntry: bItem ? cloneWorldbookEntry(bItem.data) : null,
-                customEntry: null,
-              },
-              contentOnly: !!pc.contentOnly,
-              syncScroll: false,
-              edited: true,
-              draft: JSON.parse(JSON.stringify(pc.draft)),
-            };
-            uiCtx.renderPreviewModal();
-          } else {
-            const entry = session.entries.find((x) => x.key === pc.entryKey);
-            if (entry) {
-              state.previewKey = null; state.snapshotDetailId = null;
-              state.previewCtx = { type: 'wbMergeCustom', entry, contentOnly: !!pc.contentOnly, syncScroll: false, edited: true, draft: JSON.parse(JSON.stringify(pc.draft)) };
-              uiCtx.renderPreviewModal();
-            }
-          }
+          const sItem = pc.srcRef ? session.sourceEntries.find((x) => x.origRef === pc.srcRef) : null;
+          const bItem = pc.targetKey ? session.baseEntries.find((x) => x._key === pc.targetKey) : null;
+          state.previewKey = null; state.snapshotDetailId = null;
+          state.previewCtx = {
+            type: 'wbMergeCustom',
+            isDualV3: true,
+            targetSide: pc.targetSide || 'base',
+            targetKey: pc.targetKey || null,
+            srcKey: sItem?._key || null,
+            baseKey: bItem?._key || null,
+            srcRef: pc.srcRef || null,
+            baseRef: pc.baseRef || null,
+            entry: {
+              key: bItem?._key || sItem?._key || 'draft',
+              uid: bItem?.data?.uid ?? sItem?.data?.uid ?? 0,
+              name: pc.entryName || bItem?.data?.name || sItem?.data?.name || '条目',
+              oldEntry: sItem ? cloneWorldbookEntry(sItem.data) : null,
+              newEntry: bItem ? cloneWorldbookEntry(bItem.data) : null,
+              customEntry: null,
+            },
+            contentOnly: !!pc.contentOnly,
+            syncScroll: false,
+            edited: true,
+            draft: JSON.parse(JSON.stringify(pc.draft)),
+          };
+          uiCtx.renderPreviewModal();
         }
         notify('info', '已恢复上次未完成的世界书缝合草稿');
       }).catch((err) => {
@@ -991,14 +856,22 @@ export const mergePanelUiModule = {
         return true;
       }
       if (action === 'dual-save-source-as') {
-        const newName = window.prompt(`请输入 A 侧另存为的新${isPreset ? '预设' : '世界书'}名称：`, `${session.sourceName}-缝合版`);
-        if (!newName || !newName.trim()) return true;
-        withBtnLoading(actionEl, () => {
-          const p = isPreset ? saveDualPresetSide(session, 'source', 'new', newName.trim()) : saveDualWbSide(session, 'source', 'new', newName.trim());
-          return p.then(() => (isPreset ? refreshAllCatalogs() : refreshWorldbookCatalog(false)))
-            .then(() => uiCtx.renderMain())
-            .catch((err) => { logError('另存 A 失败', err); notify('error', err.message || String(err)); });
-        }, '保存中...');
+        openPrompt({
+          title: `A 侧另存为新${isPreset ? '预设' : '世界书'}`,
+          placeholder: `请输入新${isPreset ? '预设' : '世界书'}名称`,
+          defaultValue: `${session.sourceName}-缝合版`,
+          confirmText: '保存',
+          onConfirm: (rawName) => {
+            const newName = (rawName || '').trim();
+            if (!newName) return;
+            withBtnLoading(actionEl, () => {
+              const p = isPreset ? saveDualPresetSide(session, 'source', 'new', newName) : saveDualWbSide(session, 'source', 'new', newName);
+              return p.then(() => (isPreset ? refreshAllCatalogs() : refreshWorldbookCatalog(false)))
+                .then(() => uiCtx.renderMain())
+                .catch((err) => { logError('另存 A 失败', err); notify('error', err.message || String(err)); });
+            }, '保存中...');
+          },
+        });
         return true;
       }
       if (action === 'dual-save-base') {
@@ -1043,119 +916,27 @@ export const mergePanelUiModule = {
         return true;
       }
       if (action === 'dual-save-base-as') {
-        const newName = window.prompt(`请输入 B 侧另存为的新${isPreset ? '预设' : '世界书'}名称：`, `${session.baseName}-缝合版`);
-        if (!newName || !newName.trim()) return true;
-        withBtnLoading(actionEl, () => {
-          const p = isPreset ? saveDualPresetSide(session, 'base', 'new', newName.trim()) : saveDualWbSide(session, 'base', 'new', newName.trim());
-          return p.then(() => {
-            clearMergeDraft(session.kind);
-            state.modal = null;
-            uiCtx.renderModal();
-            return isPreset ? refreshAllCatalogs() : refreshWorldbookCatalog(false);
-          }).then(() => uiCtx.renderMain()).catch((err) => { logError('另存缝合结果失败', err); notify('error', err.message || String(err)); });
-        }, '保存中...');
+        openPrompt({
+          title: `B 侧另存为新${isPreset ? '预设' : '世界书'}`,
+          placeholder: `请输入新${isPreset ? '预设' : '世界书'}名称`,
+          defaultValue: `${session.baseName}-缝合版`,
+          confirmText: '保存',
+          onConfirm: (rawName) => {
+            const newName = (rawName || '').trim();
+            if (!newName) return;
+            withBtnLoading(actionEl, () => {
+              const p = isPreset ? saveDualPresetSide(session, 'base', 'new', newName) : saveDualWbSide(session, 'base', 'new', newName);
+              return p.then(() => {
+                clearMergeDraft(session.kind);
+                state.modal = null;
+                uiCtx.renderModal();
+                return isPreset ? refreshAllCatalogs() : refreshWorldbookCatalog(false);
+              }).then(() => uiCtx.renderMain()).catch((err) => { logError('另存缝合结果失败', err); notify('error', err.message || String(err)); });
+            }, '保存中...');
+          },
+        });
         return true;
       }
-    }
-
-    if (action === 'toggle-merge-controls' && state.modal?.type === 'presetMerge') { state.modal.session.controlsOpen = !state.modal.session.controlsOpen; updateLegacyPresetMergeBody(); return true; }
-    if (action === 'set-merge-filter' && state.modal?.type === 'presetMerge') { state.modal.session.filter = actionEl.getAttribute('data-filter') || 'diff'; updateLegacyPresetMergeBody(); return true; }
-    if (action === 'toggle-merge-expand' && state.modal?.type === 'presetMerge') {
-      const entry = state.modal.session.entries.find((x) => x.key === actionEl.getAttribute('data-entry-key'));
-      if (entry) { entry.expanded = !entry.expanded; updateLegacyPresetMergeBody(); }
-      return true;
-    }
-    if (action === 'set-merge-choice' && state.modal?.type === 'presetMerge') {
-      e.stopPropagation();
-      const entry = state.modal.session.entries.find((x) => x.key === actionEl.getAttribute('data-entry-key'));
-      if (entry) { entry.choice = actionEl.getAttribute('data-choice'); state.modal.session.dirty = true; saveMergeDraft('preset', state.modal.session); updateLegacyPresetMergeBody(); }
-      return true;
-    }
-    if (action === 'merge-batch-old' && state.modal?.type === 'presetMerge') { state.modal.session.entries.forEach((it) => { if (it.oldPrompt) it.choice = 'old'; }); state.modal.session.dirty = true; saveMergeDraft('preset', state.modal.session); updateLegacyPresetMergeBody(); return true; }
-    if (action === 'merge-batch-new' && state.modal?.type === 'presetMerge') { state.modal.session.entries.forEach((it) => { it.choice = 'new'; }); state.modal.session.dirty = true; saveMergeDraft('preset', state.modal.session); updateLegacyPresetMergeBody(); return true; }
-    if (action === 'merge-batch-states' && state.modal?.type === 'presetMerge') {
-      state.modal.session.entries.forEach((it) => {
-        if (it.status === 'conflict' && it.oldPrompt && it.newPrompt) {
-          const merged = JSON.parse(JSON.stringify(it.newPrompt)); merged.enabled = !!it.oldPrompt.enabled;
-          it.customPrompt = merged; it.choice = 'custom';
-        }
-      });
-      state.modal.session.dirty = true; saveMergeDraft('preset', state.modal.session); updateLegacyPresetMergeBody();
-      return true;
-    }
-    if ((action === 'open-merge-custom' || action === 'open-merge-custom-content-only') && state.modal?.type === 'presetMerge') {
-      e.stopPropagation();
-      const entry = state.modal.session.entries.find((x) => x.key === actionEl.getAttribute('data-entry-key'));
-      if (!entry) return true;
-      state.previewKey = null; state.snapshotDetailId = null;
-      state.previewCtx = initPresetMergeCustomCtx(entry, { contentOnly: action === 'open-merge-custom-content-only' });
-      uiCtx.renderPreviewModal();
-      return true;
-    }
-    if (action === 'merge-apply-target' && state.modal?.type === 'presetMerge') {
-      const s = state.modal.session;
-      openConfirm({
-        title: '覆盖目标预设确认', message: `确定要覆盖保存到预设「${s.newName}」吗？`, confirmText: '确认覆盖保存', confirmClass: 'danger',
-        onConfirm: () => executePresetStitch(s, 'overwrite').then(() => { s.dirty = false; delete s._pendingCustom; clearMergeDraft('preset'); state.modal = null; uiCtx.renderModal(); refreshAllCatalogs().then(() => uiCtx.renderMain()); }).catch((err) => { logError('覆盖失败', err); notify('error', err.message || String(err)); }),
-      });
-      return true;
-    }
-    if (action === 'merge-save-as' && state.modal?.type === 'presetMerge') {
-      const s = state.modal.session;
-      const newName = window.prompt('请输入另存为的新预设名称：', `${s.newName}-缝合版`);
-      if (!newName || !newName.trim()) return true;
-      executePresetStitch(s, 'new', newName.trim()).then(() => { s.dirty = false; delete s._pendingCustom; clearMergeDraft('preset'); state.modal = null; uiCtx.renderModal(); refreshAllCatalogs().then(() => uiCtx.renderMain()); }).catch((err) => { logError('另存失败', err); notify('error', err.message || String(err)); });
-      return true;
-    }
-
-    if (action === 'toggle-wb-merge-controls' && state.modal?.type === 'wbMerge') { state.modal.session.controlsOpen = !state.modal.session.controlsOpen; updateLegacyWbMergeBody(); return true; }
-    if (action === 'set-wb-merge-filter' && state.modal?.type === 'wbMerge') { state.modal.session.filter = actionEl.getAttribute('data-filter') || 'diff'; updateLegacyWbMergeBody(); return true; }
-    if (action === 'toggle-wb-merge-expand' && state.modal?.type === 'wbMerge') {
-      const entry = state.modal.session.entries.find((x) => x.key === actionEl.getAttribute('data-entry-key'));
-      if (entry) { entry.expanded = !entry.expanded; updateLegacyWbMergeBody(); }
-      return true;
-    }
-    if (action === 'set-wb-merge-choice' && state.modal?.type === 'wbMerge') {
-      e.stopPropagation();
-      const entry = state.modal.session.entries.find((x) => x.key === actionEl.getAttribute('data-entry-key'));
-      if (entry) { entry.choice = actionEl.getAttribute('data-choice'); state.modal.session.dirty = true; saveMergeDraft('worldbook', state.modal.session); updateLegacyWbMergeBody(); }
-      return true;
-    }
-    if (action === 'wb-merge-batch-old' && state.modal?.type === 'wbMerge') { state.modal.session.entries.forEach((it) => { if (it.oldEntry) it.choice = 'old'; }); state.modal.session.dirty = true; saveMergeDraft('worldbook', state.modal.session); updateLegacyWbMergeBody(); return true; }
-    if (action === 'wb-merge-batch-new' && state.modal?.type === 'wbMerge') { state.modal.session.entries.forEach((it) => { it.choice = 'new'; }); state.modal.session.dirty = true; saveMergeDraft('worldbook', state.modal.session); updateLegacyWbMergeBody(); return true; }
-    if (action === 'wb-merge-batch-states' && state.modal?.type === 'wbMerge') {
-      state.modal.session.entries.forEach((it) => {
-        if (it.status === 'conflict' && it.oldEntry && it.newEntry) {
-          const merged = cloneWorldbookEntry(it.newEntry); merged.enabled = !!it.oldEntry.enabled;
-          it.customEntry = merged; it.choice = 'custom';
-        }
-      });
-      state.modal.session.dirty = true; saveMergeDraft('worldbook', state.modal.session); updateLegacyWbMergeBody();
-      return true;
-    }
-    if ((action === 'open-wb-merge-custom' || action === 'open-wb-merge-custom-content-only') && state.modal?.type === 'wbMerge') {
-      e.stopPropagation();
-      const entry = state.modal.session.entries.find((x) => x.key === actionEl.getAttribute('data-entry-key'));
-      if (!entry) return true;
-      state.previewKey = null; state.snapshotDetailId = null;
-      state.previewCtx = initWbMergeCustomCtx(entry, { contentOnly: action === 'open-wb-merge-custom-content-only' });
-      uiCtx.renderPreviewModal();
-      return true;
-    }
-    if (action === 'wb-merge-apply-target' && state.modal?.type === 'wbMerge') {
-      const s = state.modal.session;
-      openConfirm({
-        title: '覆盖目标世界书确认', message: `确定要覆盖保存到世界书「${s.newName}」吗？`, confirmText: '确认覆盖', confirmClass: 'danger',
-        onConfirm: () => executeWorldbookStitch(s, 'overwrite').then(() => { s.dirty = false; delete s._pendingCustom; clearMergeDraft('worldbook'); state.modal = null; uiCtx.renderModal(); refreshWorldbookCatalog(false).then(() => uiCtx.renderMain()); }).catch((err) => { logError('覆盖失败', err); notify('error', err.message || String(err)); }),
-      });
-      return true;
-    }
-    if (action === 'wb-merge-save-as' && state.modal?.type === 'wbMerge') {
-      const s = state.modal.session;
-      const newName = window.prompt('请输入另存为的新世界书名称：', `${s.newName}-缝合版`);
-      if (!newName || !newName.trim()) return true;
-      executeWorldbookStitch(s, 'new', newName.trim()).then(() => { s.dirty = false; delete s._pendingCustom; clearMergeDraft('worldbook'); state.modal = null; uiCtx.renderModal(); refreshWorldbookCatalog(false).then(() => uiCtx.renderMain()); }).catch((err) => { logError('另存失败', err); notify('error', err.message || String(err)); });
-      return true;
     }
 
     return false;
@@ -1172,11 +953,9 @@ export const mergePanelUiModule = {
       const side = target.getAttribute('data-side');
       if (side === 'source') state.modal.session.sourceQuery = target.value;
       else state.modal.session.baseQuery = target.value;
-      updateDualMergeBody(state.modal.session.kind);
+      scheduleDualMergeRender(state.modal.session.kind);
       return true;
     }
-    if (id === 'td-merge-search' && state.modal?.type === 'presetMerge') { state.modal.session.query = target.value; updateLegacyPresetMergeBody(); return true; }
-    if (id === 'td-wb-merge-search' && state.modal?.type === 'wbMerge') { state.modal.session.query = target.value; updateLegacyWbMergeBody(); return true; }
     return false;
   },
 
@@ -1200,17 +979,12 @@ export const mergePanelUiModule = {
     }
     if (id === 'td-merge-settings-cb' && state.modal?.type === 'presetMerge') {
       const s = state.modal.session;
-      if (s.v === 3) {
+      if (s?.v === 3) {
         pushPresetSessionUndo(s);
         s.migrateSettingsDir = target.checked ? 'a2b' : 'none';
         recomputePresetSessionDirty(s);
         persistDualDraft(s);
         updateDualMergeBody('preset');
-      } else {
-        s.migrateSettings = !!target.checked;
-        s.dirty = true;
-        saveMergeDraft('preset', s);
-        updateLegacyPresetMergeBody();
       }
       return true;
     }

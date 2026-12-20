@@ -5,7 +5,7 @@ import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { runAiPersonaEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
 import {
-  ICONS, uiCtx, openConfirm, withBtnLoading, editHistory,
+  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, editHistory,
   readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import {
@@ -189,6 +189,15 @@ async function toggleBindPersonaToCurrentChat(avatarId, name) {
 }
 
 let perAiDraftSaveTimer = null;
+let perSearchTimer = null;
+
+function schedulePerModalRender() {
+  if (perSearchTimer) clearTimeout(perSearchTimer);
+  perSearchTimer = setTimeout(() => {
+    perSearchTimer = null;
+    uiCtx.renderModal();
+  }, 120);
+}
 
 function getPersonaAiDraftKey(avatarId) {
   return avatarId ? `persona::${avatarId}` : 'persona::__new__';
@@ -877,20 +886,28 @@ export const personasUiModule = {
       const id = actionEl.getAttribute('data-id');
       try {
         const src = callTH('getPersona', id);
-        const newName = window.prompt(`复制人设「${src.name}」为：`, `${src.name}-副本`);
-        if (!newName || !newName.trim()) return true;
-        withBtnLoading(actionEl, () => callTH('createPersona', newName.trim(), {
-          name: newName.trim(),
-          title: src.title || '',
-          description: src.description || '',
-          position: src.position ?? 0,
-          depth: src.depth ?? 2,
-          role: src.role ?? 0,
-          lorebook: src.lorebook || '',
-        }, { render: 'debounced' }).then(() => {
-          uiCtx.renderModal();
-          notify('success', `已复制人设「${newName.trim()}」`);
-        }).catch((err) => { logError('复制人设失败', err); notify('error', err.message || String(err)); }));
+        openPrompt({
+          title: `复制人设 · ${src.name}`,
+          placeholder: '请输入新人设名称',
+          defaultValue: `${src.name}-副本`,
+          confirmText: '复制',
+          onConfirm: (rawName) => {
+            const newName = (rawName || '').trim();
+            if (!newName) return;
+            withBtnLoading(actionEl, () => callTH('createPersona', newName, {
+              name: newName,
+              title: src.title || '',
+              description: src.description || '',
+              position: src.position ?? 0,
+              depth: src.depth ?? 2,
+              role: src.role ?? 0,
+              lorebook: src.lorebook || '',
+            }, { render: 'debounced' }).then(() => {
+              uiCtx.renderModal();
+              notify('success', `已复制人设「${newName}」`);
+            }).catch((err) => { logError('复制人设失败', err); notify('error', err.message || String(err)); }));
+          },
+        });
       } catch (err) {
         notify('error', err.message || String(err));
       }
@@ -1174,7 +1191,7 @@ export const personasUiModule = {
     const id = target.id || '';
     if (id === 'td-per-search' && state.modal?.type === 'personaManager') {
       state.modal.query = target.value;
-      uiCtx.renderModal();
+      schedulePerModalRender();
       return true;
     }
     if (state.previewCtx?.type === 'personaAiEdit') {

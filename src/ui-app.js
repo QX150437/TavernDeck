@@ -533,6 +533,16 @@ export function setPanelOpen(open, force = false) {
       })
       .catch((e) => logWarn('同步数据异常', e));
   } else {
+    if (state.previewCtx?.type === 'mvuAiUpdate') {
+      const ai = state.previewCtx;
+      ai._cancelled = true;
+      ai.loading = false;
+      if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+      try { ai._abortController?.abort(); } catch (err) {}
+      if (ai._generationId) stopAiGenerationRequest(ai._generationId);
+      ai._abortController = null;
+      ai._generationId = '';
+    }
     state.modal = null;
     state.previewKey = null;
     state.previewCtx = null;
@@ -628,6 +638,16 @@ function handleRootClick(e) {
         return;
       }
       const prevType = state.previewCtx?.type;
+      if (prevType === 'mvuAiUpdate' && state.previewCtx) {
+        const ai = state.previewCtx;
+        ai._cancelled = true;
+        ai.loading = false;
+        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+        try { ai._abortController?.abort(); } catch (err) {}
+        if (ai._generationId) stopAiGenerationRequest(ai._generationId);
+        ai._abortController = null;
+        ai._generationId = '';
+      }
       discardPendingCustomMergeDraft();
       clearActiveEditDraftOnCancel(previewLayerEl, selectLayerEl);
       state.previewKey = null;
@@ -721,10 +741,12 @@ function handleRootClick(e) {
     return;
   }
   if (action === 'confirm-ok') {
-    const fn = state.confirmModal?.onConfirm;
+    const c = state.confirmModal;
+    const inputVal = c?.input ? (confirmLayerEl?.querySelector('#td-confirm-input')?.value ?? '') : undefined;
+    const fn = c?.onConfirm;
     state.confirmModal = null;
     renderConfirmModal();
-    if (typeof fn === 'function') fn();
+    if (typeof fn === 'function') fn(inputVal);
     return;
   }
   if (action === 'show-full-title') {
@@ -1019,6 +1041,9 @@ function handleRootKeydown(e) {
     else if (e.target.id === 'td-mig-target-idx') {
       selectLayerEl.querySelector("[data-action='confirm-merge-migrate']")?.click();
     }
+    else if (e.target.id === 'td-confirm-input') {
+      confirmLayerEl.querySelector("[data-action='confirm-ok']")?.click();
+    }
     else if (e.target.id === 'td-qsnap-name' || e.target.id === 'td-qsnap-note') {
       selectLayerEl.querySelector("[data-action='qsnap-confirm']")?.click();
     }
@@ -1120,6 +1145,16 @@ export function mountUI() {
 export function cleanupDOM() {
   unbindDragListeners();
   if (editHistory.timer) clearTimeout(editHistory.timer);
+  if (state.previewCtx?.type === 'mvuAiUpdate') {
+    const ai = state.previewCtx;
+    ai._cancelled = true;
+    ai.loading = false;
+    if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+    try { ai._abortController?.abort(); } catch (e) {}
+    if (ai._generationId) stopAiGenerationRequest(ai._generationId);
+    ai._abortController = null;
+    ai._generationId = '';
+  }
   [state.aiEditJobs, state.personaAiJobs].forEach((jobsMap) => {
     if (!(jobsMap instanceof Map)) return;
     jobsMap.forEach((job) => {

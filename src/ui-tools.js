@@ -11,6 +11,7 @@ import {
   deleteAiInstructionTemplate, clearAiInstructionTemplates,
   deleteQuickTemplate, clearQuickTemplates,
   clearIgnoredPresetVarsItem, clearAllIgnoredPresetVars,
+  isBackendStorageAvailable,
   migrateLocalSnapshotsToBackend,
   getLocalStorageEntriesDiagnostics, getLocalStorageItemPreview, deleteLocalStorageKey, cleanSafeLocalStorageKeys,
   loadLsTrashFromBackendIfNeeded, getLsTrashBatches, getLsTrashTotalCount,
@@ -21,6 +22,16 @@ import { formatTime } from './utils.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
 import { getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport } from './dev-tools.js';
 import { ICONS, uiCtx, formatByteSize, openConfirm, withBtnLoading } from './ui-common.js';
+
+let lsSearchTimer = null;
+
+function scheduleLsPreviewRender() {
+  if (lsSearchTimer) clearTimeout(lsSearchTimer);
+  lsSearchTimer = setTimeout(() => {
+    lsSearchTimer = null;
+    uiCtx.renderPreviewModal();
+  }, 120);
+}
 
 function getIgnoredLsKeysSet() {
   const arr = state.store?.extensions?.ignoredLocalStorageKeys;
@@ -478,9 +489,7 @@ export const toolsUiModule = {
       const usedPct = Math.min(100, Math.round((diag.totalBytes / diag.quotaEstimateBytes) * 100));
       const tdPct = Math.min(100, Math.round((diag.tdBytes / diag.quotaEstimateBytes) * 100));
       const freeBytes = Math.max(0, diag.quotaEstimateBytes - diag.totalBytes);
-      const backendAvail = state.modal?.type === 'storageManager'
-        ? getStorageDiagnostics(0).backend.available
-        : false;
+      const backendAvail = isBackendStorageAvailable();
 
       const activeItems = diag.items.filter((it) => !ignoredSet.has(it.key));
       const ignoredItems = diag.items.filter((it) => ignoredSet.has(it.key));
@@ -1399,7 +1408,7 @@ export const toolsUiModule = {
     }
     if (target.id === 'td-ls-search' && state.previewCtx?.type === 'localStorageManager') {
       state.previewCtx.query = target.value;
-      uiCtx.renderPreviewModal();
+      scheduleLsPreviewRender();
       return true;
     }
     return false;
