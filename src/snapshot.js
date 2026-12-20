@@ -1,7 +1,7 @@
 import {
-  callTH, hasTH, notify, genId, formatTime,
+  callTH, hasTH, getST, notify, genId, formatTime,
   computeLineDiff, cloneWorldbookEntries, cloneWorldbookEntry,
-  formatKeysInput, keysSignature, downloadJsonFile, logWarn, logError,
+  formatKeysInput, keysSignature, downloadJsonFile, downloadTextFile, logWarn, logError,
 } from './utils.js';
 import {
   state, saveStore,
@@ -128,11 +128,131 @@ export async function captureWorldbookSnapshotData(bookName, name, mode, opts = 
   };
 }
 
+function getChatSnapshotLiveMeta() {
+  const st = getST();
+  const charName = hasTH('getCurrentCharacterName') ? (callTH('getCurrentCharacterName') || '') : (st?.name2 || '');
+  let charId = '';
+  try {
+    if (hasTH('getCurrentCharacterId')) charId = String(callTH('getCurrentCharacterId') || '');
+  } catch (e) {}
+  const chatId = String(st?.getCurrentChatId?.() || st?.chatId || '').trim();
+  const userName = String(st?.name1 || 'User').trim();
+  return { st, charName, charId, chatId, userName };
+}
+
+function readLiveChatMessages() {
+  const st = getST();
+  if (Array.isArray(st?.chat)) {
+    return JSON.parse(JSON.stringify(st.chat));
+  }
+  if (hasTH('getChatMessages') && hasTH('getLastMessageId')) {
+    try {
+      const lastId = Number(callTH('getLastMessageId'));
+      if (!Number.isNaN(lastId) && lastId >= 0) {
+        const arr = callTH('getChatMessages', `0-${lastId}`, { include_swipes: true }) || [];
+        return arr.map((m) => ({
+          name: m.name || '',
+          is_user: m.role === 'user',
+          is_system: !!m.is_hidden,
+          mes: Array.isArray(m.swipes) ? (m.swipes[m.swipe_id || 0] ?? '') : '',
+          swipe_id: Number(m.swipe_id) || 0,
+          swipes: Array.isArray(m.swipes) ? m.swipes.slice() : [],
+          swipe_info: Array.isArray(m.swipes_info) ? JSON.parse(JSON.stringify(m.swipes_info)) : [],
+          variables: Array.isArray(m.swipes_data) ? JSON.parse(JSON.stringify(m.swipes_data)) : [],
+        }));
+      }
+    } catch (e) {
+      logWarn('读取聊天消息失败', e);
+    }
+  }
+  return null;
+}
+
+function getChatMsgText(msg) {
+  if (!msg || typeof msg !== 'object') return '';
+  if (typeof msg.mes === 'string') return msg.mes;
+  if (Array.isArray(msg.swipes)) {
+    const idx = Number(msg.swipe_id) || 0;
+    if (typeof msg.swipes[idx] === 'string') return msg.swipes[idx];
+  }
+  return '';
+}
+
+function summarizeChatMessages(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  let userCount = 0;
+  let aiCount = 0;
+  list.forEach((m) => {
+    if (!m) return;
+    if (m.is_user) userCount++;
+    else if (m.extra?.type !== 'narrator') aiCount++;
+  });
+  return {
+    enabledCount: list.length,
+    totalCount: list.length,
+    msgCount: list.length,
+    userCount,
+    aiCount,
+    lastMsgId: list.length - 1,
+  };
+}
+
+export async function captureChatSnapshotData(name, opts = {}) {
+  const { st, charName, charId, chatId, userName } = getChatSnapshotLiveMeta();
+  if (!chatId) throw new Error('当前未进入任何聊天记录，请先打开角色卡聊天');
+  const messages = readLiveChatMessages();
+  if (!Array.isArray(messages)) throw new Error('未能读取当前聊天记录');
+
+  const stats = summarizeChatMessages(messages);
+  const snapId = opts.id || genId();
+  const displayTarget = charName ? `${charName}` : chatId;
+  let chatMetadata = null;
+  try {
+    if (st?.chatMetadata && typeof st.chatMetadata === 'object') {
+      chatMetadata = JSON.parse(JSON.stringify(st.chatMetadata));
+    }
+  } catch (e) {}
+
+  const fullChatData = {
+    charId,
+    charName,
+    userName,
+    chatId,
+    savedAt: Date.now(),
+    messages,
+    ...(chatMetadata ? { chatMetadata } : {}),
+  };
+
+  const saved = await setSnapshotPayload(snapId, { fullChatData }, { prevFileName: opts.prevFileName });
+
+  return {
+    id: snapId,
+    kind: 'chat',
+    name: name || `${displayTarget} · ${stats.msgCount}楼 · ${formatTime(Date.now())}`,
+    note: typeof opts.note === 'string' ? opts.note.trim() : '',
+    pinned: !!opts.pinned,
+    auto: !!opts.auto,
+    targetName: chatId,
+    presetName: displayTarget,
+    charId,
+    charName,
+    chatId,
+    mode: 'full',
+    createdAt: opts.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    payloadBytes: saved.bytes,
+    ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
+    stats,
+  };
+}
+
 export async function createAutoBackupSnapshot(kind, targetName, reason = '操作前备份') {
   try {
-    const label = `[自动·${reason}] ${targetName || (kind === 'worldbook' ? '世界书' : state.presetName)} · ${formatTime(Date.now())}`;
+    const label = `[自动·${reason}] ${targetName || (kind === 'worldbook' ? '世界书' : (kind === 'chat' ? '聊天' : state.presetName))} · ${formatTime(Date.now())}`;
     let snap = null;
-    if (kind === 'worldbook') {
+    if (kind === 'chat') {
+      snap = await captureChatSnapshotData(label, { auto: true });
+    } else if (kind === 'worldbook') {
       if (!targetName) return null;
       const books = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
       if (!books.includes(targetName)) return null;
@@ -172,6 +292,18 @@ export async function slimFullSnapshot(snapId) {
 export function computeSnapshotDiff(snap) {
   if (!snap) return [];
   const diffs = [];
+
+  if (snap.kind === 'chat') {
+    const { chatId } = getChatSnapshotLiveMeta();
+    const liveChat = getST()?.chat;
+    if (!chatId || !Array.isArray(liveChat)) return diffs;
+    const snapCount = Number(snap.stats?.msgCount ?? snap.stats?.totalCount ?? 0);
+    const liveCount = liveChat.length;
+    if (snapCount !== liveCount) {
+      diffs.push({ name: `楼层数`, from: liveCount, to: snapCount, type: 'chat' });
+    }
+    return diffs;
+  }
 
   if (snap.kind === 'worldbook') {
     const wbGroup = (state.catalog.worldbook?.groups || []).find((g) => g.bookName === snap.targetName);
@@ -226,7 +358,7 @@ function formatWbStrategySummary(e) {
 
 export async function computeDetailedSnapshotDiff(targetSnap, baseSnap = null) {
   const isCompare = !!baseSnap;
-  const kind = targetSnap.kind === 'worldbook' ? 'worldbook' : 'preset';
+  const kind = targetSnap.kind === 'worldbook' ? 'worldbook' : (targetSnap.kind === 'chat' ? 'chat' : 'preset');
   const targetPayload = targetSnap.mode === 'full' ? await getSnapshotPayload(targetSnap) : null;
   const basePayload = baseSnap && baseSnap.mode === 'full' ? await getSnapshotPayload(baseSnap) : null;
 
@@ -241,6 +373,81 @@ export async function computeDetailedSnapshotDiff(targetSnap, baseSnap = null) {
     structDiffs: [],
     totalCount: 0,
   };
+
+  if (kind === 'chat') {
+    const targetMsgs = Array.isArray(targetPayload?.fullChatData?.messages) ? targetPayload.fullChatData.messages : [];
+    const baseMsgs = isCompare
+      ? (Array.isArray(basePayload?.fullChatData?.messages) ? basePayload.fullChatData.messages : [])
+      : (readLiveChatMessages() || []);
+
+    if (!isCompare && !getChatSnapshotLiveMeta().chatId) {
+      result.missingBook = true;
+      return result;
+    }
+
+    const maxLen = Math.max(targetMsgs.length, baseMsgs.length);
+    for (let i = 0; i < maxLen; i++) {
+      const tm = targetMsgs[i];
+      const bm = baseMsgs[i];
+      const who = (tm || bm)?.name || ((tm || bm)?.is_user ? '用户' : 'AI');
+      const label = `#${i} ${who}`;
+      if (tm && !bm) {
+        result.structDiffs.push({
+          diffId: `struct:chat:snap:${i}`,
+          scope: 'chatMsg',
+          change: 'in_snap_only',
+          floorId: i,
+          name: `${label} (${getChatMsgText(tm).slice(0, 36).replace(/\s+/g, ' ')})`,
+          restorable: false,
+        });
+        continue;
+      }
+      if (!tm && bm) {
+        result.structDiffs.push({
+          diffId: `struct:chat:cur:${i}`,
+          scope: 'chatMsg',
+          change: 'in_cur_only',
+          floorId: i,
+          name: `${label} (${getChatMsgText(bm).slice(0, 36).replace(/\s+/g, ' ')})`,
+          restorable: false,
+        });
+        continue;
+      }
+      if (!!bm.is_system !== !!tm.is_system) {
+        result.switchDiffs.push({
+          diffId: `sw:chat:hid:${i}`,
+          scope: 'chatMsg',
+          floorId: i,
+          name: `${label}（隐藏状态）`,
+          from: !bm.is_system,
+          to: !tm.is_system,
+          restorable: false,
+        });
+      }
+      const bText = getChatMsgText(bm);
+      const tText = getChatMsgText(tm);
+      const metaChanges = [];
+      if ((bm.name || '') !== (tm.name || '')) metaChanges.push(`发送者: ${bm.name || ''} → ${tm.name || ''}`);
+      if ((Number(bm.swipe_id) || 0) !== (Number(tm.swipe_id) || 0)) {
+        metaChanges.push(`Swipe: ${(Number(bm.swipe_id) || 0) + 1} → ${(Number(tm.swipe_id) || 0) + 1}`);
+      }
+      const contentChanged = bText !== tText;
+      if (contentChanged || metaChanges.length > 0) {
+        result.contentDiffs.push({
+          diffId: `ct:chat:${i}`,
+          scope: 'chatMsg',
+          floorId: i,
+          name: label,
+          contentChanged,
+          metaChanges,
+          lineDiffs: contentChanged ? computeLineDiff(bText, tText) : [],
+          restorable: false,
+        });
+      }
+    }
+    result.totalCount = result.switchDiffs.length + result.contentDiffs.length + result.structDiffs.length;
+    return result;
+  }
 
   if (kind === 'worldbook') {
     let baseEntries = null;
@@ -598,15 +805,47 @@ export async function applySnapshot(snap, restoreFull, opts = {}) {
   state.isBusy = true;
   try {
     if (!opts.skipAutoBackup) {
-      const autoSnap = await createAutoBackupSnapshot(
-        snap.kind === 'worldbook' ? 'worldbook' : 'preset',
-        snap.kind === 'worldbook' ? snap.targetName : state.presetName,
-        '恢复前备份',
-      );
+      const autoKind = snap.kind === 'worldbook' ? 'worldbook' : (snap.kind === 'chat' ? 'chat' : 'preset');
+      const autoTarget = snap.kind === 'worldbook'
+        ? snap.targetName
+        : (snap.kind === 'chat' ? (getChatSnapshotLiveMeta().chatId || snap.targetName) : state.presetName);
+      const autoSnap = await createAutoBackupSnapshot(autoKind, autoTarget, '恢复前备份');
       if (autoSnap) state.lastUndoSnapshotId = autoSnap.id;
     }
 
     const payload = snap.mode === 'full' ? await getSnapshotPayload(snap) : null;
+
+    if (snap.kind === 'chat') {
+      const msgs = payload?.fullChatData?.messages;
+      if (!Array.isArray(msgs)) throw new Error('该聊天快照载荷缺失或已损坏，无法恢复');
+      const st = getST();
+      if (!st || !st.getCurrentChatId?.()) {
+        throw new Error('请先进入目标角色卡聊天后再恢复聊天快照');
+      }
+      const cloned = JSON.parse(JSON.stringify(msgs));
+      if (Array.isArray(st.chat)) {
+        st.chat.splice(0, st.chat.length, ...cloned);
+        if (typeof st.saveChat === 'function') await st.saveChat();
+        if (typeof st.reloadCurrentChat === 'function') await st.reloadCurrentChat();
+      } else if (hasTH('deleteChatMessages') && hasTH('createChatMessages') && hasTH('getLastMessageId')) {
+        const lastId = Number(callTH('getLastMessageId'));
+        if (!Number.isNaN(lastId) && lastId >= 0) {
+          await callTH('deleteChatMessages', Array.from({ length: lastId + 1 }, (_, i) => i), { refresh: 'none' });
+        }
+        await callTH('createChatMessages', cloned.map((m) => ({
+          name: m.name || '',
+          role: m.is_user ? 'user' : (m.extra?.type === 'narrator' ? 'system' : 'assistant'),
+          is_hidden: !!m.is_system,
+          message: getChatMsgText(m),
+          extra: m.extra || {},
+        })), { refresh: 'all' });
+      } else {
+        throw new Error('当前环境不支持聊天记录写入接口');
+      }
+      state.isBusy = false;
+      notify('success', `已恢复聊天快照「${snap.name}」（共 ${cloned.length} 楼）`);
+      return true;
+    }
 
     if (snap.kind === 'worldbook') {
       const bookName = snap.targetName;
@@ -887,6 +1126,19 @@ export async function exportSingleSnapshotAsStandardJson(snap) {
   const safeName = String(snap.name || snap.targetName || 'snapshot').replace(/[\\/:*?"<>|]/g, '_');
   const payload = snap.mode === 'full' ? await getSnapshotPayload(snap) : null;
   if (snap.mode === 'full' && payload) {
+    if (snap.kind === 'chat' && payload.fullChatData && Array.isArray(payload.fullChatData.messages)) {
+      const fd = payload.fullChatData;
+      const header = {
+        user_name: fd.userName || 'User',
+        character_name: fd.charName || snap.charName || 'Character',
+        create_date: new Date(snap.createdAt || Date.now()).toISOString(),
+        ...(fd.chatMetadata ? { chat_metadata: fd.chatMetadata } : {}),
+      };
+      const lines = [JSON.stringify(header), ...fd.messages.map((m) => JSON.stringify(m))];
+      downloadTextFile(lines.join('\n') + '\n', `${safeName}.jsonl`, 'application/x-ndjson;charset=utf-8');
+      notify('success', `已导出聊天记录文件「${safeName}.jsonl」（共 ${fd.messages.length} 楼）`);
+      return;
+    }
     if (snap.kind === 'worldbook' && payload.fullWorldbookData) {
       downloadJsonFile(serializeRegExpDeep(payload.fullWorldbookData), `${safeName}-世界书.json`);
       notify('success', `已导出标准世界书文件「${safeName}」`);
@@ -912,6 +1164,7 @@ export async function exportSingleSnapshotAsStandardJson(snap) {
   if (payload) {
     if (payload.fullPresetData) copy.fullPresetData = serializeRegExpDeep(payload.fullPresetData);
     if (payload.fullWorldbookData) copy.fullWorldbookData = serializeRegExpDeep(payload.fullWorldbookData);
+    if (payload.fullChatData) copy.fullChatData = payload.fullChatData;
   }
   downloadJsonFile({ app: 'TavernDeck', schemaVersion: 3, exportedAt: Date.now(), scope: 'partial', snapshots: [copy] }, `${safeName}-快照.json`);
   notify('success', `已导出快照「${snap.name}」`);

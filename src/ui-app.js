@@ -53,6 +53,7 @@ import { toolsUiModule } from './ui-tools.js';
 import { helpUiModule, renderHelpModal } from './ui-help.js';
 import { favoritesUiModule, initSelectionQuickBar, destroySelectionQuickBar } from './ui-favorites.js';
 import { notesUiModule } from './ui-notes.js';
+import { charactersUiModule } from './ui-characters.js';
 
 const UI_MODULES = [
   helpUiModule,
@@ -64,6 +65,7 @@ const UI_MODULES = [
   regexTestUiModule,
   presetVarsUiModule,
   worldbooksUiModule,
+  charactersUiModule,
   personasUiModule,
   aiAssistantUiModule,
   mvuUiModule,
@@ -293,6 +295,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
   const defs = {
     presetManager: { action: 'open-preset-manager', icon: ICONS.layers, label: '预设管理' },
     worldbookManager: { action: 'open-worldbook-manager', icon: ICONS.layers, label: '世界书管理' },
+    characterManager: { action: 'open-character-manager', icon: ICONS.idCard, label: '角色卡管理' },
     personaManager: { action: 'open-persona-manager', icon: ICONS.user, label: 'User 人设' },
     mvuViewer: { action: 'open-mvu-viewer', icon: ICONS.eye, label: 'MVU 变量查看', visible: inCharChat },
     favorites: { action: 'open-favorites', icon: ICONS.bookmark, label: '收藏夹' },
@@ -531,6 +534,7 @@ function describeCurrentUiLocation() {
       presetDetail: `预设编辑(${m.presetName || ''})`,
       worldbookManager: '世界书管理',
       worldbookDetail: `世界书条目(${m.bookName || ''})`,
+      characterManager: '角色卡管理',
       personaManager: 'User人设管理',
       favorites: '收藏夹',
       notes: '聊天笔记',

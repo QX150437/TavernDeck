@@ -246,7 +246,7 @@ export function clearAllMergeDrafts() {
 }
 
 export const DEFAULT_TOOLS_LAYOUT = {
-  common: ['presetManager', 'worldbookManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
+  common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
   tools: ['snapshots', 'presetMerge', 'wbMerge'],
   system: ['storageManager', 'logs'],
 };
@@ -460,7 +460,7 @@ export function loadStore() {
       ? raw.snapshots.filter(Boolean).map((rawSnap) => {
           const snap = Object.assign({}, rawSnap);
           snap.id = snap.id || genId();
-          snap.kind = snap.kind === 'worldbook' ? 'worldbook' : 'preset';
+          snap.kind = snap.kind === 'worldbook' ? 'worldbook' : (snap.kind === 'chat' ? 'chat' : 'preset');
           snap.targetName = snap.targetName || snap.presetName || '';
           snap.presetName = snap.targetName;
           snap.note = typeof snap.note === 'string' ? snap.note : '';
@@ -469,13 +469,15 @@ export function loadStore() {
           if (snap.payloadFile) {
             snap.payloadFile = normalizeBackendFileName(snap.payloadFile);
           }
-          if (snap.fullPresetData || snap.fullWorldbookData) {
+          if (snap.fullPresetData || snap.fullWorldbookData || snap.fullChatData) {
             const payload = {};
             if (snap.fullPresetData) payload.fullPresetData = snap.fullPresetData;
             if (snap.fullWorldbookData) payload.fullWorldbookData = snap.fullWorldbookData;
+            if (snap.fullChatData) payload.fullChatData = snap.fullChatData;
             snap.payloadBytes = setSnapshotPayloadLocal(snap.id, payload);
             delete snap.fullPresetData;
             delete snap.fullWorldbookData;
+            delete snap.fullChatData;
           }
           return snap;
         })
@@ -897,6 +899,7 @@ async function hydrateSnapshotsForExport(snaps) {
     if (heavy) {
       if (heavy.fullPresetData) copy.fullPresetData = serializeRegExpDeep(heavy.fullPresetData);
       if (heavy.fullWorldbookData) copy.fullWorldbookData = serializeRegExpDeep(heavy.fullWorldbookData);
+      if (heavy.fullChatData) copy.fullChatData = heavy.fullChatData;
     }
     delete copy.payloadFile;
     return copy;
@@ -997,22 +1000,24 @@ export async function importStoreData(data, opts) {
     const normalizeImportedSnap = async (rawSnap, newId) => {
       const copy = JSON.parse(JSON.stringify(rawSnap));
       copy.id = newId;
-      copy.kind = copy.kind === 'worldbook' ? 'worldbook' : 'preset';
+      copy.kind = copy.kind === 'worldbook' ? 'worldbook' : (copy.kind === 'chat' ? 'chat' : 'preset');
       copy.targetName = copy.targetName || copy.presetName || '';
       copy.presetName = copy.targetName;
       copy.note = typeof copy.note === 'string' ? copy.note : '';
       copy.pinned = !!copy.pinned;
       copy.auto = !!copy.auto;
       delete copy.payloadFile;
-      if (copy.fullPresetData || copy.fullWorldbookData) {
+      if (copy.fullPresetData || copy.fullWorldbookData || copy.fullChatData) {
         const heavy = {};
         if (copy.fullPresetData) heavy.fullPresetData = copy.fullPresetData;
         if (copy.fullWorldbookData) heavy.fullWorldbookData = reviveRegExpDeep(copy.fullWorldbookData);
+        if (copy.fullChatData) heavy.fullChatData = copy.fullChatData;
         const saved = await setSnapshotPayload(copy.id, heavy);
         copy.payloadBytes = saved.bytes;
         if (saved.fileName) copy.payloadFile = saved.fileName;
         delete copy.fullPresetData;
         delete copy.fullWorldbookData;
+        delete copy.fullChatData;
       }
       return copy;
     };
