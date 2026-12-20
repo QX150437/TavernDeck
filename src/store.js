@@ -29,6 +29,9 @@ import {
   getBackendLogDayDetail,
   deleteBackendLogDay,
   clearAllBackendLogDays,
+  readBackendJsonFile,
+  writeBackendJsonFile,
+  deleteBackendJsonFile,
 } from './storage-backend.js';
 import {
   MERGE_DRAFTS_STORAGE_KEY,
@@ -62,6 +65,9 @@ export {
   getBackendLogDayDetail,
   deleteBackendLogDay,
   clearAllBackendLogDays,
+  readBackendJsonFile,
+  writeBackendJsonFile,
+  deleteBackendJsonFile,
   getLocalStorageEntriesDiagnostics,
   getLocalStorageItemPreview,
   loadLsTrashFromBackendIfNeeded,
@@ -1112,23 +1118,15 @@ export function getStorageDiagnostics(devLogCount = 0) {
   const backendLogMetaBytes = getUtf8ByteLength(JSON.stringify(backendLogMetaMap));
   const backendLogTotalBytes = Object.values(backendLogMetaMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
 
-  const favArr = Array.isArray(extObj.favorites) ? extObj.favorites : [];
-  const favFoldersArr = Array.isArray(extObj.favFolders) ? extObj.favFolders : [];
-  const favoritesBytes = getUtf8ByteLength(JSON.stringify({ favorites: favArr, favFolders: favFoldersArr }));
-
-  const notesArr = Array.isArray(extObj.notes) ? extObj.notes : [];
-  const noteFoldersArr = Array.isArray(extObj.noteFolders) ? extObj.noteFolders : [];
-  const noteCatsArr = Array.isArray(extObj.noteCategories) ? extObj.noteCategories : [];
-  const notesBytes = getUtf8ByteLength(JSON.stringify({
-    notes: notesArr,
-    noteFolders: noteFoldersArr,
-    noteCategories: noteCatsArr,
-  }));
+  const favMeta = extObj.favoritesMeta && typeof extObj.favoritesMeta === 'object' ? extObj.favoritesMeta : null;
+  const noteMeta = extObj.notesMeta && typeof extObj.notesMeta === 'object' ? extObj.notesMeta : null;
+  const favoritesBytes = Number(favMeta?.bytes) || 0;
+  const notesBytes = Number(noteMeta?.bytes) || 0;
 
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
     'quickTemplates', 'ignoredPresetVars', 'backendLogDays',
-    'favorites', 'favFolders', 'notes', 'noteFolders', 'noteCategories',
+    'favoritesMeta', 'notesMeta',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(
@@ -1263,12 +1261,6 @@ export function getStorageDiagnostics(devLogCount = 0) {
       ignoredVarItems,
       backendLogMetaBytes,
       backendLogMetaCount: Object.keys(backendLogMetaMap).length,
-      favoritesBytes,
-      favoritesCount: favArr.length,
-      favFoldersCount: favFoldersArr.length,
-      notesBytes,
-      notesCount: notesArr.length,
-      noteFoldersCount: noteFoldersArr.length,
       otherExtBytes,
       otherExtKeys,
     },
@@ -1276,7 +1268,21 @@ export function getStorageDiagnostics(devLogCount = 0) {
       available: (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore(),
       snapTotalBytes: backendTotalBytes,
       logTotalBytes: backendLogTotalBytes,
-      totalBytes: backendTotalBytes + backendLogTotalBytes,
+      favoritesMeta: favMeta ? {
+        fileName: normalizeBackendFileName(favMeta.fileName) || 'taverndeck_favorites.json',
+        count: Number(favMeta.count) || 0,
+        folderCount: Number(favMeta.folderCount) || 0,
+        bytes: favoritesBytes,
+        updatedAt: Number(favMeta.updatedAt) || 0,
+      } : null,
+      notesMeta: noteMeta ? {
+        fileName: normalizeBackendFileName(noteMeta.fileName) || 'taverndeck_notes.json',
+        count: Number(noteMeta.count) || 0,
+        folderCount: Number(noteMeta.folderCount) || 0,
+        bytes: notesBytes,
+        updatedAt: Number(noteMeta.updatedAt) || 0,
+      } : null,
+      totalBytes: backendTotalBytes + backendLogTotalBytes + favoritesBytes + notesBytes,
       items: backendItems,
       logItems: Object.values(backendLogMetaMap)
         .filter((it) => it && it.date)
@@ -1328,7 +1334,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
       orphanCount: orphanPayloadIds.length,
       missingPayloadCount: missingPayloadSnaps.length,
     },
-    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + tdLocalStorageBytes,
+    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + favoritesBytes + notesBytes + tdLocalStorageBytes,
   };
 }
 
@@ -1450,23 +1456,27 @@ export function clearAllIgnoredPresetVars() {
   return count;
 }
 
-export function clearAllFavorites() {
+export async function clearAllFavorites() {
   const ext = state.store?.extensions;
-  if (!ext) return 0;
-  const count = Array.isArray(ext.favorites) ? ext.favorites.length : 0;
-  delete ext.favorites;
-  delete ext.favFolders;
-  saveStore(state.store);
+  const meta = ext?.favoritesMeta || null;
+  const count = Number(meta?.count) || 0;
+  await deleteBackendJsonFile('taverndeck_favorites.json', meta?.fileName || '');
+  if (ext) {
+    delete ext.favoritesMeta;
+    saveStore(state.store);
+  }
   return count;
 }
 
-export function clearAllNotes() {
+export async function clearAllNotes() {
   const ext = state.store?.extensions;
-  if (!ext) return 0;
-  const count = Array.isArray(ext.notes) ? ext.notes.length : 0;
-  delete ext.notes;
-  delete ext.noteFolders;
-  saveStore(state.store);
+  const meta = ext?.notesMeta || null;
+  const count = Number(meta?.count) || 0;
+  await deleteBackendJsonFile('taverndeck_notes.json', meta?.fileName || '');
+  if (ext) {
+    delete ext.notesMeta;
+    saveStore(state.store);
+  }
   return count;
 }
 

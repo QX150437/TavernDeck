@@ -239,16 +239,6 @@ export const toolsUiModule = {
                   <span style='flex:1;font-size:12.5px;'>后端日志按天索引 (${gv.backendLogMetaCount} 天)</span>
                   <span class='td-src-badge'>${formatByteSize(gv.backendLogMetaBytes)}</span>
                 </div>
-                <div class='td-storage-row'>
-                  <span style='flex:1;font-size:12.5px;'>收藏夹 (${gv.favoritesCount || 0} 条 · ${gv.favFoldersCount || 0} 文件夹)</span>
-                  <span class='td-src-badge'>${formatByteSize(gv.favoritesBytes || 0)}</span>
-                  ${(gv.favoritesCount || 0) > 0 || (gv.favFoldersCount || 0) > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-favorites'>清空</button>` : ''}
-                </div>
-                <div class='td-storage-row'>
-                  <span style='flex:1;font-size:12.5px;'>聊天笔记 (${gv.notesCount || 0} 条 · ${gv.noteFoldersCount || 0} 文件夹)</span>
-                  <span class='td-src-badge'>${formatByteSize(gv.notesBytes || 0)}</span>
-                  ${(gv.notesCount || 0) > 0 || (gv.noteFoldersCount || 0) > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-notes'>清空</button>` : ''}
-                </div>
                 <details class='td-attr-diff-box' ${m.aiTplsOpen ? 'open' : ''}>
                   <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='aiTplsOpen'>
                     <span>AI 指令模板 (${gv.aiTplsCount} 条 · ${formatByteSize(gv.aiTplsBytes)})</span>
@@ -314,6 +304,20 @@ export const toolsUiModule = {
                   </summary>
                   <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendLogRowsHtml}</div>
                 </details>
+                <div class='td-storage-row'>
+                  <div class='td-storage-info'>
+                    <div class='td-storage-title'>收藏夹 (${bk.favoritesMeta ? `${bk.favoritesMeta.count} 条 · ${bk.favoritesMeta.folderCount} 文件夹` : '暂无'})</div>
+                    <div class='td-storage-sub'>${escapeHtml(bk.favoritesMeta?.fileName || 'taverndeck_favorites.json')}${bk.favoritesMeta?.bytes ? ` · ${formatByteSize(bk.favoritesMeta.bytes)}` : ''}</div>
+                  </div>
+                  ${bk.favoritesMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-favorites'>清空</button>` : ''}
+                </div>
+                <div class='td-storage-row'>
+                  <div class='td-storage-info'>
+                    <div class='td-storage-title'>聊天笔记 (${bk.notesMeta ? `${bk.notesMeta.count} 条 · ${bk.notesMeta.folderCount} 文件夹` : '暂无'})</div>
+                    <div class='td-storage-sub'>${escapeHtml(bk.notesMeta?.fileName || 'taverndeck_notes.json')}${bk.notesMeta?.bytes ? ` · ${formatByteSize(bk.notesMeta.bytes)}` : ''}</div>
+                  </div>
+                  ${bk.notesMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-notes'>清空</button>` : ''}
+                </div>
               </div>
               </div>
             </details>
@@ -1327,12 +1331,13 @@ export const toolsUiModule = {
     if (action === 'storage-clear-favorites') {
       openConfirm({
         title: '清空收藏夹确认',
-        message: '确定要清空全部收藏内容与收藏夹文件夹吗？此操作不可撤销。',
+        message: '确定要删除酒馆后端保存的全部收藏内容与文件夹吗？此操作不可撤销。',
         confirmText: '确认清空',
         onConfirm: () => {
-          const cnt = clearAllFavorites();
-          uiCtx.renderModal();
-          notify('info', `已清空 ${cnt} 条收藏记录`);
+          clearAllFavorites().then((cnt) => {
+            uiCtx.renderModal();
+            notify('info', `已清空 ${cnt} 条收藏记录`);
+          }).catch((err) => { logError('清空收藏夹失败', err); notify('error', err.message || String(err)); });
         },
       });
       return true;
@@ -1340,12 +1345,13 @@ export const toolsUiModule = {
     if (action === 'storage-clear-notes') {
       openConfirm({
         title: '清空聊天笔记确认',
-        message: '确定要清空全部聊天笔记与笔记文件夹吗？（自定义标签分类将保留）此操作不可撤销。',
+        message: '确定要删除酒馆后端保存的全部聊天笔记、文件夹与分类吗？此操作不可撤销。',
         confirmText: '确认清空',
         onConfirm: () => {
-          const cnt = clearAllNotes();
-          uiCtx.renderModal();
-          notify('info', `已清空 ${cnt} 条聊天笔记`);
+          clearAllNotes().then((cnt) => {
+            uiCtx.renderModal();
+            notify('info', `已清空 ${cnt} 条聊天笔记`);
+          }).catch((err) => { logError('清空聊天笔记失败', err); notify('error', err.message || String(err)); });
         },
       });
       return true;

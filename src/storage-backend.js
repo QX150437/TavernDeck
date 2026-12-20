@@ -584,3 +584,55 @@ export function clearAllBackendLogDays() {
   });
   return backendLogTaskChain;
 }
+
+export async function readBackendJsonFile(defaultName, metaFileName = '') {
+  const candidates = [];
+  if (metaFileName) candidates.push(metaFileName);
+  const ttStore = getTTStore();
+  if (ttStore && defaultName) candidates.push(makeTTStoreRef('journal', defaultName));
+  if (defaultName) candidates.push(defaultName);
+  return readBackendLogJson(candidates);
+}
+
+export async function writeBackendJsonFile(defaultName, dataObj, opts = {}) {
+  const jsonStr = JSON.stringify(dataObj);
+  const bytes = getUtf8ByteLength(jsonStr);
+  const prevNorm = normalizeBackendFileName(opts.prevFileName || '');
+
+  const ttStore = getTTStore();
+  if (ttStore) {
+    await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'journal', key: defaultName, data: jsonToBlob(jsonStr) });
+    const fileName = makeTTStoreRef('journal', defaultName);
+    if (prevNorm && prevNorm !== fileName) {
+      await deleteBackendFileByName(prevNorm, { silent: true });
+    }
+    return { fileName, bytes, storage: 'ttstore' };
+  }
+
+  if (hasTH('uploadTavernFile')) {
+    const baseName = String(defaultName || 'taverndeck_data.json').replace(/\.json$/i, '');
+    const desiredName = prevNorm
+      ? `${baseName}_${Date.now().toString(36)}.json`
+      : `${baseName}.json`;
+    const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
+    const fileName = normalizeBackendFileName(actualName) || desiredName;
+    if (prevNorm && prevNorm !== fileName) {
+      await deleteBackendFileByName(prevNorm, { silent: true });
+    }
+    return { fileName, bytes, storage: 'file' };
+  }
+
+  return { fileName: '', bytes, storage: 'memory' };
+}
+
+export async function deleteBackendJsonFile(defaultName, metaFileName = '') {
+  const targets = [];
+  if (metaFileName) targets.push(metaFileName);
+  const ttStore = getTTStore();
+  if (ttStore && defaultName) targets.push(makeTTStoreRef('journal', defaultName));
+  if (defaultName) targets.push(defaultName);
+  const uniq = targets.filter((v, i, a) => v && a.indexOf(v) === i);
+  for (const t of uniq) {
+    await deleteBackendFileByName(t, { silent: true });
+  }
+}

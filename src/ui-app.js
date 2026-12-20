@@ -1048,6 +1048,23 @@ function handleRootKeydown(e) {
       return;
     }
 
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tag = e.target?.tagName || '';
+      if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && getTopActiveLayer() === previewLayerEl) {
+        const pcType = state.previewCtx?.type;
+        if (pcType === 'favDetail' || pcType === 'noteDetail') {
+          const dir = e.key === 'ArrowLeft' ? '-1' : '1';
+          const act = pcType === 'favDetail' ? 'fav-detail-step' : 'note-detail-step';
+          const btn = previewLayerEl.querySelector(`[data-action='${act}'][data-dir='${dir}']`);
+          if (btn && !btn.disabled) {
+            e.preventDefault();
+            btn.click();
+            return;
+          }
+        }
+      }
+    }
+
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = String(e.key || '').toLowerCase();
       if (k === 'f') {
