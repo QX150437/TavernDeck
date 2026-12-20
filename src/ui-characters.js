@@ -4,6 +4,7 @@ import {
 } from './utils.js';
 import { state, serializeRegExpDeep } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
+import { isInActiveChat, bindChatWorldbookSafe } from './worldbook-manager.js';
 import {
   collectCharacters, getAllTagsSummary, getAvatarFullUrl, parseTagsStr,
   estimateTokens, mergeCharAttributes, setCharacterFav, saveCharacterTags,
@@ -404,6 +405,19 @@ function renderCharDetailPreview(pc, previewLayerEl) {
       </div>
 
       <div class='td-field'>
+        <label class='td-label'>绑定聊天知识书（仅当前聊天）</label>
+        ${pc.isCurrentInChat
+          ? `<div class='td-cd-wb-row'>
+               <select class='td-select' id='td-cd-chat-wb'>
+                 <option value=''>（不绑定聊天知识书）</option>
+                 ${books.map((b) => `<option value='${escapeHtml(b)}' ${b === (d.chatWorldbook || '') ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('')}
+               </select>
+               ${d.chatWorldbook ? `<button type='button' class='td-btn sm' data-action='char-open-worldbook' data-book='${escapeHtml(d.chatWorldbook)}' data-from-detail='1' title='跳转到聊天知识书条目管理'>${ICONS.list} 管理</button>` : ''}
+             </div>`
+          : `<div style='font-size:11.5px;color:var(--td-text-dim);padding:6px 9px;border-radius:9px;border:1px dashed var(--td-border-strong);background:var(--td-surface);'>仅在打开该角色卡并进入有效聊天后，可在此绑定聊天知识书。</div>`}
+      </div>
+
+      <div class='td-field'>
         <label class='td-label'>角色标签 (${curTags.length})</label>
         <div class='td-cd-tags-box'>
           ${curTags.length > 0
@@ -455,21 +469,21 @@ function renderCharDetailPreview(pc, previewLayerEl) {
       const hist = getFmHist(pc, idx);
       return `
       <div class='td-mgr-row'>
-        <div class='td-mgr-row-head is-wrap-head'>
-          <div class='td-mgr-row-left' style='align-items:center;gap:5px;'>
+        <div class='td-cd-fm-head'>
+          <div class='td-cd-fm-meta'>
             <span class='td-mode-tag ${idx === 0 ? 'ok' : 'multi'}'>${idx === 0 ? '默认开场白' : `备选 #${idx}`}</span>
             <span class='td-src-badge' data-role='char-fm-len' data-idx='${idx}'>${String(txt || '').length} 字</span>
           </div>
-          <div style='display:flex;gap:4px;flex-wrap:wrap;'>
-            <button type='button' class='td-btn xs icon-only' data-action='char-fm-undo' data-idx='${idx}' title='撤销' ${hist.index <= 0 ? 'disabled' : ''}>${ICONS.undo}</button>
-            <button type='button' class='td-btn xs icon-only' data-action='char-fm-redo' data-idx='${idx}' title='重做' ${hist.index >= hist.stack.length - 1 ? 'disabled' : ''}>${ICONS.redo}</button>
-            <button type='button' class='td-btn xs icon-only' data-action='char-fm-fullscreen' data-idx='${idx}' title='全屏编辑开场白'>${ICONS.maximize}</button>
-            ${idx > 0 ? `<button type='button' class='td-btn xs primary' data-action='char-fm-set-default' data-idx='${idx}' title='设为默认开场白'>设为默认</button>` : ''}
-            ${idx > 0 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='-1' title='上移'>↑</button>` : ''}
-            ${idx < msgs.length - 1 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='1' title='下移'>↓</button>` : ''}
-            <button type='button' class='td-btn xs icon-only' data-action='char-fm-copy' data-idx='${idx}' title='复制'>${ICONS.copy}</button>
-            ${msgs.length > 1 ? `<button type='button' class='td-btn xs icon-only danger' data-action='char-fm-del' data-idx='${idx}' title='删除'>${ICONS.trash}</button>` : ''}
-          </div>
+          ${idx > 0 ? `<button type='button' class='td-btn xs primary' data-action='char-fm-set-default' data-idx='${idx}' title='设为默认开场白'>设为默认</button>` : ''}
+        </div>
+        <div class='td-cd-fm-ops'>
+          <button type='button' class='td-btn xs icon-only' data-action='char-fm-undo' data-idx='${idx}' title='撤销' ${hist.index <= 0 ? 'disabled' : ''}>${ICONS.undo}</button>
+          <button type='button' class='td-btn xs icon-only' data-action='char-fm-redo' data-idx='${idx}' title='重做' ${hist.index >= hist.stack.length - 1 ? 'disabled' : ''}>${ICONS.redo}</button>
+          <button type='button' class='td-btn xs icon-only' data-action='char-fm-fullscreen' data-idx='${idx}' title='全屏编辑开场白'>${ICONS.maximize}</button>
+          ${idx > 0 ? `<button type='button' class='td-btn xs icon-only' data-action='char-fm-move' data-idx='${idx}' data-dir='-1' title='上移'>↑</button>` : ''}
+          ${idx < msgs.length - 1 ? `<button type='button' class='td-btn xs icon-only' data-action='char-fm-move' data-idx='${idx}' data-dir='1' title='下移'>↓</button>` : ''}
+          <button type='button' class='td-btn xs icon-only' data-action='char-fm-copy' data-idx='${idx}' title='复制'>${ICONS.copy}</button>
+          ${msgs.length > 1 ? `<button type='button' class='td-btn xs icon-only danger' data-action='char-fm-del' data-idx='${idx}' title='删除' style='margin-left:auto;'>${ICONS.trash}</button>` : ''}
         </div>
         <textarea class='td-textarea td-scroll' data-role='char-fm-ta' data-idx='${idx}' style='min-height:110px;height:130px;font-family:inherit;font-size:13px;'>${escapeHtml(txt)}</textarea>
       </div>`;
@@ -571,6 +585,7 @@ function syncDetailDraftFromDom(pc, previewLayerEl) {
   if (q('#td-cd-creator')) d.creator = q('#td-cd-creator').value;
   if (q('#td-cd-version')) d.version = q('#td-cd-version').value;
   if (q('#td-cd-worldbook')) d.worldbook = q('#td-cd-worldbook').value;
+  if (q('#td-cd-chat-wb')) d.chatWorldbook = q('#td-cd-chat-wb').value;
   if (q('#td-cd-notes')) d.creatorNotes = q('#td-cd-notes').value;
   if (q('#td-cd-desc')) d.description = q('#td-cd-desc').value;
   if (q('#td-cd-personality')) d.personality = q('#td-cd-personality').value;
@@ -1120,6 +1135,12 @@ export const charactersUiModule = {
             : [String(raw.first_mes || v2.first_mes || ''), ...(Array.isArray(v2.alternate_greetings) ? v2.alternate_greetings.map(String) : [])];
           if (firstMessages.length === 0) firstMessages.push('');
           const extOverview = await loadCharacterExtensionOverview(avatar);
+          const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
+          const isCurrentInChat = !!(curAvatar && curAvatar === avatar && isInActiveChat());
+          let chatWorldbook = '';
+          if (isCurrentInChat && hasTH('getChatWorldbookName')) {
+            try { chatWorldbook = callTH('getChatWorldbookName', 'current') || ''; } catch (e) {}
+          }
 
           state.previewKey = null;
           state.snapshotDetailId = null;
@@ -1127,6 +1148,7 @@ export const charactersUiModule = {
             type: 'charDetail',
             avatar,
             thumbUrl: item.thumbUrl,
+            isCurrentInChat,
             pendingAvatarBlob: null,
             pendingAvatarUrl: '',
             extOverview,
@@ -1137,6 +1159,8 @@ export const charactersUiModule = {
               creator: thChar?.creator ?? item.creator,
               version: thChar?.version ?? item.version,
               worldbook: thChar?.worldbook ?? item.worldbook,
+              chatWorldbook,
+              origChatWorldbook: chatWorldbook,
               tags: item.tags.slice(),
               creatorNotes: thChar?.creator_notes ?? item.creatorNotes,
               description: thChar?.description ?? item.desc,
@@ -1487,6 +1511,10 @@ export const charactersUiModule = {
               },
             },
           });
+          if (pc.isCurrentInChat && (d.chatWorldbook || '') !== (d.origChatWorldbook || '')) {
+            await bindChatWorldbookSafe(d.chatWorldbook || '');
+            d.origChatWorldbook = d.chatWorldbook || '';
+          }
           syncCharacterMetaLocal(pc.avatar, { fav: !!d.fav, tags: finalTags });
           if (pc.pendingAvatarUrl) {
             try { URL.revokeObjectURL(pc.pendingAvatarUrl); } catch (err) {}
@@ -1540,6 +1568,11 @@ export const charactersUiModule = {
     if (target.id === 'td-char-sort' && state.modal?.type === 'characterManager') {
       state.modal.sortMode = target.value || 'default';
       uiCtx.renderModal();
+      return true;
+    }
+    if ((target.id === 'td-cd-worldbook' || target.id === 'td-cd-chat-wb') && state.previewCtx?.type === 'charDetail') {
+      syncDetailDraftFromDom(state.previewCtx, uiCtx.getPreviewLayer());
+      uiCtx.renderPreviewModal();
       return true;
     }
     if (target.id === 'td-char-import-input') {
