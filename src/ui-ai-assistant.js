@@ -17,6 +17,9 @@ import {
 import {
   buildRegexAttrFieldsHtml, readRegexAttrFields, openRegexTestPreview,
 } from './ui-regex-test.js';
+import { renderQuickInsertHtml } from './ui-snippets.js';
+import { renderSearchableTextareaHtml, bindEditorSearchEvents, syncEditorSearchHighlights } from './ui-editor-search.js';
+import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
 
 let aiDraftSaveTimer = null;
 
@@ -237,7 +240,7 @@ export function createAiEditPreviewCtx(type) {
       if (resolved) selectedKeys.add(resolved);
     });
     (Array.isArray(rawDraft.refSelected) ? rawDraft.refSelected : []).forEach((t) => {
-      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::'))) {
+      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::') || t.startsWith('persona::'))) {
         refSelectedKeys.add(t);
         return;
       }
@@ -324,9 +327,6 @@ export function flushAiEditDraft(previewLayerEl) {
   syncAiPreviewDraftInputs(previewLayerEl);
   persistAiEditDraft(pc);
 }
-import { renderQuickInsertHtml } from './ui-snippets.js';
-import { renderSearchableTextareaHtml, bindEditorSearchEvents, syncEditorSearchHighlights } from './ui-editor-search.js';
-import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
 
 function readAiResultEditSnapshot(selectLayerEl, itemType) {
   const q = (sel) => selectLayerEl?.querySelector(sel);
