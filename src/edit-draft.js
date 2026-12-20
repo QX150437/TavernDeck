@@ -217,6 +217,14 @@ function getActiveEntryEditorSnapshot(previewLayerEl, selectLayerEl) {
         data: { name: nameEl?.value ?? '', content: contentEl?.value ?? '' },
       };
     }
+    if (pc.type === 'personaContentEdit' && pc.persona?.avatar_id) {
+      return {
+        draftKey: makeEntryDraftKey('personaContent', pc.persona.avatar_id),
+        kind: 'personaContent',
+        title: nameEl?.value || pc.persona.name || 'User 人设',
+        data: { name: nameEl?.value ?? '', content: contentEl?.value ?? '' },
+      };
+    }
     if (pc.type === 'mvuJsonEdit') {
       return {
         draftKey: makeEntryDraftKey('mvuJson', pc.floorId),
