@@ -177,9 +177,14 @@ export function syncOverlayBounds() {
     layer.style.height = `${Math.round(vp.h)}px`;
     const modal = layer.querySelector('.td-modal');
     if (modal) {
-      modal.style.maxHeight = `${maxModalH}px`;
-      if (modal.classList.contains('td-modal-tall')) modal.style.height = `${tallModalH}px`;
-      else modal.style.height = '';
+      if (modal.classList.contains('td-preview-fullscreen')) {
+        modal.style.maxHeight = '';
+        modal.style.height = '';
+      } else {
+        modal.style.maxHeight = `${maxModalH}px`;
+        if (modal.classList.contains('td-modal-tall')) modal.style.height = `${tallModalH}px`;
+        else modal.style.height = '';
+      }
     }
   });
 }

@@ -51,7 +51,8 @@ import { mvuUiModule } from './ui-mvu.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
 import { toolsUiModule } from './ui-tools.js';
 import { helpUiModule, renderHelpModal } from './ui-help.js';
-import { journalUiModule, initSelectionQuickBar, destroySelectionQuickBar } from './ui-journal.js';
+import { favoritesUiModule, initSelectionQuickBar, destroySelectionQuickBar } from './ui-favorites.js';
+import { notesUiModule } from './ui-notes.js';
 
 const UI_MODULES = [
   helpUiModule,
@@ -66,7 +67,8 @@ const UI_MODULES = [
   personasUiModule,
   aiAssistantUiModule,
   mvuUiModule,
-  journalUiModule,
+  favoritesUiModule,
+  notesUiModule,
   settingsUiModule,
   toolsUiModule,
 ];
@@ -1104,6 +1106,12 @@ function handleRootKeydown(e) {
     }
     else if (e.target.id === 'td-note-cat-new-input') {
       modalLayerEl.querySelector("[data-action='note-cat-add']")?.click();
+    }
+    else if (e.target.id === 'td-note-folder-new-input') {
+      modalLayerEl.querySelector("[data-action='note-folder-add']")?.click();
+    }
+    else if (e.target.id === 'td-fav-folder-new-input') {
+      modalLayerEl.querySelector("[data-action='fav-folder-add']")?.click();
     }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {

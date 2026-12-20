@@ -11,6 +11,7 @@ import {
   deleteAiInstructionTemplate, clearAiInstructionTemplates,
   deleteQuickTemplate, clearQuickTemplates,
   clearIgnoredPresetVarsItem, clearAllIgnoredPresetVars,
+  clearAllFavorites, clearAllNotes,
   isBackendStorageAvailable,
   migrateLocalSnapshotsToBackend,
   getLocalStorageEntriesDiagnostics, getLocalStorageItemPreview, deleteLocalStorageKey, cleanSafeLocalStorageKeys,
@@ -237,6 +238,16 @@ export const toolsUiModule = {
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>后端日志按天索引 (${gv.backendLogMetaCount} 天)</span>
                   <span class='td-src-badge'>${formatByteSize(gv.backendLogMetaBytes)}</span>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>收藏夹 (${gv.favoritesCount || 0} 条 · ${gv.favFoldersCount || 0} 文件夹)</span>
+                  <span class='td-src-badge'>${formatByteSize(gv.favoritesBytes || 0)}</span>
+                  ${(gv.favoritesCount || 0) > 0 || (gv.favFoldersCount || 0) > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-favorites'>清空</button>` : ''}
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>聊天笔记 (${gv.notesCount || 0} 条 · ${gv.noteFoldersCount || 0} 文件夹)</span>
+                  <span class='td-src-badge'>${formatByteSize(gv.notesBytes || 0)}</span>
+                  ${(gv.notesCount || 0) > 0 || (gv.noteFoldersCount || 0) > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-notes'>清空</button>` : ''}
                 </div>
                 <details class='td-attr-diff-box' ${m.aiTplsOpen ? 'open' : ''}>
                   <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='aiTplsOpen'>
@@ -1309,6 +1320,32 @@ export const toolsUiModule = {
           const cnt = clearAllIgnoredPresetVars();
           uiCtx.renderModal();
           notify('info', `已清空 ${cnt} 个预设的变量忽略记录`);
+        },
+      });
+      return true;
+    }
+    if (action === 'storage-clear-favorites') {
+      openConfirm({
+        title: '清空收藏夹确认',
+        message: '确定要清空全部收藏内容与收藏夹文件夹吗？此操作不可撤销。',
+        confirmText: '确认清空',
+        onConfirm: () => {
+          const cnt = clearAllFavorites();
+          uiCtx.renderModal();
+          notify('info', `已清空 ${cnt} 条收藏记录`);
+        },
+      });
+      return true;
+    }
+    if (action === 'storage-clear-notes') {
+      openConfirm({
+        title: '清空聊天笔记确认',
+        message: '确定要清空全部聊天笔记与笔记文件夹吗？（自定义标签分类将保留）此操作不可撤销。',
+        confirmText: '确认清空',
+        onConfirm: () => {
+          const cnt = clearAllNotes();
+          uiCtx.renderModal();
+          notify('info', `已清空 ${cnt} 条聊天笔记`);
         },
       });
       return true;

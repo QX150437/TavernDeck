@@ -1112,9 +1112,23 @@ export function getStorageDiagnostics(devLogCount = 0) {
   const backendLogMetaBytes = getUtf8ByteLength(JSON.stringify(backendLogMetaMap));
   const backendLogTotalBytes = Object.values(backendLogMetaMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
 
+  const favArr = Array.isArray(extObj.favorites) ? extObj.favorites : [];
+  const favFoldersArr = Array.isArray(extObj.favFolders) ? extObj.favFolders : [];
+  const favoritesBytes = getUtf8ByteLength(JSON.stringify({ favorites: favArr, favFolders: favFoldersArr }));
+
+  const notesArr = Array.isArray(extObj.notes) ? extObj.notes : [];
+  const noteFoldersArr = Array.isArray(extObj.noteFolders) ? extObj.noteFolders : [];
+  const noteCatsArr = Array.isArray(extObj.noteCategories) ? extObj.noteCategories : [];
+  const notesBytes = getUtf8ByteLength(JSON.stringify({
+    notes: notesArr,
+    noteFolders: noteFoldersArr,
+    noteCategories: noteCatsArr,
+  }));
+
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
     'quickTemplates', 'ignoredPresetVars', 'backendLogDays',
+    'favorites', 'favFolders', 'notes', 'noteFolders', 'noteCategories',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(
@@ -1249,6 +1263,12 @@ export function getStorageDiagnostics(devLogCount = 0) {
       ignoredVarItems,
       backendLogMetaBytes,
       backendLogMetaCount: Object.keys(backendLogMetaMap).length,
+      favoritesBytes,
+      favoritesCount: favArr.length,
+      favFoldersCount: favFoldersArr.length,
+      notesBytes,
+      notesCount: notesArr.length,
+      noteFoldersCount: noteFoldersArr.length,
       otherExtBytes,
       otherExtKeys,
     },
@@ -1426,6 +1446,26 @@ export function clearAllIgnoredPresetVars() {
   if (!map) return 0;
   const count = Object.keys(map).length;
   delete state.store.extensions.ignoredPresetVars;
+  saveStore(state.store);
+  return count;
+}
+
+export function clearAllFavorites() {
+  const ext = state.store?.extensions;
+  if (!ext) return 0;
+  const count = Array.isArray(ext.favorites) ? ext.favorites.length : 0;
+  delete ext.favorites;
+  delete ext.favFolders;
+  saveStore(state.store);
+  return count;
+}
+
+export function clearAllNotes() {
+  const ext = state.store?.extensions;
+  if (!ext) return 0;
+  const count = Array.isArray(ext.notes) ? ext.notes.length : 0;
+  delete ext.notes;
+  delete ext.noteFolders;
   saveStore(state.store);
   return count;
 }

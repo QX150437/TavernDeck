@@ -1805,3 +1805,32 @@
 .td-note-cat-op svg { width: 11px; height: 11px; }
 .td-note-cat-op:hover { background: var(--td-surface-hover); color: var(--td-accent); }
 .td-note-cat-op.del:hover { background: var(--td-danger-soft); color: var(--td-danger); }
+.td-folder-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+.td-folder-bar::-webkit-scrollbar { display: none; }
+.td-folder-bar .td-chip { flex-shrink: 0; white-space: nowrap; }
+.td-jrn-nav-bar {
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.td-jrn-note-detail-box {
+  flex: 1; min-height: 180px; overflow-y: auto;
+  padding: 12px 14px; border-radius: 11px;
+  background: var(--td-surface); border: 1px solid var(--td-border-strong);
+  font-size: 13.5px; line-height: 1.65; color: var(--td-text);
+  white-space: pre-wrap; word-break: break-word; user-select: text;
+}
+.td-modal.td-preview-fullscreen {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+}
