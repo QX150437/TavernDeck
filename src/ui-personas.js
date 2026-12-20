@@ -18,6 +18,7 @@ import {
 } from './ui-ai-ref.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
+import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
 
 const DEFAULT_PERSONA_TEMPLATES = [
   {
@@ -495,6 +496,7 @@ export const personasUiModule = {
 
     if (pc.type === 'personaContentEdit') {
       const p = pc.persona;
+      const draftBanner = renderEntryDraftBannerHtml(makeEntryDraftKey('personaContent', p.avatar_id));
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
@@ -508,6 +510,7 @@ export const personasUiModule = {
             </div>
           </div>
           <div class='td-modal-body'>
+            ${draftBanner}
             <div class='td-field'>
               <label class='td-label'>人设名称 (Name)</label>
               <input class='td-input' id='td-edit-name' type='text' value='${escapeHtml(p.name || '')}' />
@@ -814,6 +817,7 @@ export const personasUiModule = {
           return p;
         }, { render: 'immediate' });
         syncNativePersonaDescription(pc.persona.avatar_id, description);
+        clearEntryEditDraft(makeEntryDraftKey('personaContent', pc.persona.avatar_id));
         notify('success', `已保存 User 人设内容「${name}」`);
         state.previewCtx = null;
         uiCtx.renderPreviewModal();

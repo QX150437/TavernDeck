@@ -24,6 +24,7 @@ const OWN_FILES = [
   'ui-snapshots.js', 'ui-presets.js', 'ui-preset-vars.js', 'ui-worldbooks.js',
   'ui-ai-assistant.js', 'ui-mvu.js', 'ui-merge-panel.js', 'ui-merge-dialogs.js',
   'ui-settings.js', 'ui-tools.js', 'ui-help.js', 'ui-snippets.js', 'ui-editor-search.js',
+  'edit-draft.js', 'ui-personas.js', 'ui-ai-ref.js', 'ui-regex-test.js',
 ];
 
 function isOwnSource(text) {

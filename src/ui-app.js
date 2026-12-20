@@ -915,7 +915,86 @@ function handleRootChange(e) {
   }
 }
 
+const EDITOR_SAVE_SELECTOR = [
+  "[data-action='ai-edit-content-save']",
+  "[data-action='ai-edit-attr-save']",
+  "[data-action='save-preview-edit']",
+  "[data-action='pm-save-content']",
+  "[data-action='pm-save-prompt']",
+  "[data-action='pm-save-regex-content']",
+  "[data-action='pm-save-regex']",
+  "[data-action='wb-save-content']",
+  "[data-action='wb-save-entry']",
+  "[data-action='per-save-content']",
+  "[data-action='per-save-attrs']",
+  "[data-action='mvu-save-val']",
+  "[data-action='mvu-save-json']",
+  "[data-action='mvu-cmd-apply']",
+  "[data-action='save-merge-custom']",
+  "[data-action='wbm-save-merge-custom']",
+  "[data-action='merge-save-entry-edit']",
+  "[data-action='pm-save-detail']",
+  "[data-action='wbd-save-book']",
+].join(',');
+
+function getTopActiveLayer() {
+  if (helpLayerEl?.classList.contains('is-open')) return helpLayerEl;
+  if (confirmLayerEl?.classList.contains('is-open')) return confirmLayerEl;
+  if (selectLayerEl?.classList.contains('is-open')) return selectLayerEl;
+  if (previewLayerEl?.classList.contains('is-open')) return previewLayerEl;
+  if (modalLayerEl?.classList.contains('is-open')) return modalLayerEl;
+  return null;
+}
+
 function handleRootKeydown(e) {
+  if (!e.isComposing && state.panelOpen) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      const top = getTopActiveLayer();
+      if (top === helpLayerEl) {
+        state.helpTopic = null;
+        renderHelpModal();
+      } else if (top === confirmLayerEl) {
+        confirmLayerEl.querySelector("[data-action='confirm-cancel']")?.click();
+      } else if (top === selectLayerEl) {
+        const closeBtn = selectLayerEl.querySelector("[data-action='close-select-popup']");
+        if (closeBtn) closeBtn.click();
+        else { state.selectPopup = null; renderSelectPopup(); }
+      } else if (top === previewLayerEl) {
+        previewLayerEl.querySelector("[data-action='close-preview']")?.click();
+      } else if (top === modalLayerEl) {
+        modalLayerEl.querySelector("[data-action='close-modal']")?.click();
+      } else {
+        setPanelOpen(false);
+      }
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = String(e.key || '').toLowerCase();
+      if (k === 'f') {
+        const top = getTopActiveLayer();
+        const searchInp = top?.querySelector("[data-role='editor-search-input']");
+        if (searchInp) {
+          e.preventDefault();
+          searchInp.focus();
+          searchInp.select?.();
+          return;
+        }
+      }
+      if (k === 's') {
+        const top = getTopActiveLayer();
+        const saveBtn = top?.querySelector(EDITOR_SAVE_SELECTOR);
+        if (saveBtn && !saveBtn.disabled) {
+          e.preventDefault();
+          saveBtn.click();
+          return;
+        }
+      }
+    }
+  }
+
   const esContainer = e.target?.closest?.('.td-modal') || previewLayerEl;
   if (esContainer && handleEditorSearchKeydown(e, esContainer, {
     onAfterReplace: () => {
