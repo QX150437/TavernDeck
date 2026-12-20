@@ -51,6 +51,7 @@ import { mvuUiModule } from './ui-mvu.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
 import { toolsUiModule } from './ui-tools.js';
 import { helpUiModule, renderHelpModal } from './ui-help.js';
+import { journalUiModule, initSelectionQuickBar, destroySelectionQuickBar } from './ui-journal.js';
 
 const UI_MODULES = [
   helpUiModule,
@@ -65,6 +66,7 @@ const UI_MODULES = [
   personasUiModule,
   aiAssistantUiModule,
   mvuUiModule,
+  journalUiModule,
   settingsUiModule,
   toolsUiModule,
 ];
@@ -291,6 +293,8 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     worldbookManager: { action: 'open-worldbook-manager', icon: ICONS.layers, label: '世界书管理' },
     personaManager: { action: 'open-persona-manager', icon: ICONS.user, label: 'User 人设' },
     mvuViewer: { action: 'open-mvu-viewer', icon: ICONS.eye, label: 'MVU 变量查看', visible: inCharChat },
+    favorites: { action: 'open-favorites', icon: ICONS.bookmark, label: '收藏夹' },
+    notes: { action: 'open-notes', icon: ICONS.note, label: '聊天笔记' },
     snapshots: { action: 'open-snapshots', icon: ICONS.camera, label: '快照中心', badge: snapCount > 0 ? ` (${snapCount})` : '' },
     presetMerge: { action: 'open-preset-merge', icon: ICONS.gitMerge, label: '预设对比缝合' },
     wbMerge: { action: 'open-wb-merge', icon: ICONS.gitMerge, label: '世界书对比缝合' },
@@ -526,6 +530,8 @@ function describeCurrentUiLocation() {
       worldbookManager: '世界书管理',
       worldbookDetail: `世界书条目(${m.bookName || ''})`,
       personaManager: 'User人设管理',
+      favorites: '收藏夹',
+      notes: '聊天笔记',
       snapshots: '快照中心',
       snapshotRename: '重命名快照',
       presetMergeSelect: '预设缝合选择',
@@ -1097,6 +1103,10 @@ function handleRootKeydown(e) {
       modalLayerEl.querySelector("[data-action='apply-panel-size']")?.click();
     }
   }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {
+    e.preventDefault();
+    modalLayerEl?.querySelector("[data-action='note-quick-save']")?.click();
+  }
 }
 
 function onHostWandClick(e) { if (e.target?.closest?.('#extensionsMenuButton')) setTimeout(syncExtensionButton, 0); }
@@ -1177,6 +1187,7 @@ export function mountUI() {
   });
 
   bindDragListeners();
+  initSelectionQuickBar();
   rootEl.addEventListener('click', handleRootClickCapture, true);
   rootEl.addEventListener('click', handleRootClick);
   rootEl.addEventListener('input', handleRootInput);
@@ -1190,6 +1201,7 @@ export function mountUI() {
 
 export function cleanupDOM() {
   unbindDragListeners();
+  destroySelectionQuickBar();
   if (editHistory.timer) clearTimeout(editHistory.timer);
   if (state.previewCtx?.type === 'mvuAiUpdate') {
     const ai = state.previewCtx;

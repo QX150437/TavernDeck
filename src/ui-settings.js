@@ -138,9 +138,10 @@ function syncSettingsBadges(modalLayerEl) {
     + (s.renderNativeOnToggle ? 1 : 0)
     + (s.autoScrollToBottomOnChatOpen ? 1 : 0)
     + (s.autoScrollToNewMessageTop ? 1 : 0)
+    + (s.enableSelectionQuickBar !== false ? 1 : 0)
     + (s.takeoverNativeToast ? 1 : 0);
   const nativeEl = modalLayerEl.querySelector("[data-role='settings-native-badge']");
-  if (nativeEl) nativeEl.textContent = `已开 ${nativeCount}/5`;
+  if (nativeEl) nativeEl.textContent = `已开 ${nativeCount}/6`;
 
   const entryCount = (s.showOrb !== false ? 1 : 0)
     + (s.enableTopBarButton ? 1 : 0)
@@ -462,6 +463,7 @@ export const settingsUiModule = {
     const renderNativeOnToggle = !!s.renderNativeOnToggle;
     const autoScrollBottom = !!s.autoScrollToBottomOnChatOpen;
     const autoScrollNewTop = !!s.autoScrollToNewMessageTop;
+    const enableSelQuickBar = s.enableSelectionQuickBar !== false;
     const takeoverNativeToast = !!s.takeoverNativeToast;
     const nativeToastThemeObj = NATIVE_TOAST_THEME_OPTIONS.find((o) => o.id === (s.nativeToastTheme || 'glass')) || NATIVE_TOAST_THEME_OPTIONS[0];
     const nativeToastPosObj = NATIVE_TOAST_POS_OPTIONS.find((o) => o.id === (s.nativeToastPosition || 'top-right')) || NATIVE_TOAST_POS_OPTIONS[0];
@@ -477,7 +479,7 @@ export const settingsUiModule = {
     const maxH = Math.max(280, Math.round(vp.h - 8));
 
     const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
-    const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
+    const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
 
     modalLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
@@ -548,7 +550,7 @@ export const settingsUiModule = {
           <details class='td-storage-card td-storage-module' ${m.secNativeOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secNativeOpen'>
               <span class='td-storage-module-title'>酒馆原生界面辅助</span>
-              <span class='td-src-badge' data-role='settings-native-badge'>已开 ${nativeCount}/5</span>
+              <span class='td-src-badge' data-role='settings-native-badge'>已开 ${nativeCount}/6</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
@@ -578,6 +580,13 @@ export const settingsUiModule = {
                   <div class='td-setting-desc'>收到新的酒馆正文回复消息后，把该消息滚动到视口顶部，方便直接查看</div>
                 </div>
                 <button type='button' class='td-switch ${autoScrollNewTop ? 'on' : ''}' data-action='toggle-auto-scroll-new-msg-top'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>聊天划线快捷收藏/记笔记浮条</div>
+                  <div class='td-setting-desc'>在聊天正文中选中文字时弹出快捷浮条，一键收藏划线或记为笔记</div>
+                </div>
+                <button type='button' class='td-switch ${enableSelQuickBar ? 'on' : ''}' data-action='toggle-selection-quick-bar'></button>
               </div>
               <div class='td-setting-row'>
                 <div>
@@ -872,6 +881,15 @@ export const settingsUiModule = {
       actionEl.classList.toggle('on', nextVal);
       syncSettingsBadges(modalLayerEl);
       notify('info', nextVal ? '已开启：自动滚动到新消息开头' : '已关闭：自动滚动到新消息开头');
+      return true;
+    }
+    if (action === 'toggle-selection-quick-bar') {
+      const nextVal = !(state.store.settings.enableSelectionQuickBar !== false);
+      state.store.settings.enableSelectionQuickBar = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      syncSettingsBadges(modalLayerEl);
+      notify('info', nextVal ? '已开启：聊天划线快捷浮条' : '已关闭：聊天划线快捷浮条');
       return true;
     }
     if (action === 'toggle-native-toast-takeover') {

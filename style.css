@@ -1697,3 +1697,50 @@
 .td-bind-card .td-scheme-src-chip.is-current {
   background: var(--td-accent-soft);
 }
+
+/* 收藏夹、聊天笔记与划线快捷浮条 */
+.td-jrn-quick-box {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px; border-radius: 11px;
+  background: var(--td-surface); border: 1px solid var(--td-border-strong);
+  flex-shrink: 0;
+}
+.td-jrn-excerpt {
+  font-size: 12.5px; line-height: 1.5; color: var(--td-text-muted);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+  overflow: hidden; white-space: pre-wrap; word-break: break-word; user-select: text;
+}
+.td-jrn-note-line {
+  font-size: 11.5px; color: var(--td-accent); line-height: 1.45;
+  padding: 4px 7px; border-radius: 7px; background: var(--td-accent-soft);
+  word-break: break-word;
+}
+.td-jrn-note-body {
+  font-size: 13px; line-height: 1.55; color: var(--td-text);
+  white-space: pre-wrap; word-break: break-word; user-select: text;
+}
+.td-sel-quickbar {
+  position: fixed; z-index: 100002;
+  display: none; align-items: center; gap: 4px;
+  padding: 4px 5px; border-radius: 999px;
+  background: var(--td-bg); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--td-border-strong); box-shadow: var(--td-shadow);
+  pointer-events: auto; user-select: none;
+}
+.td-sel-quickbar.is-open { display: inline-flex; }
+.td-sel-qb-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 9px; border: none; border-radius: 999px;
+  background: var(--td-surface); color: var(--td-text);
+  font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.td-sel-qb-btn svg { width: 13px; height: 13px; }
+.td-sel-qb-btn:hover { background: var(--td-surface-hover); }
+.td-sel-qb-btn.primary { background: var(--td-accent); color: #fff; }
+.td-sel-qb-btn.primary:hover { background: var(--td-accent-hover); }
+.td-sel-qb-close {
+  width: 22px; height: 22px; border: none; border-radius: 50%;
+  background: transparent; color: var(--td-text-muted);
+  font-size: 14px; line-height: 1; padding: 0; cursor: pointer;
+}
+.td-sel-qb-close:hover { background: var(--td-surface-hover); color: var(--td-text); }

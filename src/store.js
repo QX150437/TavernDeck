@@ -240,7 +240,7 @@ export function clearAllMergeDrafts() {
 }
 
 export const DEFAULT_TOOLS_LAYOUT = {
-  common: ['presetManager', 'worldbookManager', 'personaManager', 'mvuViewer'],
+  common: ['presetManager', 'worldbookManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
   tools: ['snapshots', 'presetMerge', 'wbMerge'],
   system: ['storageManager', 'logs'],
 };
@@ -292,6 +292,7 @@ export function createDefaultStore() {
       renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
       autoScrollToNewMessageTop: false,
+      enableSelectionQuickBar: true,
       takeoverNativeToast: false,
       nativeToastTheme: 'glass',
       nativeToastPosition: 'top-right',
@@ -412,6 +413,7 @@ export function loadStore() {
     settings.renderNativeOnToggle = !!settings.renderNativeOnToggle;
     settings.autoScrollToBottomOnChatOpen = !!settings.autoScrollToBottomOnChatOpen;
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;
+    settings.enableSelectionQuickBar = settings.enableSelectionQuickBar !== false;
     settings.takeoverNativeToast = !!settings.takeoverNativeToast;
     if (!settings.nativeToastTheme) settings.nativeToastTheme = 'glass';
     if (!['top-right', 'top-center', 'bottom-right'].includes(settings.nativeToastPosition)) {
