@@ -920,6 +920,7 @@ function handleRootClick(e) {
       UI_MODULES.forEach((mod) => mod?.onSnippetInsert?.(selectLayerEl));
     } else {
       pushEditSnapshot(true);
+      UI_MODULES.forEach((mod) => mod?.onSnippetInsert?.(previewLayerEl));
     }
     scheduleActiveEditDraftSave(previewLayerEl, selectLayerEl);
   };
@@ -1100,6 +1101,7 @@ function handleRootKeydown(e) {
         UI_MODULES.forEach((mod) => mod?.onSnippetInsert?.(selectLayerEl));
       } else {
         pushEditSnapshot(true);
+        UI_MODULES.forEach((mod) => mod?.onSnippetInsert?.(previewLayerEl));
       }
       scheduleActiveEditDraftSave(previewLayerEl, selectLayerEl);
     },

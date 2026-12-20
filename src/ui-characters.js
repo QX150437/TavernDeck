@@ -9,6 +9,7 @@ import {
   collectCharacters, getAllTagsSummary, getAvatarFullUrl, parseTagsStr,
   estimateTokens, mergeCharAttributes, setCharacterFav, saveCharacterTags,
   syncCharacterMetaLocal, syncNativeWorldInfoUi,
+  getCharWorldbookBindings, rebindCharWorldbooksSafe,
   deleteCharacterChat, refreshHostCharacters, openCharByAvatar,
   exportSingleCharacter, exportCharactersBundle, batchToggleFav, batchUpdateTags,
   renameTagAcrossAll, deleteTagAcrossAll, batchBindWorldbook, importCharacterFile,
@@ -131,6 +132,55 @@ function getFilteredCharacters(m, all) {
   });
 }
 
+function buildFmBatchMatcher(findText, useRegex, caseSensitive) {
+  const raw = String(findText || '');
+  if (!raw) return { regex: null, error: '' };
+  if (!useRegex) {
+    const escaped = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return { regex: new RegExp(escaped, caseSensitive ? 'g' : 'gi'), error: '' };
+  }
+  try {
+    const m = raw.match(/^\/([\s\S]*)\/([gimsuydv]*)$/);
+    const pattern = m ? m[1] : raw;
+    let flags = m ? m[2] : '';
+    if (!flags.includes('g')) flags += 'g';
+    if (!caseSensitive && !flags.includes('i')) flags += 'i';
+    return { regex: new RegExp(pattern, flags), error: '' };
+  } catch (err) {
+    return { regex: null, error: err?.message || String(err) };
+  }
+}
+
+function replaceFmText(src, regex, replaceText, useRegex) {
+  const text = String(src ?? '');
+  if (!text || !regex) return { count: 0, next: text };
+  let count = 0;
+  const re = new RegExp(regex.source, regex.flags);
+  const next = text.replace(re, (...args) => {
+    count++;
+    return useRegex ? args[0].replace(new RegExp(regex.source, regex.flags.replace('g', '')), replaceText) : replaceText;
+  });
+  return { count, next };
+}
+
+function computeFmBatchPreview(pc, sp) {
+  const msgs = Array.isArray(pc?.draft?.firstMessages) ? pc.draft.firstMessages : [];
+  const { regex, error } = buildFmBatchMatcher(sp.findText, sp.useRegex, sp.caseSensitive);
+  if (error) return { valid: false, error, matches: [], totalHits: 0, regex: null };
+  if (!regex) return { valid: true, error: '', matches: [], totalHits: 0, regex: null };
+  const matches = [];
+  let totalHits = 0;
+  msgs.forEach((txt, idx) => {
+    const r = replaceFmText(txt, regex, sp.replaceText || '', sp.useRegex);
+    if (r.count > 0) {
+      if (!sp.excluded.has(idx)) totalHits += r.count;
+      const line = String(txt || '').split('\n').find((ln) => new RegExp(regex.source, regex.flags.replace('g', '')).test(ln)) || '';
+      matches.push({ idx, count: r.count, snippet: line.trim().slice(0, 80) });
+    }
+  });
+  return { valid: true, error: '', matches, totalHits, regex };
+}
+
 function renderListItemHtml(c, batchMode, checked) {
   const initial = escapeHtml((c.name || '?').slice(0, 1).toUpperCase());
   const avatarHtml = c.thumbUrl
@@ -170,6 +220,7 @@ function renderListItemHtml(c, batchMode, checked) {
         <div class='td-mgr-row-actions'>
           <button type='button' class='td-btn sm primary' data-action='char-enter-chat' data-avatar='${escapeHtml(c.avatar)}'>${ICONS.play} ${c.isCurrent ? '打开' : '切换'}</button>
           <button type='button' class='td-btn sm' data-action='char-open-detail' data-avatar='${escapeHtml(c.avatar)}'>${ICONS.edit} 编辑</button>
+          <button type='button' class='td-btn sm' data-action='char-open-wb-bind' data-avatar='${escapeHtml(c.avatar)}' title='快速绑定主/附加/聊天世界书'>${ICONS.layers} 世界书</button>
           <button type='button' class='td-btn sm' data-action='char-open-chats' data-avatar='${escapeHtml(c.avatar)}' title='查看并切换历史对话'>${ICONS.messageSquare} 对话</button>
           <button type='button' class='td-btn sm icon-only' data-action='char-dup' data-avatar='${escapeHtml(c.avatar)}' title='复制角色卡'>${ICONS.copy}</button>
           <button type='button' class='td-btn sm icon-only' data-action='char-export' data-avatar='${escapeHtml(c.avatar)}' title='导出 V2 JSON'>${ICONS.download}</button>
@@ -203,8 +254,9 @@ function renderGridItemHtml(c, batchMode, checked) {
         </div>
       </div>
       ${batchMode ? '' : `
-        <div class='td-char-tile-ops'>
+        <div class='td-char-tile-ops' style='grid-template-columns:repeat(4,1fr);'>
           <button type='button' class='td-btn xs primary' data-action='char-enter-chat' data-avatar='${escapeHtml(c.avatar)}' title='切换到此角色'>${ICONS.play}</button>
+          <button type='button' class='td-btn xs' data-action='char-open-wb-bind' data-avatar='${escapeHtml(c.avatar)}' title='绑定世界书'>${ICONS.layers}</button>
           <button type='button' class='td-btn xs' data-action='char-open-chats' data-avatar='${escapeHtml(c.avatar)}' title='历史对话'>${ICONS.messageSquare}</button>
           <button type='button' class='td-btn xs' data-action='char-open-detail' data-avatar='${escapeHtml(c.avatar)}' title='编辑角色卡'>${ICONS.edit}</button>
         </div>`}
@@ -405,6 +457,27 @@ function renderCharDetailPreview(pc, previewLayerEl) {
       </div>
 
       <div class='td-field'>
+        <label class='td-label'>绑定附加知识书（可多选 · ${(d.additionalWorldbooks || []).length}）</label>
+        <div class='td-cd-tags-box'>
+          ${(d.additionalWorldbooks || []).length > 0
+            ? `<div class='td-cd-tags-list'>${(d.additionalWorldbooks || []).map((b) => (
+                `<span class='td-note-cat-chip'>
+                   <button type='button' class='td-wb-chip-link' data-action='char-open-worldbook' data-book='${escapeHtml(b)}' data-from-detail='1' title='跳转到「${escapeHtml(b)}」'>📖 ${escapeHtml(b)}</button>
+                   <button type='button' class='td-note-cat-op del' data-action='char-det-del-add-wb' data-book='${escapeHtml(b)}' title='移除'>×</button>
+                 </span>`
+              )).join('')}</div>`
+            : `<div style='font-size:11.5px;color:var(--td-text-dim);'>暂未绑定附加知识书</div>`}
+          <div class='td-cd-wb-row'>
+            <select class='td-select' id='td-cd-add-wb-sel'>
+              <option value=''>（选择要添加的附加知识书）</option>
+              ${books.filter((b) => b !== d.worldbook && !(d.additionalWorldbooks || []).includes(b)).map((b) => `<option value='${escapeHtml(b)}'>${escapeHtml(b)}</option>`).join('')}
+            </select>
+            <button type='button' class='td-btn sm primary' data-action='char-det-add-add-wb'>${ICONS.plus} 添加</button>
+          </div>
+        </div>
+      </div>
+
+      <div class='td-field'>
         <label class='td-label'>绑定聊天知识书（仅当前聊天）</label>
         ${pc.isCurrentInChat
           ? `<div class='td-cd-wb-row'>
@@ -485,13 +558,16 @@ function renderCharDetailPreview(pc, previewLayerEl) {
           <button type='button' class='td-btn xs icon-only' data-action='char-fm-copy' data-idx='${idx}' title='复制'>${ICONS.copy}</button>
           ${msgs.length > 1 ? `<button type='button' class='td-btn xs icon-only danger' data-action='char-fm-del' data-idx='${idx}' title='删除' style='margin-left:auto;'>${ICONS.trash}</button>` : ''}
         </div>
-        <textarea class='td-textarea td-scroll' data-role='char-fm-ta' data-idx='${idx}' style='min-height:110px;height:130px;font-family:inherit;font-size:13px;'>${escapeHtml(txt)}</textarea>
+        ${renderSearchableTextareaHtml({ id: `td-cd-fm-${idx}`, value: txt, placeholder: '输入开场白正文...', minHeight: '130px' })}
       </div>`;
     }).join('');
     bodyHtml = `
-      <div style='display:flex;justify-content:space-between;align-items:center;gap:6px;'>
+      <div style='display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;'>
         <span class='td-label' style='margin:0;'>开场白列表 (${msgs.length} 条)</span>
-        <button type='button' class='td-btn sm primary' data-action='char-fm-add'>${ICONS.plus} 新增开场白</button>
+        <div style='display:flex;gap:5px;'>
+          <button type='button' class='td-btn sm' data-action='char-fm-open-batch-replace'>${ICONS.replace} 批量替换</button>
+          <button type='button' class='td-btn sm primary' data-action='char-fm-add'>${ICONS.plus} 新增开场白</button>
+        </div>
       </div>
       ${cardsHtml}`;
   } else {
@@ -572,7 +648,7 @@ function renderCharDetailPreview(pc, previewLayerEl) {
         <button type='button' class='td-btn primary' data-action='char-save-detail'>${ICONS.save} 保存修改</button>
       </div>
     </div>`;
-  if (tab === 'core') bindEditorSearchEvents(previewLayerEl);
+  if (tab === 'core' || tab === 'greetings') bindEditorSearchEvents(previewLayerEl);
   uiCtx.syncOverlayBounds();
 }
 
@@ -599,6 +675,12 @@ function syncDetailDraftFromDom(pc, previewLayerEl) {
   previewLayerEl.querySelectorAll("textarea[data-role='char-fm-ta'], textarea[data-role='char-fm-fs-ta']").forEach((ta) => {
     const idx = Number(ta.getAttribute('data-idx'));
     if (!Number.isNaN(idx) && d.firstMessages) d.firstMessages[idx] = ta.value;
+  });
+  previewLayerEl.querySelectorAll("textarea[id^='td-cd-fm-']").forEach((ta) => {
+    const idx = Number(ta.id.slice(9));
+    if (!Number.isNaN(idx) && d.firstMessages && idx >= 0 && idx < d.firstMessages.length) {
+      d.firstMessages[idx] = ta.value;
+    }
   });
 }
 
@@ -655,7 +737,137 @@ function renderCharChatsPreview(pc, previewLayerEl) {
 }
 
 export const charactersUiModule = {
+  onSnippetInsert(layerEl) {
+    const pc = state.previewCtx;
+    if (!pc || pc.type !== 'charDetail' || !layerEl) return false;
+    let synced = false;
+    layerEl.querySelectorAll("textarea[id^='td-cd-fm-']").forEach((ta) => {
+      const idx = Number(ta.id.slice(9));
+      if (!Number.isNaN(idx) && pc.draft?.firstMessages && idx >= 0 && idx < pc.draft.firstMessages.length) {
+        if (pc.draft.firstMessages[idx] !== ta.value) {
+          pc.draft.firstMessages[idx] = ta.value;
+          const lenEl = layerEl.querySelector(`[data-role='char-fm-len'][data-idx='${idx}']`);
+          if (lenEl) lenEl.textContent = `${ta.value.length} 字`;
+          pushFmSnapshot(pc, idx, ta.value, true);
+          synced = true;
+        }
+      }
+    });
+    return synced;
+  },
+
   renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'charWbBind') {
+      const books = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
+      const addList = Array.isArray(sp.additional) ? sp.additional : [];
+      const priOpts = [
+        `<option value=''>（不绑定主世界书）</option>`,
+        ...books.map((b) => `<option value='${escapeHtml(b)}' ${b === sp.primary ? 'selected' : ''}>${escapeHtml(b)}</option>`),
+      ].join('');
+      const addChecks = books.length === 0
+        ? "<div class='td-group-empty'>暂无可用世界书</div>"
+        : books.filter((b) => b !== sp.primary).map((b) => {
+            const chk = addList.includes(b);
+            return `
+              <div class='td-picker-row ${chk ? 'checked' : ''}' style='min-height:36px;padding:5px 9px;'>
+                <div class='td-picker-left'>
+                  <input type='checkbox' class='td-checkbox' data-action='char-wbb-toggle-add' data-book='${escapeHtml(b)}' ${chk ? 'checked' : ''} />
+                  <span class='td-item-name' style='font-size:12.5px;'>${escapeHtml(b)}</span>
+                </div>
+              </div>`;
+          }).join('');
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.layers} 绑定世界书 · ${escapeHtml(sp.name || sp.avatar)}</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:10px;'>
+            <div class='td-field'>
+              <label class='td-label'>1. 主世界书</label>
+              <select class='td-select' id='td-wbb-primary' style='flex:none;width:100%;height:36px;'>${priOpts}</select>
+            </div>
+            <div class='td-field' style='flex:1;min-height:140px;display:flex;flex-direction:column;gap:5px;'>
+              <label class='td-label'>2. 附加知识书（已选 ${addList.length}）</label>
+              <div class='td-picker-list td-scroll' style='max-height:240px;border:1px solid var(--td-border);border-radius:10px;padding:5px;'>${addChecks}</div>
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>3. 聊天知识书（仅当前聊天）</label>
+              ${sp.isCurrentInChat
+                ? `<select class='td-select' id='td-wbb-chat' style='flex:none;width:100%;height:36px;'>
+                     <option value=''>（不绑定聊天知识书）</option>
+                     ${books.map((b) => `<option value='${escapeHtml(b)}' ${b === (sp.chatWb || '') ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('')}
+                   </select>`
+                : `<div style='font-size:11.5px;color:var(--td-text-dim);padding:6px 9px;border-radius:9px;border:1px dashed var(--td-border-strong);background:var(--td-surface);'>切换并打开该角色卡的聊天后，可在此绑定聊天知识书。</div>`}
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='char-wbb-save'>${ICONS.save} 保存绑定</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'charFmBatchReplace' && state.previewCtx?.type === 'charDetail') {
+      const preview = computeFmBatchPreview(state.previewCtx, sp);
+      const activeMatches = preview.matches.filter((mt) => !sp.excluded.has(mt.idx));
+      const rowsHtml = !preview.valid
+        ? `<div class='td-attr-warn-banner'>正则表达式语法错误：${escapeHtml(preview.error)}</div>`
+        : (!sp.findText
+          ? "<div class='td-group-empty'>输入查找内容即可实时预览命中的开场白</div>"
+          : (preview.matches.length === 0
+            ? "<div class='td-group-empty'>所有开场白中均未匹配到目标文本</div>"
+            : preview.matches.map((mt) => {
+                const chk = !sp.excluded.has(mt.idx);
+                return `
+                  <div class='td-picker-row ${chk ? 'checked' : ''}' style='align-items:flex-start;padding:7px 9px;'>
+                    <div class='td-picker-left' style='align-items:flex-start;'>
+                      <input type='checkbox' class='td-checkbox' data-action='char-fm-br-toggle' data-idx='${mt.idx}' ${chk ? 'checked' : ''} style='margin-top:2px;' />
+                      <div style='min-width:0;flex:1;'>
+                        <div style='display:flex;align-items:center;gap:5px;'>
+                          <span class='td-mode-tag ${mt.idx === 0 ? 'ok' : 'multi'}'>${mt.idx === 0 ? '默认开场白' : `备选 #${mt.idx}`}</span>
+                          <span class='td-src-badge'>命中 ${mt.count} 处</span>
+                        </div>
+                        ${mt.snippet ? `<div style='font-size:11.5px;color:var(--td-text-muted);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(mt.snippet)}</div>` : ''}
+                      </div>
+                    </div>
+                  </div>`;
+              }).join('')));
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.replace} 开场白批量查找与替换</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body td-picker-body' style='gap:7px;'>
+            <div class='td-form-grid' style='gap:7px;flex-shrink:0;'>
+              <div class='td-field' style='gap:3px;'>
+                <label class='td-label'>查找内容</label>
+                <input class='td-input' id='td-cfm-br-find' type='text' placeholder='输入要查找的词句...' value='${escapeHtml(sp.findText || '')}' style='height:34px;font-size:13px;' />
+              </div>
+              <div class='td-field' style='gap:3px;'>
+                <label class='td-label'>替换为（留空即删除）</label>
+                <input class='td-input' id='td-cfm-br-replace' type='text' placeholder='输入替换内容...' value='${escapeHtml(sp.replaceText || '')}' style='height:34px;font-size:13px;' />
+              </div>
+            </div>
+            <div class='td-filter-bar'>
+              <button type='button' class='td-chip sm ${sp.caseSensitive ? 'active' : ''}' data-action='char-fm-br-opt' data-opt='caseSensitive'>区分大小写</button>
+              <button type='button' class='td-chip sm ${sp.useRegex ? 'active' : ''}' data-action='char-fm-br-opt' data-opt='useRegex'>正则表达式</button>
+            </div>
+            <div class='td-picker-list td-scroll' style='border:1px solid var(--td-border);border-radius:10px;padding:6px;'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot'>
+            <span style='margin-right:auto;font-size:12px;color:var(--td-text-muted);'>将替换 ${activeMatches.length} 条开场白（共 ${preview.totalHits} 处）</span>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='char-fm-br-exec' ${!preview.valid || activeMatches.length === 0 ? 'disabled' : ''}>${ICONS.check} 执行替换</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
     if (sp.type === 'charAvatarPreview') {
       const url = getAvatarFullUrl(sp.avatar);
       selectLayerEl.innerHTML = `
@@ -994,6 +1206,76 @@ export const charactersUiModule = {
       return true;
     }
 
+    if (state.selectPopup?.type === 'charWbBind') {
+      const sp = state.selectPopup;
+      if (action === 'char-wbb-toggle-add') {
+        const b = actionEl.getAttribute('data-book') || '';
+        if (!b) return true;
+        sp.additional = Array.isArray(sp.additional) ? sp.additional : [];
+        const idx = sp.additional.indexOf(b);
+        if (idx >= 0) sp.additional.splice(idx, 1);
+        else sp.additional.push(b);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'char-wbb-save') {
+        const nextPri = selectLayerEl?.querySelector('#td-wbb-primary')?.value || '';
+        const nextChat = selectLayerEl?.querySelector('#td-wbb-chat')?.value;
+        withBtnLoading(actionEl, async () => {
+          await rebindCharWorldbooksSafe(sp.avatar, { primary: nextPri || null, additional: sp.additional || [] });
+          if (sp.isCurrentInChat && nextChat !== undefined && (nextChat || '') !== (sp.origChatWb || '')) {
+            await bindChatWorldbookSafe(nextChat || '');
+          }
+          await syncAllCharsAndCatalogs();
+          state.selectPopup = null;
+          uiCtx.renderSelectPopup();
+          if (state.modal?.type === 'characterManager') uiCtx.renderModal();
+          notify('success', `已更新「${sp.name}」的世界书绑定`);
+        }, '保存中...').catch((err) => { logError('保存世界书绑定失败', err); notify('error', err.message || String(err)); });
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'charFmBatchReplace' && state.previewCtx?.type === 'charDetail') {
+      const sp = state.selectPopup;
+      const pc = state.previewCtx;
+      if (action === 'char-fm-br-opt') {
+        const opt = actionEl.getAttribute('data-opt');
+        if (opt === 'useRegex' || opt === 'caseSensitive') sp[opt] = !sp[opt];
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'char-fm-br-toggle') {
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        if (sp.excluded.has(idx)) sp.excluded.delete(idx);
+        else sp.excluded.add(idx);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'char-fm-br-exec') {
+        const preview = computeFmBatchPreview(pc, sp);
+        if (!preview.valid || !preview.regex) return true;
+        const active = preview.matches.filter((mt) => !sp.excluded.has(mt.idx));
+        if (active.length === 0) return true;
+        let replacedHits = 0;
+        active.forEach(({ idx }) => {
+          const oldTxt = pc.draft.firstMessages[idx] || '';
+          pushFmSnapshot(pc, idx, oldTxt, true);
+          const r = replaceFmText(oldTxt, preview.regex, sp.replaceText || '', sp.useRegex);
+          if (r.count > 0) {
+            pc.draft.firstMessages[idx] = r.next;
+            pushFmSnapshot(pc, idx, r.next, true);
+            replacedHits += r.count;
+          }
+        });
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderPreviewModal();
+        notify('success', `已批量替换 ${active.length} 条开场白（共 ${replacedHits} 处，支持撤销）`);
+        return true;
+      }
+    }
+
     if (action === 'char-batch-wb-confirm' && state.selectPopup?.type === 'charBatchWb' && state.modal?.type === 'characterManager') {
       const book = selectLayerEl?.querySelector('#td-char-bwb-sel')?.value || '';
       const targets = collectCharacters().filter((c) => state.modal.selectedAvatars.has(c.avatar));
@@ -1118,6 +1400,31 @@ export const charactersUiModule = {
           .catch((err) => { logError('切换角色卡失败', err); notify('error', err.message || String(err)); });
         return true;
       }
+      if (action === 'char-open-wb-bind') {
+        e.stopPropagation();
+        const avatar = actionEl.getAttribute('data-avatar') || '';
+        const item = collectCharacters().find((c) => c.avatar === avatar);
+        if (!item) return true;
+        const bindings = getCharWorldbookBindings(avatar);
+        const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
+        const isCurrentInChat = !!(curAvatar && curAvatar === avatar && isInActiveChat());
+        let chatWb = '';
+        if (isCurrentInChat && hasTH('getChatWorldbookName')) {
+          try { chatWb = callTH('getChatWorldbookName', 'current') || ''; } catch (err) {}
+        }
+        state.selectPopup = {
+          type: 'charWbBind',
+          avatar,
+          name: item.name,
+          primary: bindings.primary || item.worldbook || '',
+          additional: bindings.additional.slice(),
+          isCurrentInChat,
+          chatWb,
+          origChatWb: chatWb,
+        };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
       if (action === 'char-open-detail') {
         const avatar = actionEl.getAttribute('data-avatar') || '';
         const item = collectCharacters().find((c) => c.avatar === avatar);
@@ -1141,6 +1448,7 @@ export const charactersUiModule = {
           if (isCurrentInChat && hasTH('getChatWorldbookName')) {
             try { chatWorldbook = callTH('getChatWorldbookName', 'current') || ''; } catch (e) {}
           }
+          const wbBindings = getCharWorldbookBindings(avatar);
 
           state.previewKey = null;
           state.snapshotDetailId = null;
@@ -1158,7 +1466,8 @@ export const charactersUiModule = {
               fav: item.fav,
               creator: thChar?.creator ?? item.creator,
               version: thChar?.version ?? item.version,
-              worldbook: thChar?.worldbook ?? item.worldbook,
+              worldbook: wbBindings.primary || thChar?.worldbook || item.worldbook || '',
+              additionalWorldbooks: wbBindings.additional.slice(),
               chatWorldbook,
               origChatWorldbook: chatWorldbook,
               tags: item.tags.slice(),
@@ -1359,10 +1668,38 @@ export const charactersUiModule = {
         uiCtx.renderPreviewModal();
         return true;
       }
+      if (action === 'char-det-add-add-wb') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        const book = previewLayerEl?.querySelector('#td-cd-add-wb-sel')?.value || '';
+        if (!book) return true;
+        pc.draft.additionalWorldbooks = Array.from(new Set([...(pc.draft.additionalWorldbooks || []), book]));
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'char-det-del-add-wb') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        const book = actionEl.getAttribute('data-book') || '';
+        pc.draft.additionalWorldbooks = (pc.draft.additionalWorldbooks || []).filter((x) => x !== book);
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'char-fm-open-batch-replace') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        state.selectPopup = {
+          type: 'charFmBatchReplace',
+          findText: '',
+          replaceText: '',
+          useRegex: false,
+          caseSensitive: true,
+          excluded: new Set(),
+        };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
       if (action === 'char-fm-undo' || action === 'char-fm-redo') {
         const idx = Number(actionEl.getAttribute('data-idx'));
         if (Number.isNaN(idx) || idx < 0 || !pc.draft.firstMessages || idx >= pc.draft.firstMessages.length) return true;
-        const ta = previewLayerEl?.querySelector(`textarea[data-role='char-fm-fs-ta'][data-idx='${idx}'], textarea[data-role='char-fm-ta'][data-idx='${idx}']`);
+        const ta = previewLayerEl?.querySelector(`textarea[data-role='char-fm-fs-ta'][data-idx='${idx}'], textarea[id='td-cd-fm-${idx}']`);
         if (action === 'char-fm-undo' && ta) {
           pushFmSnapshot(pc, idx, ta.value, true);
         }
@@ -1511,6 +1848,10 @@ export const charactersUiModule = {
               },
             },
           });
+          await rebindCharWorldbooksSafe(pc.avatar, {
+            primary: d.worldbook || null,
+            additional: Array.isArray(d.additionalWorldbooks) ? d.additionalWorldbooks : [],
+          });
           if (pc.isCurrentInChat && (d.chatWorldbook || '') !== (d.origChatWorldbook || '')) {
             await bindChatWorldbookSafe(d.chatWorldbook || '');
             d.origChatWorldbook = d.chatWorldbook || '';
@@ -1545,12 +1886,23 @@ export const charactersUiModule = {
       uiCtx.renderPreviewModal();
       return true;
     }
-    if ((target.getAttribute('data-role') === 'char-fm-fs-ta' || target.getAttribute('data-role') === 'char-fm-ta') && state.previewCtx?.type === 'charDetail') {
+    if ((target.id === 'td-cfm-br-find' || target.id === 'td-cfm-br-replace') && state.selectPopup?.type === 'charFmBatchReplace') {
+      if (target.id === 'td-cfm-br-find') state.selectPopup.findText = target.value;
+      else state.selectPopup.replaceText = target.value;
+      uiCtx.renderSelectPopup();
+      const inp = uiCtx.getSelectLayer()?.querySelector(`#${target.id}`);
+      if (inp) {
+        inp.focus();
+        try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (err) {}
+      }
+      return true;
+    }
+    if ((target.getAttribute('data-role') === 'char-fm-fs-ta' || target.id?.startsWith('td-cd-fm-')) && state.previewCtx?.type === 'charDetail') {
       const pc = state.previewCtx;
-      const idx = Number(target.getAttribute('data-idx'));
+      const isFs = target.getAttribute('data-role') === 'char-fm-fs-ta';
+      const idx = isFs ? Number(target.getAttribute('data-idx')) : Number(target.id.slice(9));
       if (!Number.isNaN(idx) && pc.draft?.firstMessages) {
         pc.draft.firstMessages[idx] = target.value;
-        const isFs = target.getAttribute('data-role') === 'char-fm-fs-ta';
         const lenEl = uiCtx.getPreviewLayer()?.querySelector(isFs ? "[data-role='char-fm-fs-len']" : `[data-role='char-fm-len'][data-idx='${idx}']`);
         if (lenEl) lenEl.textContent = isFs ? `${target.value.length}字` : `${target.value.length} 字`;
         const isLarge = e.inputType === 'insertFromPaste' || e.inputType === 'deleteByCut';

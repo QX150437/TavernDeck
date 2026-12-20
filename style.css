@@ -2203,6 +2203,18 @@
   flex: 0 0 auto;
   height: 36px;
 }
+.td-wb-chip-link {
+  border: none;
+  background: transparent;
+  color: var(--td-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 0 2px 0 0;
+  cursor: pointer;
+}
+.td-wb-chip-link:hover {
+  text-decoration: underline;
+}
 #tavern-deck-root .td-cd-scroll .td-hl-wrap.td-editor-hl-wrap {
   flex: 0 0 auto;
   height: 220px;

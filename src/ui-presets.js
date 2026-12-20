@@ -7,6 +7,7 @@ import {
   savePresetDetail, createNewPresetSafe, renameSavedPresetSafe, deleteSavedPresetSafe,
   getRawPresetForExport, sanitizePresetForExport, exportPresetFile, buildNewPromptEntry,
   getPresetRegexes, savePresetRegexes, buildDefaultPresetRegex,
+  detectDuplicatePresets, importPresetWithAutoConfirm,
 } from './preset-manager.js';
 import {
   ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
@@ -243,6 +244,8 @@ export const presetsUiModule = {
             ${draftsBannerHtml}
             <div class='td-mgr-topbar'>
               <input class='td-input' id='td-pm-search' type='text' placeholder='搜索预设名称...' value='${escapeHtml(m.query || '')}' />
+              <button type='button' class='td-btn sm primary' data-action='pm-trigger-import' style='height:34px;flex-shrink:0;'>${ICONS.upload} 导入</button>
+              <input type='file' id='td-pm-import-input' accept='.json,application/json' style='display:none;' />
             </div>
             <div class='td-dual-btn-row'>
               <button class='td-btn sm' data-action='pm-open-detail' data-name='in_use'>${ICONS.sliders} 编辑实时预设</button>
@@ -909,6 +912,10 @@ export const presetsUiModule = {
       });
       return true;
     }
+    if (action === 'pm-trigger-import') {
+      modalLayerEl?.querySelector('#td-pm-import-input')?.click();
+      return true;
+    }
     if (action === 'pm-save-inuse-as') {
       openPrompt({
         title: '另存实时预设',
@@ -1501,6 +1508,57 @@ export const presetsUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id || '';
+
+    if (id === 'td-pm-import-input') {
+      const file = target.files?.[0];
+      target.value = '';
+      if (!file) return true;
+      file.text().then(async (rawText) => {
+        let parsed;
+        try { parsed = JSON.parse(rawText); } catch (err) { throw new Error('JSON 文件解析失败'); }
+        const candName = String(file.name || '导入预设').replace(/\.json$/i, '').trim() || '导入预设';
+        const doImport = async (finalName) => {
+          await importPresetWithAutoConfirm(finalName, rawText, parsed);
+          await refreshAllCatalogs();
+          uiCtx.renderMain();
+          if (state.modal?.type === 'presetManager') uiCtx.renderModal();
+          notify('success', `已导入预设「${finalName}」（正则与脚本已默认自动导入）`);
+        };
+        const dup = detectDuplicatePresets(candName, parsed);
+        if (!dup.hasDuplicate) {
+          await doImport(candName);
+          return;
+        }
+        openConfirm({
+          title: '检测到重复预设',
+          message: `导入「${candName}」时检测到以下可能重复的已有预设，请选择处理方式：`,
+          details: dup.matches.map((mt) => `${mt.name}（${mt.reason}）`),
+          confirmText: `覆盖「${dup.primaryMatch}」`,
+          confirmClass: 'danger',
+          extraButton: {
+            text: '重命名另存',
+            className: 'primary',
+            onClick: () => {
+              openPrompt({
+                title: '重命名导入预设',
+                placeholder: '请输入新预设名称',
+                defaultValue: dup.suggestedNewName,
+                confirmText: '导入',
+                onConfirm: (rawName) => {
+                  const nextName = String(rawName || '').trim();
+                  if (!nextName) return;
+                  doImport(nextName).catch((err) => { logError('导入预设失败', err); notify('error', err.message || String(err)); });
+                },
+              });
+            },
+          },
+          onConfirm: () => {
+            doImport(dup.primaryMatch).catch((err) => { logError('覆盖导入预设失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+      }).catch((err) => { logError('导入预设失败', err); notify('error', err.message || String(err)); });
+      return true;
+    }
 
     if (state.selectPopup?.type === 'presetExport') {
       if (id === 'td-pm-exp-api-meta') { state.selectPopup.stripApiMeta = !!target.checked; uiCtx.renderSelectPopup(); return true; }

@@ -523,6 +523,43 @@ export async function importCharacterFile(file) {
   }
 }
 
+export function getCharWorldbookBindings(avatar) {
+  if (!avatar || !hasTH('getCharWorldbookNames')) return { primary: '', additional: [] };
+  try {
+    const cw = callTH('getCharWorldbookNames', avatar);
+    return {
+      primary: cw?.primary ? String(cw.primary) : '',
+      additional: Array.isArray(cw?.additional) ? Array.from(new Set(cw.additional.filter(Boolean).map(String))) : [],
+    };
+  } catch (e) {
+    return { primary: '', additional: [] };
+  }
+}
+
+export async function rebindCharWorldbooksSafe(avatar, { primary = null, additional = [] } = {}) {
+  if (!avatar) throw new Error('缺少角色卡标识');
+  const cleanPrimary = primary ? String(primary).trim() : null;
+  const cleanAdd = Array.from(new Set(
+    (Array.isArray(additional) ? additional : [])
+      .map((n) => String(n || '').trim())
+      .filter((n) => n && n !== cleanPrimary),
+  ));
+  if (hasTH('rebindCharWorldbooks')) {
+    await callTH('rebindCharWorldbooks', avatar, { primary: cleanPrimary, additional: cleanAdd });
+    return { primary: cleanPrimary || '', additional: cleanAdd };
+  }
+  if (hasTH('updateCharacterWith')) {
+    await callTH('updateCharacterWith', avatar, (ch) => {
+      ch.worldbook = cleanPrimary;
+      ch.extensions = ch.extensions || {};
+      ch.extensions.extra_worlds = cleanAdd;
+      return ch;
+    });
+    return { primary: cleanPrimary || '', additional: cleanAdd };
+  }
+  throw new Error('当前环境不支持 rebindCharWorldbooks 接口');
+}
+
 export async function loadCharacterExtensionOverview(avatar) {
   if (!hasTH('getCharacter')) return { regexes: [], scripts: [] };
   try {

@@ -10,6 +10,7 @@ import {
   toggleCharPrimaryWorldbook, toggleCharAdditionalWorldbook, bindChatWorldbookSafe,
   createWorldbookSafe, renameWorldbookSafe,
   deleteWorldbookSafe, exportWorldbookFile,
+  detectDuplicateWorldbooks, importWorldbookDataSafe,
   buildDefaultWorldbookEntry, disableAllRecursionInEntries,
 } from './worldbook-manager.js';
 import {
@@ -278,6 +279,8 @@ export const worldbooksUiModule = {
             ${draftsBannerHtml}
             <div class='td-compact-bar'>
               <input class='td-input' id='td-wbm-search' type='text' placeholder='搜索世界书名称...' value='${escapeHtml(m.query || '')}' style='flex:1;min-width:110px;height:30px;font-size:12.5px;border-radius:8px;' />
+              <button type='button' class='td-btn sm' data-action='wbm-trigger-import' style='min-height:30px;'>${ICONS.upload} 导入</button>
+              <input type='file' id='td-wbm-import-input' accept='.json,application/json' style='display:none;' />
               <button class='td-btn sm primary' data-action='wbm-create' style='min-height:30px;'>${ICONS.plus} 新建</button>
             </div>
             <div class='td-filter-bar td-snap-filter-bar'>
@@ -605,6 +608,10 @@ export const worldbooksUiModule = {
     if (action === 'wbm-toggle-chat') {
       const name = actionEl.getAttribute('data-name'), snap = getWorldbookBindingsSnapshot();
       withBtnLoading(actionEl, () => bindChatWorldbookSafe(snap.chatBook === name ? '' : name).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('绑定/解绑聊天世界书失败', err); notify('error', err.message || String(err)); }));
+      return true;
+    }
+    if (action === 'wbm-trigger-import') {
+      modalLayerEl?.querySelector('#td-wbm-import-input')?.click();
       return true;
     }
     if (action === 'wbm-create') {
@@ -1001,7 +1008,58 @@ export const worldbooksUiModule = {
     return false;
   },
 
-  handleChange() {
-    return false;
+  handleChange(e) {
+    const target = e.target;
+    if (!target || target.id !== 'td-wbm-import-input') return false;
+    const file = target.files?.[0];
+    target.value = '';
+    if (!file) return true;
+    file.text().then(async (rawText) => {
+      let parsed;
+      try { parsed = JSON.parse(rawText); } catch (err) { throw new Error('JSON 文件解析失败'); }
+      const rawName = (parsed && !Array.isArray(parsed) && typeof parsed.name === 'string' && parsed.name.trim())
+        ? parsed.name.trim()
+        : String(file.name || '导入世界书').replace(/\.json$/i, '').trim() || '导入世界书';
+      const doImport = async (finalName) => {
+        await importWorldbookDataSafe(finalName, rawText, parsed);
+        await refreshWorldbookCatalog(false);
+        uiCtx.renderMain();
+        if (state.modal?.type === 'worldbookManager') uiCtx.renderModal();
+        notify('success', `已导入世界书「${finalName}」`);
+      };
+      const dup = detectDuplicateWorldbooks(rawName);
+      if (!dup.hasDuplicate) {
+        await doImport(rawName);
+        return;
+      }
+      openConfirm({
+        title: '检测到重复世界书',
+        message: `导入「${rawName}」时检测到以下同名或相似世界书，请选择处理方式：`,
+        details: dup.matches.map((mt) => `${mt.name}（${mt.reason}）`),
+        confirmText: `覆盖「${dup.primaryMatch}」`,
+        confirmClass: 'danger',
+        extraButton: {
+          text: '重命名另存',
+          className: 'primary',
+          onClick: () => {
+            openPrompt({
+              title: '重命名导入世界书',
+              placeholder: '请输入新世界书名称',
+              defaultValue: dup.suggestedNewName,
+              confirmText: '导入',
+              onConfirm: (nextRaw) => {
+                const nextName = String(nextRaw || '').trim();
+                if (!nextName) return;
+                doImport(nextName).catch((err) => { logError('导入世界书失败', err); notify('error', err.message || String(err)); });
+              },
+            });
+          },
+        },
+        onConfirm: () => {
+          doImport(dup.primaryMatch).catch((err) => { logError('覆盖导入世界书失败', err); notify('error', err.message || String(err)); });
+        },
+      });
+    }).catch((err) => { logError('导入世界书失败', err); notify('error', err.message || String(err)); });
+    return true;
   },
 };
