@@ -1,5 +1,10 @@
 # TavernDeck 更新日志
 
+- **v1.9.0** (2026-12-20)
+  - 收藏夹「渲染预览」支持自动解析并幂等应用消息中的 `<json_patch>` `replace` 操作到 MVU `stat_data` 快照（兼容 `[值, "说明"]` 元组），修复快照滞后或为初始值时美化数值显示错误的问题。
+  - 补全预览隔离 `iframe` 中 `SillyTavern.getContext().chat[floorId]` 索引映射。
+  - 收藏详情页新增默认折叠的「MVU 快照数据」查看面板及「刷新快照」按钮（同聊天可用）。
+
 - **v1.8.9** (2026-12-20)
   - 修复收藏夹「渲染预览」中角色卡美化脚本因缺少 jQuery 报 `Uncaught ReferenceError: $ is not defined` 的问题：在隔离 `iframe` 中内联注入轻量 `$` / `jQuery` 兼容层（支持选择器、DOM/样式/属性操作、事件委托与常用静态方法）。
 

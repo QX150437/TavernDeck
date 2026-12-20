@@ -539,8 +539,11 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
   };
   window.SillyTavern = window.SillyTavern || {
     getContext: function(){
+      var msgs = __getChatMsgs();
+      var chatArr = msgs.slice();
+      if (__TD_FLOOR > 0 && __TD_FLOOR < 5000) chatArr[__TD_FLOOR] = msgs[0];
       return {
-        chat: __getChatMsgs(),
+        chat: chatArr,
         name1: 'User',
         name2: __TD_META.speaker || '',
         chatId: 'td-fav-preview'
@@ -963,13 +966,77 @@ function restoreEmbeddedHtmlDocs(html, embeds, mvuData, floorId, highlights, emb
   });
 }
 
-function getEffectiveMvuDataForFav(fav) {
-  if (fav?.mvuSnapshot && typeof fav.mvuSnapshot === 'object') return fav.mvuSnapshot;
-  const meta = getCurrentChatMeta();
-  if (fav && meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number') {
-    return captureFloorMvuSnapshot(fav.floorId);
+function applyIdempotentJsonPatch(mvuData, rawText) {
+  const src = String(rawText || '');
+  if (!src || !/<json_patch\b/i.test(src)) return mvuData;
+
+  let base = mvuData && typeof mvuData === 'object'
+    ? JSON.parse(JSON.stringify(mvuData))
+    : { initialized_lorebooks: {}, stat_data: {} };
+  if (!base.stat_data || typeof base.stat_data !== 'object') {
+    base.stat_data = {};
   }
-  return null;
+
+  const patchRe = /<json_patch\b[^>]*>([\s\S]*?)<\/json_patch>/gi;
+  let match;
+  while ((match = patchRe.exec(src)) !== null) {
+    let body = String(match[1] || '').trim();
+    body = body.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    if (!body) continue;
+    let ops = null;
+    try {
+      ops = JSON.parse(body);
+    } catch (e) {
+      continue;
+    }
+    if (!Array.isArray(ops)) continue;
+
+    ops.forEach((op) => {
+      if (!op || op.op !== 'replace' || typeof op.path !== 'string') return;
+      const rawPath = op.path.replace(/^\/+/, '');
+      if (!rawPath) return;
+      const segs = rawPath.split('/').map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
+      if (segs[0] === 'stat_data' && segs.length > 1) segs.shift();
+
+      let cur = base.stat_data;
+      for (let i = 0; i < segs.length - 1; i++) {
+        const k = segs[i];
+        if (cur[k] === null || cur[k] === undefined || typeof cur[k] !== 'object') {
+          cur[k] = {};
+        }
+        cur = cur[k];
+      }
+      const last = segs[segs.length - 1];
+      const existing = cur[last];
+      if (
+        Array.isArray(existing)
+        && existing.length === 2
+        && typeof existing[1] === 'string'
+        && !Array.isArray(op.value)
+      ) {
+        existing[0] = op.value;
+      } else {
+        cur[last] = op.value;
+      }
+    });
+  }
+  return base;
+}
+
+function getEffectiveMvuDataForFav(fav) {
+  let base = null;
+  if (fav?.mvuSnapshot && typeof fav.mvuSnapshot === 'object') {
+    base = fav.mvuSnapshot;
+  } else {
+    const meta = getCurrentChatMeta();
+    if (fav && meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number') {
+      base = captureFloorMvuSnapshot(fav.floorId);
+    }
+  }
+  if (fav?.content && /<json_patch\b/i.test(fav.content)) {
+    return applyIdempotentJsonPatch(base, fav.content);
+  }
+  return base;
 }
 
 function applyTavernBeautifyForPreview(rawText, fav = null) {
@@ -1669,6 +1736,7 @@ export const journalUiModule = {
       const meta = getCurrentChatMeta();
       const canJump = !!(meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number');
 
+      const effectiveMvu = viewMode === 'render' ? getEffectiveMvuDataForFav(fav) : fav.mvuSnapshot;
       const bodyViewHtml = viewMode === 'render'
         ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`
         : `<textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:220px;font-size:12.5px;'>${escapeHtml(fav.content)}</textarea>`;
@@ -1740,6 +1808,16 @@ export const journalUiModule = {
                 </div>
               </div>
             </details>
+            ${fav.kind === 'message' ? `
+              <details class='td-attr-diff-box'>
+                <summary class='td-attr-diff-head'>
+                  <span>MVU 快照数据${effectiveMvu?.stat_data ? '（含 stat_data）' : '（空）'}</span>
+                  ${canJump ? `<button type='button' class='td-btn xs' data-action='fav-refresh-mvu'>刷新快照</button>` : ''}
+                </summary>
+                <div style='padding:6px 8px;border-top:1px solid var(--td-border);'>
+                  <div class='td-code-block td-scroll' style='max-height:180px;overflow-y:auto;'>${escapeHtml(effectiveMvu ? JSON.stringify(effectiveMvu.stat_data ?? effectiveMvu, null, 2) : '（未捕获到 MVU 数据）')}</div>
+                </div>
+              </details>` : ''}
           </div>
           <div class='td-modal-foot'>
             ${canJump ? `<button type='button' class='td-btn' style='margin-right:auto;' data-action='fav-jump' data-floor='${fav.floorId}'>定位到楼层 #${fav.floorId}</button>` : ''}
@@ -2046,6 +2124,23 @@ export const journalUiModule = {
       }
       if (action === 'fav-detail-copy') {
         copyToClipboard(fav.content || '').then(() => notify('success', '已复制到剪贴板')).catch(() => notify('error', '复制失败'));
+        return true;
+      }
+      if (action === 'fav-refresh-mvu') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof fav.floorId === 'number' && !Number.isNaN(fav.floorId)) {
+          const fresh = captureFloorMvuSnapshot(fav.floorId);
+          if (fresh) {
+            fav.mvuSnapshot = fresh;
+            fav.renderedCache = captureRenderedCache(fav.content, fav.role, fav.charName || '', fresh);
+            saveStore(state.store);
+            uiCtx.renderPreviewModal();
+            notify('success', `已刷新楼层 #${fav.floorId} 的 MVU 快照`);
+          } else {
+            notify('warning', `未读取到楼层 #${fav.floorId} 的 MVU 数据`);
+          }
+        }
         return true;
       }
       if (action === 'fav-detail-save-meta') {
