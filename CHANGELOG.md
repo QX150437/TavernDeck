@@ -1,5 +1,8 @@
 # TavernDeck 更新日志
 
+- **v1.9.3** (2026-12-20)
+  - 修复收藏夹预览隔离 `iframe` 内 `buildMvuShimScript` 的 `__toPath` 正则未双重转义导致 `stat_data` 键名在字母 `d` 处被误截断、美化脚本始终读取默认值（`0` / `200`）的 Bug。
+
 - **v1.9.2** (2026-12-20)
   - 修复收藏夹「渲染预览」中当 MVU 快照为不含外层 `stat_data` 的裸变量对象时，美化脚本 `_.get(getAllVariables(), 'stat_data', {})` 返回空对象并回退默认值（如 `0` / `200`）的问题；在注入隔离 `iframe` 前自动补齐 `stat_data` 层并同步 `{{user}}` 键。
 

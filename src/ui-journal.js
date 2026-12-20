@@ -486,7 +486,7 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
   function __noopAsync(){ return Promise.resolve(); }
   function __toPath(p){
     if (Array.isArray(p)) return p;
-    return String(p == null ? '' : p).replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
+    return String(p == null ? '' : p).replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
   }
   function __get(obj, path, def){
     var parts = __toPath(path);
