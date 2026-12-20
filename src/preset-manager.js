@@ -482,6 +482,24 @@ export function exportPresetFile(name, options = {}) {
   return res;
 }
 
+export async function importPresetFromJsonText(targetName, rawText) {
+  if (!hasTH('importRawPreset')) {
+    throw new Error('当前酒馆助手版本不支持 importRawPreset 接口');
+  }
+  const clean = String(targetName || '').trim().replace(/\.json$/i, '');
+  if (!clean || clean === 'in_use') throw new Error('无效的预设名称');
+  const parsed = JSON.parse(String(rawText || ''));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('无效的预设 JSON 文件格式');
+  }
+  const ok = await callTH('importRawPreset', `${clean}.json`, rawText);
+  if (ok === false) {
+    throw new Error(`导入预设「${clean}」未成功`);
+  }
+  notify('success', `已导入预设「${clean}」`);
+  return clean;
+}
+
 export function movePromptsBatchBeforeIndex(list, fromIndices, beforeIdx) {
   if (!Array.isArray(list) || !Array.isArray(fromIndices) || fromIndices.length === 0) return false;
   const idxSet = new Set(fromIndices.map(Number).filter((n) => !Number.isNaN(n) && n >= 0 && n < list.length));
