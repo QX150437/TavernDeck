@@ -1,6 +1,6 @@
 import {
   escapeHtml, notify, cloneWorldbookEntry, formatKeysInput, parseKeysInput,
-  hasTH, callTH, logError,
+  hasTH, callTH, readFileTextSafe, logError,
 } from './utils.js';
 import { state, serializeRegExpDeep, reviveRegExpDeep } from './store.js';
 import { refreshWorldbookCatalog } from './catalog.js';
@@ -34,16 +34,22 @@ function scheduleWbRender(renderFn) {
   }, 120);
 }
 
-function suggestUniqueWorldbookName(baseName, existingSet) {
+function normalizeWorldbookCompareKey(name) {
+  return String(name || '').trim().normalize('NFC').toLowerCase();
+}
+
+function suggestUniqueWorldbookName(baseName, existingNormSet) {
   let cand = `${baseName}-副本`;
   let i = 2;
-  while (existingSet.has(cand)) cand = `${baseName}-副本${i++}`;
+  while (existingNormSet.has(normalizeWorldbookCompareKey(cand))) cand = `${baseName}-副本${i++}`;
   return cand;
 }
 
 function handleWorldbookImportFlow(targetName, rawText, actionBtn) {
   const existingNames = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
-  const existingSet = new Set(existingNames);
+  const existingNormMap = new Map(existingNames.map((n) => [normalizeWorldbookCompareKey(n), n]));
+  const existingNormSet = new Set(existingNormMap.keys());
+  const matchedExisting = existingNormMap.get(normalizeWorldbookCompareKey(targetName)) || '';
 
   const doImport = (name) => withBtnLoading(actionBtn, () => importWorldbookFromJsonText(name, rawText)
     .then(() => refreshWorldbookCatalog(false))
@@ -56,10 +62,10 @@ function handleWorldbookImportFlow(targetName, rawText, actionBtn) {
       notify('error', `导入世界书失败: ${err.message || err}`);
     }), '导入中...');
 
-  if (existingSet.has(targetName)) {
+  if (matchedExisting) {
     openConfirm({
       title: '重复导入世界书提醒',
-      message: `已存在同名世界书「${targetName}」，继续覆盖导入将替换现有世界书内容。请选择处理方式：`,
+      message: `已存在同名世界书「${matchedExisting}」，继续覆盖导入将替换现有世界书内容。请选择处理方式：`,
       confirmText: '覆盖导入',
       confirmClass: 'danger',
       extraButton: {
@@ -68,9 +74,9 @@ function handleWorldbookImportFlow(targetName, rawText, actionBtn) {
         onClick: () => {
           openPrompt({
             title: '重命名导入世界书',
-            message: `世界书「${targetName}」已存在，请输入新的世界书名称：`,
+            message: `世界书「${matchedExisting}」已存在，请输入新的世界书名称：`,
             placeholder: '请输入新世界书名称',
-            defaultValue: suggestUniqueWorldbookName(targetName, existingSet),
+            defaultValue: suggestUniqueWorldbookName(targetName, existingNormSet),
             confirmText: '确认导入',
             onConfirm: (rawName) => {
               const nextName = (rawName || '').trim().replace(/\.json$/i, '');
@@ -83,7 +89,7 @@ function handleWorldbookImportFlow(targetName, rawText, actionBtn) {
           });
         },
       },
-      onConfirm: () => doImport(targetName),
+      onConfirm: () => doImport(matchedExisting),
     });
     return;
   }
@@ -1069,19 +1075,24 @@ export const worldbooksUiModule = {
     if (!target) return false;
     if (target.id === 'td-wbm-import-file' && state.modal?.type === 'worldbookManager') {
       const file = target.files?.[0];
-      target.value = '';
       if (!file) return true;
       const baseName = file.name.replace(/\.json$/i, '').trim() || '导入世界书';
       const importBtn = uiCtx.getModalLayer()?.querySelector("[data-action='wbm-import']");
-      file.text().then((rawText) => {
-        const parsed = JSON.parse(rawText);
+      readFileTextSafe(file).then((rawText) => {
+        const cleanText = String(rawText || '').replace(/^\uFEFF/, '');
+        if (!cleanText.trim()) {
+          throw new Error('文件内容为空，请确认文件已下载到本地');
+        }
+        const parsed = JSON.parse(cleanText);
         if (!parsed || typeof parsed !== 'object') {
           throw new Error('无效的世界书 JSON 文件格式');
         }
-        handleWorldbookImportFlow(baseName, rawText, importBtn);
+        handleWorldbookImportFlow(baseName, cleanText, importBtn);
       }).catch((err) => {
         logError('读取导入世界书文件失败', err);
         notify('error', `读取导入文件失败: ${err.message || err}`);
+      }).finally(() => {
+        target.value = '';
       });
       return true;
     }

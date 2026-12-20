@@ -1,5 +1,10 @@
 # TavernDeck 更新日志
 
+- **v1.8.3** (2026-12-20)
+  - 修复移动端导入预设/世界书时因提前清空 `<input type="file">` 导致 `Unexpected end of JSON input` 的问题，新增 `readFileTextSafe`（`FileReader` 降级与 BOM 清理）。
+  - 增强预设/世界书重复导入检测（Unicode NFC 与大小写归一化比较，并合并 `state.presetNames` 兜底）。
+  - 修复导入含酒馆助手脚本的预设时控制台弹窗遮挡原生脚本确认框的问题（导入期间自动临时隐去控制台层，完成后恢复）。
+
 - **v1.8.2** (2026-12-20)
   - 预设管理与世界书管理新增 JSON 文件导入功能（`importPresetFromJsonText` / `importWorldbookFromJsonText`）。
   - 导入同名预设或世界书时增加重复导入弹窗提醒，支持选择「覆盖导入」或「重命名导入」（自动推荐不冲突副本名，重命名仍冲突时继续提醒）。

@@ -1,4 +1,4 @@
-import { escapeHtml, hasTH, callTH, notify, computeLineDiff, logError } from './utils.js';
+import { escapeHtml, hasTH, callTH, notify, computeLineDiff, readFileTextSafe, logError } from './utils.js';
 import { state } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
@@ -33,34 +33,49 @@ function schedulePresetRender(renderFn) {
   }, 120);
 }
 
-function suggestUniquePresetName(baseName, existingSet) {
+function normalizePresetCompareKey(name) {
+  return String(name || '').trim().normalize('NFC').toLowerCase();
+}
+
+function suggestUniquePresetName(baseName, existingNormSet) {
   let cand = `${baseName}-副本`;
   let i = 2;
-  while (existingSet.has(cand)) cand = `${baseName}-副本${i++}`;
+  while (existingNormSet.has(normalizePresetCompareKey(cand))) cand = `${baseName}-副本${i++}`;
   return cand;
 }
 
 function handlePresetImportFlow(targetName, rawText, actionBtn) {
-  const existingNames = hasTH('getPresetNames')
-    ? (callTH('getPresetNames') || []).filter((n) => n && n !== 'in_use')
-    : [];
-  const existingSet = new Set(existingNames);
+  const rawNames = hasTH('getPresetNames') ? (callTH('getPresetNames') || []) : [];
+  const existingNames = Array.from(new Set([
+    ...rawNames,
+    ...(Array.isArray(state.presetNames) ? state.presetNames : []),
+  ])).filter((n) => n && n !== 'in_use');
+  const existingNormMap = new Map(existingNames.map((n) => [normalizePresetCompareKey(n), n]));
+  const existingNormSet = new Set(existingNormMap.keys());
+  const matchedExisting = existingNormMap.get(normalizePresetCompareKey(targetName)) || '';
 
-  const doImport = (name) => withBtnLoading(actionBtn, () => importPresetFromJsonText(name, rawText)
-    .then(() => refreshAllCatalogs())
-    .then(() => {
-      uiCtx.renderMain();
-      if (state.modal?.type === 'presetManager') uiCtx.renderModal();
-    })
-    .catch((err) => {
-      logError('导入预设失败', err);
-      notify('error', `导入预设失败: ${err.message || err}`);
-    }), '导入中...');
+  const doImport = (name) => withBtnLoading(actionBtn, () => {
+    const rootEl = uiCtx.getRootEl?.();
+    rootEl?.classList.add('is-yielding');
+    return importPresetFromJsonText(name, rawText)
+      .then(() => refreshAllCatalogs())
+      .then(() => {
+        uiCtx.renderMain();
+        if (state.modal?.type === 'presetManager') uiCtx.renderModal();
+      })
+      .catch((err) => {
+        logError('导入预设失败', err);
+        notify('error', `导入预设失败: ${err.message || err}`);
+      })
+      .finally(() => {
+        rootEl?.classList.remove('is-yielding');
+      });
+  }, '导入中...');
 
-  if (existingSet.has(targetName)) {
+  if (matchedExisting) {
     openConfirm({
       title: '重复导入预设提醒',
-      message: `已存在同名预设「${targetName}」，继续覆盖导入将替换现有预设内容。请选择处理方式：`,
+      message: `已存在同名预设「${matchedExisting}」，继续覆盖导入将替换现有预设内容。请选择处理方式：`,
       confirmText: '覆盖导入',
       confirmClass: 'danger',
       extraButton: {
@@ -69,9 +84,9 @@ function handlePresetImportFlow(targetName, rawText, actionBtn) {
         onClick: () => {
           openPrompt({
             title: '重命名导入预设',
-            message: `预设「${targetName}」已存在，请输入新的预设名称：`,
+            message: `预设「${matchedExisting}」已存在，请输入新的预设名称：`,
             placeholder: '请输入新预设名称',
-            defaultValue: suggestUniquePresetName(targetName, existingSet),
+            defaultValue: suggestUniquePresetName(targetName, existingNormSet),
             confirmText: '确认导入',
             onConfirm: (rawName) => {
               const nextName = (rawName || '').trim().replace(/\.json$/i, '');
@@ -84,7 +99,7 @@ function handlePresetImportFlow(targetName, rawText, actionBtn) {
           });
         },
       },
-      onConfirm: () => doImport(targetName),
+      onConfirm: () => doImport(matchedExisting),
     });
     return;
   }
@@ -1569,19 +1584,24 @@ export const presetsUiModule = {
 
     if (id === 'td-pm-import-file' && state.modal?.type === 'presetManager') {
       const file = target.files?.[0];
-      target.value = '';
       if (!file) return true;
       const baseName = file.name.replace(/\.json$/i, '').trim() || '导入预设';
       const importBtn = uiCtx.getModalLayer()?.querySelector("[data-action='pm-import']");
-      file.text().then((rawText) => {
-        const parsed = JSON.parse(rawText);
+      readFileTextSafe(file).then((rawText) => {
+        const cleanText = String(rawText || '').replace(/^\uFEFF/, '');
+        if (!cleanText.trim()) {
+          throw new Error('文件内容为空，请确认文件已下载到本地');
+        }
+        const parsed = JSON.parse(cleanText);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('无效的预设 JSON 文件格式');
         }
-        handlePresetImportFlow(baseName, rawText, importBtn);
+        handlePresetImportFlow(baseName, cleanText, importBtn);
       }).catch((err) => {
         logError('读取导入预设文件失败', err);
         notify('error', `读取导入文件失败: ${err.message || err}`);
+      }).finally(() => {
+        target.value = '';
       });
       return true;
     }
