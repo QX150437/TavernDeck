@@ -18,6 +18,7 @@ import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
 
 let charSearchTimer = null;
+let fmHistTimer = null;
 
 function scheduleCharRender() {
   if (charSearchTimer) clearTimeout(charSearchTimer);
@@ -25,6 +26,70 @@ function scheduleCharRender() {
     charSearchTimer = null;
     uiCtx.renderModal();
   }, 120);
+}
+
+function ensureFmHistories(pc) {
+  const msgs = Array.isArray(pc?.draft?.firstMessages) ? pc.draft.firstMessages : [];
+  if (!Array.isArray(pc.fmHistories)) {
+    pc.fmHistories = msgs.map((txt) => ({ stack: [String(txt || '')], index: 0 }));
+    return pc.fmHistories;
+  }
+  while (pc.fmHistories.length < msgs.length) {
+    const val = String(msgs[pc.fmHistories.length] || '');
+    pc.fmHistories.push({ stack: [val], index: 0 });
+  }
+  if (pc.fmHistories.length > msgs.length) {
+    pc.fmHistories.length = msgs.length;
+  }
+  return pc.fmHistories;
+}
+
+function getFmHist(pc, idx) {
+  const arr = ensureFmHistories(pc);
+  if (!arr[idx]) {
+    const val = String(pc?.draft?.firstMessages?.[idx] || '');
+    arr[idx] = { stack: [val], index: 0 };
+  }
+  return arr[idx];
+}
+
+function syncFmHistoryButtonsDom(pc, idx) {
+  const pl = uiCtx.getPreviewLayer();
+  if (!pl || !pc) return;
+  const hist = getFmHist(pc, idx);
+  const canUndo = hist.index > 0;
+  const canRedo = hist.index < hist.stack.length - 1;
+  pl.querySelectorAll(`[data-action='char-fm-undo'][data-idx='${idx}']`).forEach((btn) => { btn.disabled = !canUndo; });
+  pl.querySelectorAll(`[data-action='char-fm-redo'][data-idx='${idx}']`).forEach((btn) => { btn.disabled = !canRedo; });
+}
+
+function pushFmSnapshot(pc, idx, val, force = false) {
+  if (!pc || Number.isNaN(idx) || idx < 0) return;
+  if (fmHistTimer) {
+    clearTimeout(fmHistTimer);
+    fmHistTimer = null;
+  }
+  const next = String(val ?? '');
+  const hist = getFmHist(pc, idx);
+  if (hist.stack[hist.index] === next) {
+    syncFmHistoryButtonsDom(pc, idx);
+    return;
+  }
+  if (!force || hist.index < hist.stack.length - 1) {
+    hist.stack = hist.stack.slice(0, hist.index + 1);
+  }
+  hist.stack.push(next);
+  if (hist.stack.length > 80) hist.stack.shift();
+  hist.index = hist.stack.length - 1;
+  syncFmHistoryButtonsDom(pc, idx);
+}
+
+function scheduleFmSnapshot(pc, idx, val) {
+  if (fmHistTimer) clearTimeout(fmHistTimer);
+  fmHistTimer = setTimeout(() => {
+    fmHistTimer = null;
+    pushFmSnapshot(pc, idx, val, false);
+  }, 300);
 }
 
 async function syncAllCharsAndCatalogs() {
@@ -243,10 +308,12 @@ function renderCharacterListModal(m, modalLayerEl) {
 
 function renderCharDetailPreview(pc, previewLayerEl) {
   const d = pc.draft;
+  ensureFmHistories(pc);
   if (typeof pc.fmFsIdx === 'number' && pc.fmFsIdx >= 0 && Array.isArray(d.firstMessages) && pc.fmFsIdx < d.firstMessages.length) {
     const idx = pc.fmFsIdx;
     const total = d.firstMessages.length;
     const txt = d.firstMessages[idx] || '';
+    const hist = getFmHist(pc, idx);
     previewLayerEl.classList.add('is-open');
     previewLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall td-preview-fullscreen'>
@@ -256,9 +323,11 @@ function renderCharDetailPreview(pc, previewLayerEl) {
         <div class='td-fs-float-bar'>
           <span class='td-src-badge'>${idx === 0 ? '默认' : `备选#${idx}`} · ${idx + 1}/${total}</span>
           <span class='td-src-badge' data-role='char-fm-fs-len'>${txt.length}字</span>
+          <button type='button' class='td-btn xs icon-only' data-action='char-fm-undo' data-idx='${idx}' title='撤销' ${hist.index <= 0 ? 'disabled' : ''}>${ICONS.undo}</button>
+          <button type='button' class='td-btn xs icon-only' data-action='char-fm-redo' data-idx='${idx}' title='重做' ${hist.index >= hist.stack.length - 1 ? 'disabled' : ''}>${ICONS.redo}</button>
           <button type='button' class='td-btn xs' data-action='char-fm-fs-step' data-dir='-1' ${idx <= 0 ? 'disabled' : ''} title='上一条开场白'>‹</button>
           <button type='button' class='td-btn xs' data-action='char-fm-fs-step' data-dir='1' ${idx >= total - 1 ? 'disabled' : ''} title='下一条开场白'>›</button>
-          <button type='button' class='td-btn xs' data-action='char-fm-copy' data-idx='${idx}' title='复制'>${ICONS.copy}</button>
+          <button type='button' class='td-btn xs icon-only' data-action='char-fm-copy' data-idx='${idx}' title='复制'>${ICONS.copy}</button>
           <button type='button' class='td-btn xs primary' data-action='char-fm-fs-exit'>${ICONS.minimize} 退出</button>
         </div>
       </div>`;
@@ -382,14 +451,18 @@ function renderCharDetailPreview(pc, previewLayerEl) {
       </div>`;
   } else if (tab === 'greetings') {
     const msgs = Array.isArray(d.firstMessages) ? d.firstMessages : [];
-    const cardsHtml = msgs.map((txt, idx) => `
+    const cardsHtml = msgs.map((txt, idx) => {
+      const hist = getFmHist(pc, idx);
+      return `
       <div class='td-mgr-row'>
         <div class='td-mgr-row-head is-wrap-head'>
           <div class='td-mgr-row-left' style='align-items:center;gap:5px;'>
             <span class='td-mode-tag ${idx === 0 ? 'ok' : 'multi'}'>${idx === 0 ? '默认开场白' : `备选 #${idx}`}</span>
-            <span class='td-src-badge'>${String(txt || '').length} 字</span>
+            <span class='td-src-badge' data-role='char-fm-len' data-idx='${idx}'>${String(txt || '').length} 字</span>
           </div>
           <div style='display:flex;gap:4px;flex-wrap:wrap;'>
+            <button type='button' class='td-btn xs icon-only' data-action='char-fm-undo' data-idx='${idx}' title='撤销' ${hist.index <= 0 ? 'disabled' : ''}>${ICONS.undo}</button>
+            <button type='button' class='td-btn xs icon-only' data-action='char-fm-redo' data-idx='${idx}' title='重做' ${hist.index >= hist.stack.length - 1 ? 'disabled' : ''}>${ICONS.redo}</button>
             <button type='button' class='td-btn xs icon-only' data-action='char-fm-fullscreen' data-idx='${idx}' title='全屏编辑开场白'>${ICONS.maximize}</button>
             ${idx > 0 ? `<button type='button' class='td-btn xs primary' data-action='char-fm-set-default' data-idx='${idx}' title='设为默认开场白'>设为默认</button>` : ''}
             ${idx > 0 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='-1' title='上移'>↑</button>` : ''}
@@ -399,7 +472,8 @@ function renderCharDetailPreview(pc, previewLayerEl) {
           </div>
         </div>
         <textarea class='td-textarea td-scroll' data-role='char-fm-ta' data-idx='${idx}' style='min-height:110px;height:130px;font-family:inherit;font-size:13px;'>${escapeHtml(txt)}</textarea>
-      </div>`).join('');
+      </div>`;
+    }).join('');
     bodyHtml = `
       <div style='display:flex;justify-content:space-between;align-items:center;gap:6px;'>
         <span class='td-label' style='margin:0;'>开场白列表 (${msgs.length} 条)</span>
@@ -1261,9 +1335,32 @@ export const charactersUiModule = {
         uiCtx.renderPreviewModal();
         return true;
       }
+      if (action === 'char-fm-undo' || action === 'char-fm-redo') {
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        if (Number.isNaN(idx) || idx < 0 || !pc.draft.firstMessages || idx >= pc.draft.firstMessages.length) return true;
+        const ta = previewLayerEl?.querySelector(`textarea[data-role='char-fm-fs-ta'][data-idx='${idx}'], textarea[data-role='char-fm-ta'][data-idx='${idx}']`);
+        if (action === 'char-fm-undo' && ta) {
+          pushFmSnapshot(pc, idx, ta.value, true);
+        }
+        const hist = getFmHist(pc, idx);
+        const nextIndex = action === 'char-fm-undo' ? hist.index - 1 : hist.index + 1;
+        if (nextIndex >= 0 && nextIndex < hist.stack.length) {
+          hist.index = nextIndex;
+          const nextVal = hist.stack[nextIndex];
+          pc.draft.firstMessages[idx] = nextVal;
+          if (ta) ta.value = nextVal;
+          const lenEl = previewLayerEl?.querySelector(`[data-role='char-fm-fs-len'], [data-role='char-fm-len'][data-idx='${idx}']`);
+          if (lenEl) {
+            lenEl.textContent = lenEl.getAttribute('data-role') === 'char-fm-fs-len' ? `${nextVal.length}字` : `${nextVal.length} 字`;
+          }
+          syncFmHistoryButtonsDom(pc, idx);
+        }
+        return true;
+      }
       if (action === 'char-fm-add') {
         syncDetailDraftFromDom(pc, previewLayerEl);
         pc.draft.firstMessages.push('');
+        ensureFmHistories(pc).push({ stack: [''], index: 0 });
         uiCtx.renderPreviewModal();
         return true;
       }
@@ -1272,6 +1369,7 @@ export const charactersUiModule = {
         const idx = Number(actionEl.getAttribute('data-idx'));
         if (pc.draft.firstMessages.length > 1 && idx >= 0 && idx < pc.draft.firstMessages.length) {
           pc.draft.firstMessages.splice(idx, 1);
+          ensureFmHistories(pc).splice(idx, 1);
           uiCtx.renderPreviewModal();
         }
         return true;
@@ -1282,6 +1380,9 @@ export const charactersUiModule = {
         if (idx > 0 && idx < pc.draft.firstMessages.length) {
           const [picked] = pc.draft.firstMessages.splice(idx, 1);
           pc.draft.firstMessages.unshift(picked);
+          const hArr = ensureFmHistories(pc);
+          const [hPicked] = hArr.splice(idx, 1);
+          hArr.unshift(hPicked);
           uiCtx.renderPreviewModal();
           notify('info', '已设为默认开场白（记得点击「保存修改」）');
         }
@@ -1295,6 +1396,8 @@ export const charactersUiModule = {
         const arr = pc.draft.firstMessages;
         if (idx >= 0 && idx < arr.length && target >= 0 && target < arr.length) {
           [arr[idx], arr[target]] = [arr[target], arr[idx]];
+          const hArr = ensureFmHistories(pc);
+          [hArr[idx], hArr[target]] = [hArr[target], hArr[idx]];
           uiCtx.renderPreviewModal();
         }
         return true;
@@ -1303,6 +1406,7 @@ export const charactersUiModule = {
         syncDetailDraftFromDom(pc, previewLayerEl);
         const idx = Number(actionEl.getAttribute('data-idx'));
         if (!Number.isNaN(idx) && idx >= 0 && idx < pc.draft.firstMessages.length) {
+          pushFmSnapshot(pc, idx, pc.draft.firstMessages[idx] || '', true);
           pc.fmFsIdx = idx;
           uiCtx.renderPreviewModal();
         }
@@ -1310,12 +1414,18 @@ export const charactersUiModule = {
       }
       if (action === 'char-fm-fs-exit') {
         syncDetailDraftFromDom(pc, previewLayerEl);
+        if (typeof pc.fmFsIdx === 'number' && pc.fmFsIdx >= 0) {
+          pushFmSnapshot(pc, pc.fmFsIdx, pc.draft.firstMessages[pc.fmFsIdx] || '', true);
+        }
         pc.fmFsIdx = -1;
         uiCtx.renderPreviewModal();
         return true;
       }
       if (action === 'char-fm-fs-step') {
         syncDetailDraftFromDom(pc, previewLayerEl);
+        if (typeof pc.fmFsIdx === 'number' && pc.fmFsIdx >= 0) {
+          pushFmSnapshot(pc, pc.fmFsIdx, pc.draft.firstMessages[pc.fmFsIdx] || '', true);
+        }
         const dir = Number(actionEl.getAttribute('data-dir')) || 0;
         const nextIdx = (typeof pc.fmFsIdx === 'number' ? pc.fmFsIdx : 0) + dir;
         if (nextIdx >= 0 && nextIdx < pc.draft.firstMessages.length) {
@@ -1407,12 +1517,17 @@ export const charactersUiModule = {
       uiCtx.renderPreviewModal();
       return true;
     }
-    if (target.getAttribute('data-role') === 'char-fm-fs-ta' && state.previewCtx?.type === 'charDetail') {
+    if ((target.getAttribute('data-role') === 'char-fm-fs-ta' || target.getAttribute('data-role') === 'char-fm-ta') && state.previewCtx?.type === 'charDetail') {
+      const pc = state.previewCtx;
       const idx = Number(target.getAttribute('data-idx'));
-      if (!Number.isNaN(idx) && state.previewCtx.draft?.firstMessages) {
-        state.previewCtx.draft.firstMessages[idx] = target.value;
-        const lenEl = uiCtx.getPreviewLayer()?.querySelector("[data-role='char-fm-fs-len']");
-        if (lenEl) lenEl.textContent = `${target.value.length}字`;
+      if (!Number.isNaN(idx) && pc.draft?.firstMessages) {
+        pc.draft.firstMessages[idx] = target.value;
+        const isFs = target.getAttribute('data-role') === 'char-fm-fs-ta';
+        const lenEl = uiCtx.getPreviewLayer()?.querySelector(isFs ? "[data-role='char-fm-fs-len']" : `[data-role='char-fm-len'][data-idx='${idx}']`);
+        if (lenEl) lenEl.textContent = isFs ? `${target.value.length}字` : `${target.value.length} 字`;
+        const isLarge = e.inputType === 'insertFromPaste' || e.inputType === 'deleteByCut';
+        if (isLarge) pushFmSnapshot(pc, idx, target.value, true);
+        else scheduleFmSnapshot(pc, idx, target.value);
       }
       return true;
     }

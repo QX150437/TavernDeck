@@ -411,11 +411,38 @@ export async function deleteCharacterChat(avatar, fileName) {
     throw new Error(txt || `HTTP ${res.status}`);
   }
 
+  const removeStaleChatDom = () => {
+    try {
+      const selectors = [
+        '.select_chat_block',
+        '.recentChat',
+        '.welcomeRecent [data-file]',
+        '.welcomeRecent [file_name]',
+        '.welcomeRecent [data-file-name]',
+        '.welcomeRecent [data-chat]',
+      ].join(',');
+      document.querySelectorAll(selectors).forEach((el) => {
+        const rawAttr = el.getAttribute('file_name')
+          || el.getAttribute('data-file')
+          || el.getAttribute('data-file-name')
+          || el.getAttribute('data-chat')
+          || '';
+        const norm = String(rawAttr).trim().replace(/\.jsonl$/i, '');
+        if (!norm || norm !== chatBase) return;
+        const elAvatar = String(el.getAttribute('data-avatar') || el.getAttribute('avatar') || '').trim();
+        if (elAvatar && avatar && elAvatar !== avatar) return;
+        el.remove();
+      });
+    } catch (e) {}
+  };
+
+  removeStaleChatDom();
+
   try {
-    document.querySelectorAll('.select_chat_block').forEach((el) => {
-      const f = String(el.getAttribute('file_name') || '').replace(/\.jsonl$/i, '');
-      if (f && f === chatBase) el.remove();
-    });
+    const ch = Array.isArray(st?.characters) ? st.characters.find((c) => c && c.avatar === avatar) : null;
+    if (ch && String(ch.chat || '').trim().replace(/\.jsonl$/i, '') === chatBase) {
+      ch.chat = '';
+    }
   } catch (e) {}
 
   try {
@@ -435,6 +462,7 @@ export async function deleteCharacterChat(avatar, fileName) {
   }
 
   await refreshHostCharacters().catch((e) => logWarn('删除对话后刷新角色列表失败', e));
+  removeStaleChatDom();
   return { isCurrentChat };
 }
 
