@@ -1,5 +1,9 @@
 # TavernDeck 更新日志
 
+- **v1.8.8** (2026-12-20)
+  - 增强收藏夹 MVU 快照采集：补充 `swipes_data`、酒馆原生 `chat[floor].variables` 读取与向前楼层回溯查找 `stat_data`（与 MVU 查看器一致）。
+  - 在收藏夹预览隔离 `iframe` 中补齐轻量 Lodash `_` 常用方法、`getIframeName`、`errorCatched` 等兼容接口，并增加脚本运行报错轻量回显条与「无 MVU 快照」状态标签，便于直接定位美化脚本异常。
+
 - **v1.8.7** (2026-12-20)
   - 修复收藏夹「渲染预览」中角色卡 MVU 数值未显示及美化内交互按钮无响应的问题：补全 `captureFloorMvuSnapshot` 多源采集兜底，并在隔离 `iframe` 中补齐 `getChatMessages`、`getLastMessageId`、`substitudeMacros`、`triggerSlash`、`toastr`、`SillyTavern.getContext` 等只读兼容接口与 `allow-forms allow-modals` 权限。
   - 聊天笔记分类支持自由管理：新增内联「管理分类」面板，支持新增、重命名（自动同步已有笔记）、删除与恢复默认分类，持久化于全局扩展字段。

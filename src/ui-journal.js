@@ -140,9 +140,8 @@ function escapeJsonForScript(obj) {
     .replace(/\u2029/g, '\\u2029');
 }
 
-function captureFloorMvuSnapshot(floorId) {
-  if (typeof floorId !== 'number' || Number.isNaN(floorId) || floorId < 0) return null;
-  const opt = { type: 'message', message_id: floorId };
+function tryReadSingleFloorVars(id) {
+  const opt = { type: 'message', message_id: id };
   const candidates = [];
   try {
     if (typeof window !== 'undefined' && window.Mvu && typeof window.Mvu.getMvuData === 'function') {
@@ -158,14 +157,54 @@ function captureFloorMvuSnapshot(floorId) {
   } catch (e) {}
   try {
     if (hasTH('getChatMessages')) {
-      const msg = callTH('getChatMessages', floorId)?.[0];
+      const msg = callTH('getChatMessages', id, { include_swipes: true })?.[0];
       if (msg?.data && typeof msg.data === 'object') candidates.push(msg.data);
+      const swIdx = Number(msg?.swipe_id) || 0;
+      const swData = Array.isArray(msg?.swipes_data) ? msg.swipes_data[swIdx] : null;
+      if (swData && typeof swData === 'object') candidates.push(swData);
+    }
+  } catch (e) {}
+  try {
+    const rawChat = getST()?.chat?.[id];
+    if (rawChat && Array.isArray(rawChat.variables)) {
+      const swIdx = Number(rawChat.swipe_id) || 0;
+      const v = rawChat.variables[swIdx] ?? rawChat.variables[0];
+      if (v && typeof v === 'object') candidates.push(v);
+    } else if (rawChat?.variables && typeof rawChat.variables === 'object') {
+      const swIdx = Number(rawChat.swipe_id) || 0;
+      const v = rawChat.variables[swIdx];
+      if (v && typeof v === 'object') candidates.push(v);
     }
   } catch (e) {}
 
-  const best = candidates.find((d) => d && d.stat_data && typeof d.stat_data === 'object')
+  return candidates.find((d) => d && d.stat_data && typeof d.stat_data === 'object')
     || candidates.find((d) => d && Object.keys(d).length > 0)
     || null;
+}
+
+function captureFloorMvuSnapshot(floorId) {
+  if (typeof floorId !== 'number' || Number.isNaN(floorId) || floorId < 0) return null;
+  let best = tryReadSingleFloorVars(floorId);
+  if (!best || !best.stat_data) {
+    for (let id = floorId - 1; id >= 0; id--) {
+      const cand = tryReadSingleFloorVars(id);
+      if (cand && cand.stat_data && typeof cand.stat_data === 'object') {
+        best = cand;
+        break;
+      }
+      if (!best && cand) best = cand;
+    }
+  }
+  if (!best) {
+    try {
+      if (hasTH('getVariables')) {
+        const chatVars = callTH('getVariables', { type: 'chat' });
+        if (chatVars && typeof chatVars === 'object' && Object.keys(chatVars).length > 0) {
+          best = chatVars;
+        }
+      }
+    } catch (e) {}
+  }
   if (!best) return null;
   try {
     return JSON.parse(JSON.stringify(best));
@@ -346,7 +385,7 @@ function buildFavBridgeScript(highlights = []) {
   document.addEventListener('mouseup', function(){ setTimeout(__postSel, 30); });
   document.addEventListener('touchend', function(){ setTimeout(__postSel, 80); });
   window.addEventListener('message', function(ev){
-    if (ev.data && ev.data.source === 'td-fav-preview' && ev.data.type === 'sel') {
+    if (ev.data && ev.data.source === 'td-fav-preview' && (ev.data.type === 'sel' || ev.data.type === 'err')) {
       try { window.parent.postMessage(ev.data, '*'); } catch(e){}
     }
   });
@@ -387,8 +426,71 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
   }
   function __noop(){ return { stop: function(){} }; }
   function __noopAsync(){ return Promise.resolve(); }
+  function __toPath(p){
+    if (Array.isArray(p)) return p;
+    return String(p == null ? '' : p).replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
+  }
+  function __get(obj, path, def){
+    var parts = __toPath(path);
+    var cur = obj;
+    for (var i = 0; i < parts.length; i++) {
+      if (cur == null || typeof cur !== 'object') return def;
+      if (!Object.prototype.hasOwnProperty.call(cur, parts[i])) return def;
+      cur = cur[parts[i]];
+    }
+    return cur === undefined ? def : cur;
+  }
+  function __postErr(msg){
+    try { window.parent.postMessage({ source: 'td-fav-preview', type: 'err', message: String(msg || 'Unknown error').slice(0, 260) }, '*'); } catch(e){}
+  }
+  window.addEventListener('error', function(ev){
+    if (ev && ev.message) __postErr(ev.message);
+  });
+  window.addEventListener('unhandledrejection', function(ev){
+    var r = ev && ev.reason;
+    __postErr(r && r.message ? r.message : String(r || 'Promise rejected'));
+  });
+  if (!window._) {
+    window._ = {
+      get: __get,
+      has: function(obj, path){ return __get(obj, path, undefined) !== undefined; },
+      set: function(obj, path, val){
+        if (!obj || typeof obj !== 'object') return obj;
+        var parts = __toPath(path);
+        var cur = obj;
+        for (var i = 0; i < parts.length - 1; i++) {
+          if (cur[parts[i]] == null || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+          cur = cur[parts[i]];
+        }
+        if (parts.length) cur[parts[parts.length - 1]] = val;
+        return obj;
+      },
+      cloneDeep: __clone,
+      isArray: Array.isArray,
+      isObject: function(v){ return v !== null && (typeof v === 'object' || typeof v === 'function'); },
+      isNil: function(v){ return v == null; },
+      isNumber: function(v){ return typeof v === 'number' && !Number.isNaN(v); },
+      isString: function(v){ return typeof v === 'string'; },
+      isEmpty: function(v){
+        if (v == null) return true;
+        if (Array.isArray(v) || typeof v === 'string') return v.length === 0;
+        if (typeof v === 'object') return Object.keys(v).length === 0;
+        return false;
+      },
+      clamp: function(n, lo, hi){ return Math.min(Math.max(n, lo), hi); },
+      escape: function(s){
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+          return ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[c];
+        });
+      }
+    };
+  }
   window.getCurrentMessageId = function(){ return __TD_FLOOR; };
   window.getLastMessageId = function(){ return __TD_FLOOR; };
+  window.getIframeName = function(){ return 'TH-message--' + __TD_FLOOR + '--0'; };
+  window.getCurrentCharacterName = function(){ return __TD_META.speaker || ''; };
+  window.getCurrentCharacterId = function(){ return __TD_META.speaker || ''; };
+  window.errorCatched = function(fn){ return fn; };
   window.getVariables = __getVars;
   window.getAllVariables = __getAll;
   window.getChatMessages = __getChatMsgs;
@@ -424,6 +526,10 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
     getChatMessages: __getChatMsgs,
     getCurrentMessageId: window.getCurrentMessageId,
     getLastMessageId: window.getLastMessageId,
+    getIframeName: window.getIframeName,
+    getCurrentCharacterName: window.getCurrentCharacterName,
+    getCurrentCharacterId: window.getCurrentCharacterId,
+    errorCatched: window.errorCatched,
     substitudeMacros: window.substitudeMacros,
     triggerSlash: window.triggerSlash,
     eventOn: __noop,
@@ -871,9 +977,19 @@ function onDocScrollHideSel() {
 
 function onPreviewIframeMessage(ev) {
   const data = ev?.data;
-  if (!data || data.source !== 'td-fav-preview' || data.type !== 'sel') return;
+  if (!data || data.source !== 'td-fav-preview') return;
   const pc = state.previewCtx;
   if (!pc || pc.type !== 'favDetail') return;
+  if (data.type === 'err') {
+    const errEl = uiCtx.getPreviewLayer()?.querySelector("[data-role='fav-embed-err']");
+    const msg = String(data.message || '').trim();
+    if (errEl && msg) {
+      errEl.textContent = `美化脚本运行异常：${msg}`;
+      errEl.style.display = 'block';
+    }
+    return;
+  }
+  if (data.type !== 'sel') return;
   const txt = String(data.text || '').trim().slice(0, 500);
   pc.selectedText = txt;
   const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='fav-add-highlight']");
@@ -1223,7 +1339,7 @@ export const journalUiModule = {
               ${fav.charName ? `<span class='td-meta-tag'>${escapeHtml(fav.charName)}</span>` : ''}
               ${typeof fav.floorId === 'number' ? `<span class='td-meta-tag'>楼层 #${fav.floorId}</span>` : ''}
               ${fav.speaker ? `<span class='td-meta-tag'>${escapeHtml(fav.speaker)}</span>` : ''}
-              ${fav.mvuSnapshot ? `<span class='td-meta-tag'>含 MVU 快照</span>` : ''}
+              ${fav.mvuSnapshot ? `<span class='td-meta-tag'>含 MVU 快照</span>` : (fav.kind === 'message' ? `<span class='td-meta-tag'>无 MVU 快照</span>` : '')}
               <span class='td-meta-tag'>${escapeHtml(formatTime(fav.createdAt))}</span>
             </div>
             <div class='td-pv-seg' style='align-self:flex-start;'>
@@ -1231,6 +1347,7 @@ export const journalUiModule = {
               <button type='button' class='td-pv-seg-btn ${viewMode === 'raw' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='raw'>原文${hasExtra ? '(含附加块)' : ''}</button>
             </div>
             ${hlBarHtml}
+            <div class='td-attr-warn-banner' data-role='fav-embed-err' style='display:none;padding:5px 8px;font-size:11.5px;'></div>
             <div style='flex:1;min-height:200px;display:flex;flex-direction:column;'>${bodyViewHtml}</div>
             <details class='td-attr-diff-box' ${pc.editMetaOpen ? 'open' : ''}>
               <summary class='td-attr-diff-head' data-action='fav-detail-toggle-meta'>
