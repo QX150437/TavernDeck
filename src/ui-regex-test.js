@@ -2,6 +2,70 @@ import { escapeHtml, notify, getTH, hasTH, callTH, copyToClipboard } from './uti
 import { state } from './store.js';
 import { ICONS, uiCtx } from './ui-common.js';
 
+let regexTestDebounceTimer = null;
+
+function buildRegexTestResultView(ctx) {
+  const res = runRegexTest({
+    findRegex: ctx.findRegex,
+    replaceString: ctx.replaceString,
+    sampleText: ctx.sampleText,
+    trimStrings: ctx.trimStrings,
+    applyMacros: !!ctx.applyMacros,
+  });
+  const viewTab = ctx.viewTab || 'render';
+  let resultPanelHtml = '';
+  if (!res.ok) {
+    resultPanelHtml = `<div class='td-attr-warn-banner'>正则表达式语法错误：${escapeHtml(res.error)}</div>`;
+  } else if (viewTab === 'text') {
+    resultPanelHtml = `<textarea class='td-textarea td-scroll' id='td-rtest-output' readonly style='flex:1;min-height:170px;'>${escapeHtml(res.outputText)}</textarea>`;
+  } else if (viewTab === 'matches') {
+    resultPanelHtml = res.matches.length === 0
+      ? "<div class='td-group-empty'>测试样本中未匹配到该正则表达式</div>"
+      : `<div class='td-regex-match-list td-scroll'>${res.matches.map((mt, idx) => `
+          <div class='td-mgr-row' style='padding:7px 9px;'>
+            <div class='td-mgr-row-head'>
+              <span class='td-idx-badge'>#${idx + 1}</span>
+              <span class='td-src-badge'>位置 ${mt.offset} · 长度 ${mt.fullMatch.length}</span>
+            </div>
+            <div class='td-code-block' style='max-height:74px;overflow-y:auto;'>匹配: ${escapeHtml(mt.fullMatch)}</div>
+            <div class='td-code-block' style='max-height:74px;overflow-y:auto;border-color:var(--td-accent);'>结果: ${escapeHtml(mt.replaced)}</div>
+          </div>`).join('')}</div>`;
+  } else {
+    resultPanelHtml = `<iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(res.renderedSrcdoc)}"></iframe>`;
+  }
+  const statusBadge = !res.ok
+    ? "<span class='td-mode-tag del'>语法错误</span>"
+    : (res.matchCount > 0
+      ? `<span class='td-mode-tag ok'>匹配 ${res.matchCount} 处</span>`
+      : "<span class='td-mode-tag single'>未匹配 (0 处)</span>");
+  return { res, resultPanelHtml, statusBadge };
+}
+
+function updateRegexTestResultsDom(ctx) {
+  const previewLayerEl = uiCtx.getPreviewLayer();
+  if (!previewLayerEl || state.previewCtx !== ctx || ctx.type !== 'pmRegexTest') return;
+  const { res, resultPanelHtml, statusBadge } = buildRegexTestResultView(ctx);
+  const statusEl = previewLayerEl.querySelector("[data-role='rtest-status-badge']");
+  if (statusEl) statusEl.innerHTML = statusBadge;
+  const matchTab = previewLayerEl.querySelector("[data-action='rtest-set-tab'][data-tab='matches']");
+  if (matchTab) matchTab.textContent = `匹配 (${res.matchCount})`;
+  const box = previewLayerEl.querySelector("[data-role='rtest-result-box']");
+  if (box) box.innerHTML = resultPanelHtml;
+  const isModified = ctx.findRegex !== ctx.origFindRegex || ctx.replaceString !== ctx.origReplaceString;
+  const modTag = previewLayerEl.querySelector("[data-role='rtest-mod-tag']");
+  if (modTag) modTag.style.display = isModified ? '' : 'none';
+  const applyBtn = previewLayerEl.querySelector("[data-action='rtest-apply-back']");
+  if (applyBtn) applyBtn.style.display = (typeof ctx.onApplyBack === 'function' && isModified) ? '' : 'none';
+}
+
+function scheduleRegexTestUpdate(ctx) {
+  if (regexTestDebounceTimer) clearTimeout(regexTestDebounceTimer);
+  regexTestDebounceTimer = setTimeout(() => {
+    regexTestDebounceTimer = null;
+    updateRegexTestResultsDom(ctx);
+  }, 150);
+}
+
 export function formatRegexAttrTags(r) {
   if (!r) return [];
   const tags = [];
@@ -281,42 +345,9 @@ export const regexTestUiModule = {
     const ctx = state.previewCtx;
     if (!ctx || ctx.type !== 'pmRegexTest') return false;
 
-    const res = runRegexTest({
-      findRegex: ctx.findRegex,
-      replaceString: ctx.replaceString,
-      sampleText: ctx.sampleText,
-      trimStrings: ctx.trimStrings,
-      applyMacros: !!ctx.applyMacros,
-    });
+    const { res, resultPanelHtml, statusBadge } = buildRegexTestResultView(ctx);
     const viewTab = ctx.viewTab || 'render';
     const isModified = ctx.findRegex !== ctx.origFindRegex || ctx.replaceString !== ctx.origReplaceString;
-
-    let resultPanelHtml = '';
-    if (!res.ok) {
-      resultPanelHtml = `<div class='td-attr-warn-banner'>正则表达式语法错误：${escapeHtml(res.error)}</div>`;
-    } else if (viewTab === 'text') {
-      resultPanelHtml = `<textarea class='td-textarea td-scroll' id='td-rtest-output' readonly style='flex:1;min-height:170px;'>${escapeHtml(res.outputText)}</textarea>`;
-    } else if (viewTab === 'matches') {
-      resultPanelHtml = res.matches.length === 0
-        ? "<div class='td-group-empty'>测试样本中未匹配到该正则表达式</div>"
-        : `<div class='td-regex-match-list td-scroll'>${res.matches.map((mt, idx) => `
-            <div class='td-mgr-row' style='padding:7px 9px;'>
-              <div class='td-mgr-row-head'>
-                <span class='td-idx-badge'>#${idx + 1}</span>
-                <span class='td-src-badge'>位置 ${mt.offset} · 长度 ${mt.fullMatch.length}</span>
-              </div>
-              <div class='td-code-block' style='max-height:74px;overflow-y:auto;'>匹配: ${escapeHtml(mt.fullMatch)}</div>
-              <div class='td-code-block' style='max-height:74px;overflow-y:auto;border-color:var(--td-accent);'>结果: ${escapeHtml(mt.replaced)}</div>
-            </div>`).join('')}</div>`;
-    } else {
-      resultPanelHtml = `<iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(res.renderedSrcdoc)}"></iframe>`;
-    }
-
-    const statusBadge = !res.ok
-      ? "<span class='td-mode-tag del'>语法错误</span>"
-      : (res.matchCount > 0
-        ? `<span class='td-mode-tag ok'>匹配 ${res.matchCount} 处</span>`
-        : "<span class='td-mode-tag single'>未匹配 (0 处)</span>");
 
     previewLayerEl.classList.add('is-open');
     previewLayerEl.innerHTML = `
@@ -332,7 +363,7 @@ export const regexTestUiModule = {
           <details class='td-attr-diff-box'>
             <summary class='td-attr-diff-head'>
               <span>正则规则预览 / 临时微调</span>
-              ${isModified ? "<span class='td-mode-tag single'>已修改</span>" : ''}
+              <span class='td-mode-tag single' data-role='rtest-mod-tag' style='${isModified ? '' : 'display:none;'}'>已修改</span>
             </summary>
             <div style='padding:8px 10px;display:flex;flex-direction:column;gap:7px;border-top:1px solid var(--td-border);'>
               <div class='td-field'>
@@ -365,7 +396,7 @@ export const regexTestUiModule = {
             <div class='td-ai-sec-row' style='flex-wrap:wrap;'>
               <div style='display:flex;align-items:center;gap:6px;'>
                 <label class='td-label' style='margin:0;'>输出结果</label>
-                ${statusBadge}
+                <span data-role='rtest-status-badge'>${statusBadge}</span>
               </div>
               <div class='td-pv-seg'>
                 <button type='button' class='td-pv-seg-btn ${viewTab === 'render' ? 'active' : ''}' data-action='rtest-set-tab' data-tab='render'>渲染结果</button>
@@ -379,7 +410,7 @@ export const regexTestUiModule = {
           </div>
         </div>
         <div class='td-modal-foot'>
-          ${typeof ctx.onApplyBack === 'function' && isModified ? `<button type='button' class='td-btn warn' data-action='rtest-apply-back'>写回正则修改</button>` : ''}
+          ${typeof ctx.onApplyBack === 'function' ? `<button type='button' class='td-btn warn' data-action='rtest-apply-back' style='${isModified ? '' : 'display:none;'}'>写回正则修改</button>` : ''}
           <button type='button' class='td-btn primary' data-action='close-preview'>${ctx.returnPreviewCtx || ctx.returnPreviewKey ? '返回' : '关闭'}</button>
         </div>
       </div>`;
@@ -461,17 +492,17 @@ export const regexTestUiModule = {
     const id = e.target.id || '';
     if (id === 'td-rtest-find') {
       ctx.findRegex = e.target.value;
-      uiCtx.renderPreviewModal();
+      scheduleRegexTestUpdate(ctx);
       return true;
     }
     if (id === 'td-rtest-replace') {
       ctx.replaceString = e.target.value;
-      uiCtx.renderPreviewModal();
+      scheduleRegexTestUpdate(ctx);
       return true;
     }
     if (id === 'td-rtest-sample') {
       ctx.sampleText = e.target.value;
-      uiCtx.renderPreviewModal();
+      scheduleRegexTestUpdate(ctx);
       return true;
     }
     return false;

@@ -23,6 +23,16 @@ import {
   buildRegexAttrFieldsHtml, readRegexAttrFields, formatRegexAttrTags, openRegexTestPreview,
 } from './ui-regex-test.js';
 
+let presetSearchRenderTimer = null;
+
+function schedulePresetRender(renderFn) {
+  if (presetSearchRenderTimer) clearTimeout(presetSearchRenderTimer);
+  presetSearchRenderTimer = setTimeout(() => {
+    presetSearchRenderTimer = null;
+    renderFn();
+  }, 120);
+}
+
 function syncPresetDetailDirty(m) {
   if (!m || m.type !== 'presetDetail') return false;
   const dataChanged = typeof m.savedSnapshot === 'string' && JSON.stringify(m.data) !== m.savedSnapshot;
@@ -1438,10 +1448,10 @@ export const presetsUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id || '';
-    if (id === 'td-pm-search' && state.modal?.type === 'presetManager') { state.modal.query = target.value; uiCtx.renderModal(); return true; }
-    if (id === 'td-pm-detail-search' && state.modal?.type === 'presetDetail') { state.modal.query = target.value; uiCtx.renderModal(); return true; }
+    if (id === 'td-pm-search' && state.modal?.type === 'presetManager') { state.modal.query = target.value; schedulePresetRender(uiCtx.renderModal); return true; }
+    if (id === 'td-pm-detail-search' && state.modal?.type === 'presetDetail') { state.modal.query = target.value; schedulePresetRender(uiCtx.renderModal); return true; }
     if (id === 'td-pm-jump-idx' && state.modal?.type === 'presetDetail') { state.modal.jumpVal = target.value; return true; }
-    if (id === 'td-pm-diff-search' && state.previewCtx?.type === 'pmDiffCompare') { state.previewCtx.search = target.value; uiCtx.renderPreviewModal(); return true; }
+    if (id === 'td-pm-diff-search' && state.previewCtx?.type === 'pmDiffCompare') { state.previewCtx.search = target.value; schedulePresetRender(uiCtx.renderPreviewModal); return true; }
     return false;
   },
 

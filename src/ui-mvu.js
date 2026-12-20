@@ -4,11 +4,17 @@ import {
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
-import { runAiMvuUpdate } from './ai-preset-edit.js';
+import { runAiMvuUpdate, stopAiGenerationRequest } from './ai-preset-edit.js';
 import {
   renderCollapsibleAiApiBoxHtml, saveSharedAiApiFieldsFromPreview,
-  syncAiPreviewDraftInputs, setAiRunBtnLoading,
+  syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
+
+function getMvuAiRunLabel(ai) {
+  if (!ai?.loading) return '调用 AI 生成更新';
+  const sec = Math.max(0, Math.floor((Date.now() - (ai.startedAt || Date.now())) / 1000));
+  return `停止生成 (${sec}s)`;
+}
 import {
   ICONS, uiCtx, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
@@ -737,10 +743,19 @@ export const mvuUiModule = {
               <textarea class='td-textarea' id='td-mvu-ai-instruction' style='flex:1;min-height:120px;font-family:inherit;' placeholder='例如：刚刚角色花了50金币，好感度+3；或：只补全被截断的背包物品变更...'>${escapeHtml(ai.instruction || '')}</textarea>
             </div>
           </div>
+          ${ai.lastError && !ai.loading ? `
+            <div class='td-ai-error-bar'>
+              <span class='td-ai-error-msg' title='${escapeHtml(ai.lastError.message)}'>上次请求失败：${escapeHtml(ai.lastError.message)}</span>
+              <div class='td-ai-error-btns'>
+                <button type='button' class='td-btn xs danger' data-action='ai-view-error'>查看报错与返回</button>
+                <button type='button' class='td-btn xs' data-action='ai-copy-error'>复制</button>
+                <button type='button' class='td-icon-btn' data-action='ai-clear-error' title='清除错误提示' style='width:22px;height:22px;'>${ICONS.close}</button>
+              </div>
+            </div>` : ''}
           <div class='td-modal-foot'>
             <button class='td-btn' data-action='close-preview'>取消</button>
             ${ai.replyText ? `<button type='button' class='td-btn warn' data-action='mvu-ai-goto-review' ${ai.loading ? 'disabled' : ''}>返回检视</button>` : ''}
-            <button class='td-btn primary' data-action='mvu-ai-run' ${ai.loading ? 'disabled' : ''}>${ai.loading ? 'AI 处理中，请稍候...' : '调用 AI 生成更新'}</button>
+            <button class='td-btn ${ai.loading ? 'danger' : 'primary'}' data-action='mvu-ai-run' title='${ai.loading ? '点击手动终止本次 AI 请求' : ''}'>${escapeHtml(getMvuAiRunLabel(ai))}</button>
           </div>
         </div>`;
       uiCtx.syncOverlayBounds();
@@ -1069,7 +1084,19 @@ export const mvuUiModule = {
     }
     if (action === 'mvu-ai-run' && state.previewCtx?.type === 'mvuAiUpdate' && state.modal?.type === 'mvuViewer') {
       const ai = state.previewCtx;
-      if (ai.loading) return true;
+      if (ai.loading) {
+        if (Date.now() - (ai.startedAt || 0) < 350) return true;
+        ai._cancelled = true;
+        ai.loading = false;
+        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+        try { ai._abortController?.abort(); } catch (err) {}
+        if (ai._generationId) stopAiGenerationRequest(ai._generationId);
+        ai._abortController = null;
+        ai._generationId = '';
+        uiCtx.renderPreviewModal();
+        notify('info', '已手动终止 MVU AI 更新请求');
+        return true;
+      }
       const cfg = saveSharedAiApiFieldsFromPreview(previewLayerEl);
       ai.msgCount = Number(previewLayerEl?.querySelector('#td-mvu-ai-msgcount')?.value) || 2;
       const floorInput = Number(previewLayerEl?.querySelector('#td-mvu-ai-floor')?.value);
@@ -1099,8 +1126,22 @@ export const mvuUiModule = {
         ? ai.allRuleCandidates.filter((r) => ai.selectedRuleKeys.has(r.key))
         : [];
 
+      ai.lastError = null;
+      ai._cancelled = false;
       ai.loading = true;
-      setAiRunBtnLoading(previewLayerEl, true, "[data-action='mvu-ai-run']", '调用 AI 生成更新');
+      ai.startedAt = Date.now();
+      ai._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      ai._generationId = `td_mvu_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      if (ai._timerId) clearInterval(ai._timerId);
+      ai._timerId = setInterval(() => {
+        if (!ai.loading) { clearInterval(ai._timerId); ai._timerId = null; return; }
+        if (state.panelOpen && state.previewCtx === ai) {
+          const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='mvu-ai-run']");
+          if (btn) btn.textContent = getMvuAiRunLabel(ai);
+        }
+      }, 1000);
+      uiCtx.renderPreviewModal();
+
       runAiMvuUpdate({
         currentStatData: ai._baseData.stat_data ?? ai._baseData,
         messages,
@@ -1108,8 +1149,15 @@ export const mvuUiModule = {
         ruleEntries: chosenRules,
         instruction: ai.instruction,
         apiCfg: cfg,
+        generationId: ai._generationId,
+        signal: ai._abortController?.signal,
       }).then(async ({ rawReply }) => {
+        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+        if (ai._cancelled) return;
         ai.loading = false;
+        ai._abortController = null;
+        ai._generationId = '';
+        ai.lastError = null;
         ai.replyText = rawReply;
         ai.replyHistory = [rawReply];
         ai.replyHistoryIdx = 0;
@@ -1121,12 +1169,26 @@ export const mvuUiModule = {
         } catch (err) {
           ai.previewData = null; ai.diffLines = null; ai.parseError = err.message || String(err);
         }
-        uiCtx.renderPreviewModal();
+        if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
       }).catch((err) => {
+        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
         ai.loading = false;
-        setAiRunBtnLoading(previewLayerEl, false, "[data-action='mvu-ai-run']", '调用 AI 生成更新');
+        ai._abortController = null;
+        ai._generationId = '';
+        if (ai._cancelled || err?.isAiAborted) {
+          if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
+          return;
+        }
+        const d = new Date();
+        const pad = (n) => (n < 10 ? `0${n}` : String(n));
+        ai.lastError = {
+          message: err?.message || String(err),
+          rawReply: typeof err?.rawReply === 'string' ? err.rawReply : '',
+          time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
+        };
+        if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
         logError('AI 更新 MVU 失败', err);
-        notify('error', err.message || String(err));
+        notify('error', ai.lastError.message);
       });
       return true;
     }

@@ -1,6 +1,6 @@
 import { callTH, hasTH, notify, genId, findBestMatchingName, computeLineDiff, logWarn } from './utils.js';
 import { createAutoBackupSnapshot } from './snapshot.js';
-import { PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS } from './preset-manager.js';
+import { PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS, getPresetRegexes } from './preset-manager.js';
 
 export { computeLineDiff };
 export const findBestMatchingOldPreset = findBestMatchingName;
@@ -146,19 +146,59 @@ function promptSignature(p) {
   });
 }
 
+function promptListHasChanges(listA, listB) {
+  const pA = Array.isArray(listA) ? listA : [];
+  const pB = Array.isArray(listB) ? listB : [];
+  if (pA.length !== pB.length) return true;
+  for (let i = 0; i < pA.length; i++) {
+    if (pA[i]?.id !== pB[i]?.id || promptSignature(pA[i]) !== promptSignature(pB[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function settingsHasChanges(sA, sB) {
+  const a = sA && typeof sA === 'object' ? sA : {};
+  const b = sB && typeof sB === 'object' ? sB : {};
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const k of keys) {
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return true;
+  }
+  return false;
+}
+
+function regexSignature(r) {
+  if (!r) return '';
+  return JSON.stringify({
+    id: r.id || '',
+    script_name: r.script_name || '',
+    enabled: !!r.enabled,
+    find_regex: r.find_regex || '',
+    replace_string: r.replace_string || '',
+    trim_strings: Array.isArray(r.trim_strings) ? r.trim_strings : [],
+    source: r.source || null,
+    destination: r.destination || null,
+    run_on_edit: !!r.run_on_edit,
+    min_depth: r.min_depth ?? null,
+    max_depth: r.max_depth ?? null,
+  });
+}
+
 export function hasUnsavedPresetChanges(presetName) {
   if (!presetName || presetName === 'in_use' || !hasTH('getPreset')) return false;
   try {
     const inUse = callTH('getPreset', 'in_use');
     const saved = callTH('getPreset', presetName);
     if (!inUse || !saved) return false;
-    const pA = Array.isArray(inUse.prompts) ? inUse.prompts : [];
-    const pB = Array.isArray(saved.prompts) ? saved.prompts : [];
-    if (pA.length !== pB.length) return true;
-    for (let i = 0; i < pA.length; i++) {
-      if (pA[i].id !== pB[i].id || promptSignature(pA[i]) !== promptSignature(pB[i])) {
-        return true;
-      }
+    if (promptListHasChanges(inUse.prompts, saved.prompts)) return true;
+    if (promptListHasChanges(inUse.prompts_unused, saved.prompts_unused)) return true;
+    if (settingsHasChanges(inUse.settings, saved.settings)) return true;
+    const rA = getPresetRegexes('in_use', inUse);
+    const rB = getPresetRegexes(presetName, saved);
+    if (rA.length !== rB.length) return true;
+    for (let i = 0; i < rA.length; i++) {
+      if (regexSignature(rA[i]) !== regexSignature(rB[i])) return true;
     }
     return false;
   } catch (e) {

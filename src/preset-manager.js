@@ -107,6 +107,24 @@ export async function renameSavedPresetSafe(oldName, newName) {
   }
   syncSchemeSourcesFromBindings(state.store);
   (state.store.schemes || []).forEach((s) => renamePresetRefsInGroups(s.groups, oldName, clean));
+  (state.store.snapshots || []).forEach((snap) => {
+    if (!snap || (snap.kind || 'preset') !== 'preset') return;
+    if (snap.targetName === oldName || snap.presetName === oldName) {
+      snap.targetName = clean;
+      snap.presetName = clean;
+    }
+  });
+  const ext = state.store.extensions;
+  if (ext && typeof ext === 'object') {
+    if (ext.aiEditDrafts && Object.prototype.hasOwnProperty.call(ext.aiEditDrafts, `preset::${oldName}`)) {
+      ext.aiEditDrafts[`preset::${clean}`] = ext.aiEditDrafts[`preset::${oldName}`];
+      delete ext.aiEditDrafts[`preset::${oldName}`];
+    }
+    if (ext.ignoredPresetVars && Object.prototype.hasOwnProperty.call(ext.ignoredPresetVars, oldName)) {
+      ext.ignoredPresetVars[clean] = ext.ignoredPresetVars[oldName];
+      delete ext.ignoredPresetVars[oldName];
+    }
+  }
   saveStore(state.store);
   notify('success', `已将预设重命名为「${clean}」`);
 }

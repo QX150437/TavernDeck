@@ -1,5 +1,11 @@
 # TavernDeck 更新日志
 
+- **v1.7.9** (2026-12-20)
+  - 完善 `hasUnsavedPresetChanges`，补齐对 `prompts_unused`（未添加池）、`settings`（生成参数）以及预设正则的未保存变动检测。
+  - 补全重命名预设/世界书时的关联数据迁移（快照目标名、AI 编辑草稿、变量忽略列表及临时加载世界书索引），并在世界书重命名 `rebind` 异常时自动回滚新建副本避免重复。
+  - 优化输入性能：正则实时测试（`ui-regex-test.js`）改为 150ms 防抖并仅局部刷新结果区，避免闪烁卡顿；预设、世界书与 AI 编辑搜索框统一增加 120ms 防抖。
+  - 对齐 MVU AI 更新（`mvuAiUpdate`）交互体验：补齐请求读秒、手动终止（`AbortController` + `stopGenerationById`）与底部报错详情栏（复用 `aiErrorDetail`）。
+
 - **v1.7.8** (2026-12-20)
   - 修复预设/世界书 AI 编辑草稿恢复时遗漏 `persona::` 参考条目的问题，并将 `src/ui-ai-assistant.js` 中部的 `import` 语句统一移至文件顶部。
   - 完善 `copyToClipboard` 的异常处理，在 `TavernHelper.builtin.copyText` 或 `navigator.clipboard.writeText` 报错时自动降级回退。

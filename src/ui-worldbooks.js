@@ -24,6 +24,16 @@ import {
 } from './edit-draft.js';
 import { createAiEditPreviewCtx } from './ui-ai-assistant.js';
 
+let wbSearchRenderTimer = null;
+
+function scheduleWbRender(renderFn) {
+  if (wbSearchRenderTimer) clearTimeout(wbSearchRenderTimer);
+  wbSearchRenderTimer = setTimeout(() => {
+    wbSearchRenderTimer = null;
+    renderFn();
+  }, 120);
+}
+
 function serializeWbEntries(entries) {
   return JSON.stringify(serializeRegExpDeep(entries || []));
 }
@@ -953,12 +963,12 @@ export const worldbooksUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id || '';
-    if (id === 'td-wbm-search' && state.modal?.type === 'worldbookManager') { state.modal.query = target.value; uiCtx.renderModal(); return true; }
-    if (id === 'td-wbd-search' && state.modal?.type === 'worldbookDetail') { state.modal.query = target.value; uiCtx.renderModal(); return true; }
+    if (id === 'td-wbm-search' && state.modal?.type === 'worldbookManager') { state.modal.query = target.value; scheduleWbRender(uiCtx.renderModal); return true; }
+    if (id === 'td-wbd-search' && state.modal?.type === 'worldbookDetail') { state.modal.query = target.value; scheduleWbRender(uiCtx.renderModal); return true; }
     if (id === 'td-wbd-jump-idx' && state.modal?.type === 'worldbookDetail') { state.modal.jumpVal = target.value; return true; }
     if (state.previewCtx?.type === 'wbBatchReplace') {
-      if (id === 'td-wbr-find') { state.previewCtx.findText = target.value; uiCtx.renderPreviewModal(); return true; }
-      if (id === 'td-wbr-replace') { state.previewCtx.replaceText = target.value; uiCtx.renderPreviewModal(); return true; }
+      if (id === 'td-wbr-find') { state.previewCtx.findText = target.value; scheduleWbRender(uiCtx.renderPreviewModal); return true; }
+      if (id === 'td-wbr-replace') { state.previewCtx.replaceText = target.value; scheduleWbRender(uiCtx.renderPreviewModal); return true; }
     }
     return false;
   },
