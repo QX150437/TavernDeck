@@ -642,7 +642,7 @@ export const settingsUiModule = {
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'><div><div class='td-setting-title'>启用控制台顶部拖拽移动</div><div class='td-setting-desc'>开启后可通过按住控制台顶部标题栏拖动窗口位置（默认关闭，防止移动端滑动误触）</div></div><button type='button' class='td-switch ${enablePanelDrag ? 'on' : ''}' data-action='toggle-panel-drag'></button></div>
-              <div class='td-setting-row'><div><div class='td-setting-title'>启用拖拽排序与嵌套</div><div class='td-setting-desc'>开启后显示左侧拖拽手柄，可拖动调序、跨组及嵌套子分组</div></div><button type='button' class='td-switch ${enableDrag ? 'on' : ''}' data-action='toggle-drag-sort'></button></div>
+              <div class='td-setting-row'><div><div class='td-setting-title'>启用拖拽排序与嵌套</div><div class='td-setting-desc'>开启后显示左侧拖拽手柄，可拖动调序、跨组、嵌套子分组及调整工具箱分区模块</div></div><button type='button' class='td-switch ${enableDrag ? 'on' : ''}' data-action='toggle-drag-sort'></button></div>
 
               <div class='td-size-box'>
                 <div class='td-size-box-head'>

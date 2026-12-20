@@ -239,6 +239,44 @@ export function clearAllMergeDrafts() {
   persistMergeDrafts();
 }
 
+export const DEFAULT_TOOLS_LAYOUT = {
+  common: ['presetManager', 'worldbookManager', 'personaManager', 'mvuViewer'],
+  tools: ['snapshots', 'presetMerge', 'wbMerge'],
+  system: ['storageManager', 'logs'],
+};
+
+const TOOLS_ZONE_KEYS = ['common', 'tools', 'system'];
+
+export function normalizeToolsLayout(raw) {
+  const knownIds = new Set();
+  TOOLS_ZONE_KEYS.forEach((zone) => {
+    DEFAULT_TOOLS_LAYOUT[zone].forEach((id) => knownIds.add(id));
+  });
+
+  const out = { common: [], tools: [], system: [] };
+  const seen = new Set();
+  if (raw && typeof raw === 'object') {
+    TOOLS_ZONE_KEYS.forEach((zone) => {
+      const list = Array.isArray(raw[zone]) ? raw[zone] : [];
+      list.forEach((id) => {
+        if (typeof id === 'string' && knownIds.has(id) && !seen.has(id)) {
+          out[zone].push(id);
+          seen.add(id);
+        }
+      });
+    });
+  }
+  TOOLS_ZONE_KEYS.forEach((zone) => {
+    DEFAULT_TOOLS_LAYOUT[zone].forEach((id) => {
+      if (!seen.has(id)) {
+        out[zone].push(id);
+        seen.add(id);
+      }
+    });
+  });
+  return out;
+}
+
 export function createDefaultStore() {
   const defId = genId();
   return {
@@ -267,6 +305,7 @@ export function createDefaultStore() {
       enableDragSort: false,
       showControlBar: false,
       showToolsDrawer: false,
+      toolsLayout: normalizeToolsLayout(DEFAULT_TOOLS_LAYOUT),
       collapseGroupActions: true,
       collapsedGroupItems: {
         quickToggle: false,
@@ -380,6 +419,7 @@ export function loadStore() {
     }
     if (!settings.tdToastTheme) settings.tdToastTheme = 'panel';
     settings.tdSilentToast = !!settings.tdSilentToast;
+    settings.toolsLayout = normalizeToolsLayout(raw.settings?.toolsLayout);
     settings.collapsedGroupItems = Object.assign(
       {},
       def.settings.collapsedGroupItems,
@@ -793,6 +833,50 @@ export function performDrop(op) {
     return true;
   }
   return false;
+}
+
+export function performToolDrop(op) {
+  const dt = op && op.dropTarget;
+  const toolId = op && op.toolId;
+  if (!dt || !toolId || !TOOLS_ZONE_KEYS.includes(dt.zone)) return false;
+
+  const layout = normalizeToolsLayout(state.store.settings?.toolsLayout);
+  let removed = false;
+  let srcZone = '';
+  let srcIdx = -1;
+  TOOLS_ZONE_KEYS.forEach((z) => {
+    const idx = layout[z].indexOf(toolId);
+    if (idx >= 0) {
+      srcZone = z;
+      srcIdx = idx;
+      layout[z].splice(idx, 1);
+      removed = true;
+    }
+  });
+  if (!removed) return false;
+
+  const targetList = layout[dt.zone];
+  if (dt.kind === 'tool-zone') {
+    if (srcZone === dt.zone && srcIdx === targetList.length) {
+      targetList.push(toolId);
+      return false;
+    }
+    targetList.push(toolId);
+  } else if (dt.kind === 'tool') {
+    let tIdx = targetList.indexOf(dt.targetToolId);
+    if (tIdx < 0) targetList.push(toolId);
+    else {
+      if (dt.pos === 'after') tIdx++;
+      targetList.splice(tIdx, 0, toolId);
+    }
+  } else {
+    layout[srcZone].splice(srcIdx, 0, toolId);
+    return false;
+  }
+
+  state.store.settings.toolsLayout = layout;
+  saveStore(state.store);
+  return true;
 }
 
 async function hydrateSnapshotsForExport(snaps) {
