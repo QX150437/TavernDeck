@@ -11,6 +11,7 @@ import {
   deleteAiInstructionTemplate, clearAiInstructionTemplates,
   deleteQuickTemplate, clearQuickTemplates,
   clearIgnoredPresetVarsItem, clearAllIgnoredPresetVars,
+  clearAllFavorites, clearAllNotes,
   isBackendStorageAvailable,
   migrateLocalSnapshotsToBackend,
   getLocalStorageEntriesDiagnostics, getLocalStorageItemPreview, deleteLocalStorageKey, cleanSafeLocalStorageKeys,
@@ -303,6 +304,20 @@ export const toolsUiModule = {
                   </summary>
                   <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendLogRowsHtml}</div>
                 </details>
+                <div class='td-storage-row'>
+                  <div class='td-storage-info'>
+                    <div class='td-storage-title'>收藏夹 (${bk.favoritesMeta ? `${bk.favoritesMeta.count} 条 · ${bk.favoritesMeta.folderCount} 文件夹` : '暂无'})</div>
+                    <div class='td-storage-sub'>${escapeHtml(bk.favoritesMeta?.fileName || 'taverndeck_favorites.json')}${bk.favoritesMeta?.bytes ? ` · ${formatByteSize(bk.favoritesMeta.bytes)}` : ''}</div>
+                  </div>
+                  ${bk.favoritesMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-favorites'>清空</button>` : ''}
+                </div>
+                <div class='td-storage-row'>
+                  <div class='td-storage-info'>
+                    <div class='td-storage-title'>聊天笔记 (${bk.notesMeta ? `${bk.notesMeta.count} 条 · ${bk.notesMeta.folderCount} 文件夹` : '暂无'})</div>
+                    <div class='td-storage-sub'>${escapeHtml(bk.notesMeta?.fileName || 'taverndeck_notes.json')}${bk.notesMeta?.bytes ? ` · ${formatByteSize(bk.notesMeta.bytes)}` : ''}</div>
+                  </div>
+                  ${bk.notesMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-notes'>清空</button>` : ''}
+                </div>
               </div>
               </div>
             </details>
@@ -1309,6 +1324,34 @@ export const toolsUiModule = {
           const cnt = clearAllIgnoredPresetVars();
           uiCtx.renderModal();
           notify('info', `已清空 ${cnt} 个预设的变量忽略记录`);
+        },
+      });
+      return true;
+    }
+    if (action === 'storage-clear-favorites') {
+      openConfirm({
+        title: '清空收藏夹确认',
+        message: '确定要删除酒馆后端保存的全部收藏内容与文件夹吗？此操作不可撤销。',
+        confirmText: '确认清空',
+        onConfirm: () => {
+          clearAllFavorites().then((cnt) => {
+            uiCtx.renderModal();
+            notify('info', `已清空 ${cnt} 条收藏记录`);
+          }).catch((err) => { logError('清空收藏夹失败', err); notify('error', err.message || String(err)); });
+        },
+      });
+      return true;
+    }
+    if (action === 'storage-clear-notes') {
+      openConfirm({
+        title: '清空聊天笔记确认',
+        message: '确定要删除酒馆后端保存的全部聊天笔记、文件夹与分类吗？此操作不可撤销。',
+        confirmText: '确认清空',
+        onConfirm: () => {
+          clearAllNotes().then((cnt) => {
+            uiCtx.renderModal();
+            notify('info', `已清空 ${cnt} 条聊天笔记`);
+          }).catch((err) => { logError('清空聊天笔记失败', err); notify('error', err.message || String(err)); });
         },
       });
       return true;

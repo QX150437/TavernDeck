@@ -6,7 +6,7 @@ import {
 import { setDevUiContext, recordOpStep } from './dev-tools.js';
 import {
   state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, getSchemeSources, findGroupNode,
-  flushBackendLogQueue,
+  normalizeToolsLayout, flushBackendLogQueue,
 } from './store.js';
 import { refreshAllCatalogs, resolveGroupItemStatus } from './catalog.js';
 import { syncTopBarButton } from './native-ui.js';
@@ -51,6 +51,8 @@ import { mvuUiModule } from './ui-mvu.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
 import { toolsUiModule } from './ui-tools.js';
 import { helpUiModule, renderHelpModal } from './ui-help.js';
+import { favoritesUiModule, initSelectionQuickBar, destroySelectionQuickBar } from './ui-favorites.js';
+import { notesUiModule } from './ui-notes.js';
 
 const UI_MODULES = [
   helpUiModule,
@@ -65,6 +67,8 @@ const UI_MODULES = [
   personasUiModule,
   aiAssistantUiModule,
   mvuUiModule,
+  favoritesUiModule,
+  notesUiModule,
   settingsUiModule,
   toolsUiModule,
 ];
@@ -277,6 +281,64 @@ function updateGroupItemsDom(groupId) {
   updateStickyGroupHeaders();
 }
 
+const TOOLS_ZONES = [
+  { id: 'common', label: '常用功能' },
+  { id: 'tools', label: '编辑与版本' },
+  { id: 'system', label: '系统与维护' },
+];
+
+function buildToolsDrawerHtml(snapCount, inCharChat) {
+  const dragEnabled = !!state.store.settings.enableDragSort;
+  const layout = normalizeToolsLayout(state.store.settings.toolsLayout);
+  const defs = {
+    presetManager: { action: 'open-preset-manager', icon: ICONS.layers, label: '预设管理' },
+    worldbookManager: { action: 'open-worldbook-manager', icon: ICONS.layers, label: '世界书管理' },
+    personaManager: { action: 'open-persona-manager', icon: ICONS.user, label: 'User 人设' },
+    mvuViewer: { action: 'open-mvu-viewer', icon: ICONS.eye, label: 'MVU 变量查看', visible: inCharChat },
+    favorites: { action: 'open-favorites', icon: ICONS.bookmark, label: '收藏夹' },
+    notes: { action: 'open-notes', icon: ICONS.note, label: '聊天笔记' },
+    snapshots: { action: 'open-snapshots', icon: ICONS.camera, label: '快照中心', badge: snapCount > 0 ? ` (${snapCount})` : '' },
+    presetMerge: { action: 'open-preset-merge', icon: ICONS.gitMerge, label: '预设对比缝合' },
+    wbMerge: { action: 'open-wb-merge', icon: ICONS.gitMerge, label: '世界书对比缝合' },
+    storageManager: { action: 'open-storage-manager', icon: ICONS.database, label: '存储空间' },
+    logs: { action: 'open-logs', icon: ICONS.code, label: '运行日志' },
+  };
+
+  const hintHtml = dragEnabled
+    ? "<div class='td-tools-drag-hint'>拖拽模式已开启：按住左侧手柄可排序或跨区移动</div>"
+    : '';
+
+  const sectionsHtml = TOOLS_ZONES.map((zone) => {
+    const visibleIds = (layout[zone.id] || []).filter((id) => defs[id] && defs[id].visible !== false);
+    if (visibleIds.length === 0 && !dragEnabled) return '';
+    const contentHtml = visibleIds.length > 0
+      ? visibleIds.map((id, idx) => {
+          const d = defs[id];
+          const isFull = visibleIds.length % 2 === 1 && idx === visibleIds.length - 1;
+          const gripHtml = dragEnabled
+            ? `<span class='td-drag-grip td-tool-grip' data-drag-type='tool' data-tool-id='${escapeHtml(id)}' data-source-zone='${escapeHtml(zone.id)}' data-drag-label='${escapeHtml(d.label)}' title='按住拖拽排序或跨区移动'>${ICONS.gripDots}</span>`
+            : '';
+          return `
+            <div class='td-tool-item ${dragEnabled ? 'is-draggable' : ''} ${isFull ? 'is-full' : ''}' data-tool-id='${escapeHtml(id)}' data-tools-zone='${escapeHtml(zone.id)}'>
+              ${gripHtml}
+              <button class='td-btn td-tool-btn' data-action='${escapeHtml(d.action)}'>${d.icon} <span>${escapeHtml(d.label)}${escapeHtml(d.badge || '')}</span></button>
+            </div>`;
+        }).join('')
+      : `<div class='td-tools-empty-zone' data-tools-zone='${escapeHtml(zone.id)}'>拖至此处放入「${escapeHtml(zone.label)}」</div>`;
+
+    return `
+      <div class='td-tools-sec' data-tools-zone='${escapeHtml(zone.id)}'>
+        <div class='td-tools-sec-head'>
+          <span>${escapeHtml(zone.label)}</span>
+          <span class='td-tools-sec-count'>${visibleIds.length}</span>
+        </div>
+        <div class='td-drawer-grid td-tools-sec-grid' data-tools-zone='${escapeHtml(zone.id)}'>${contentHtml}</div>
+      </div>`;
+  }).join('');
+
+  return `${hintHtml}<div class='td-tools-sections'>${sectionsHtml}</div>`;
+}
+
 function buildGroupListHtml() {
   const activeScheme = getActiveScheme();
   if (activeScheme.groups.length === 0) {
@@ -352,17 +414,7 @@ export function renderMain() {
       </div>
     </div>
     <div class='td-control-drawer ${showTools ? 'is-open' : ''}' id='td-tools-drawer'>
-      <div class='td-drawer-grid'>
-        <button class='td-btn' data-action='open-preset-manager'>${ICONS.layers} 预设管理</button>
-        <button class='td-btn' data-action='open-worldbook-manager'>${ICONS.layers} 世界书管理</button>
-        <button class='td-btn' data-action='open-preset-merge'>${ICONS.gitMerge} 预设对比缝合</button>
-        <button class='td-btn' data-action='open-wb-merge'>${ICONS.gitMerge} 世界书对比缝合</button>
-        <button class='td-btn' data-action='open-snapshots'>${ICONS.camera} 快照中心${snapCount > 0 ? ` (${snapCount})` : ''}</button>
-        <button class='td-btn' data-action='open-logs'>${ICONS.code} 运行日志</button>
-        <button class='td-btn' data-action='open-persona-manager'>${ICONS.user} User 人设</button>
-        ${inCharChat ? `<button class='td-btn' data-action='open-mvu-viewer'>${ICONS.eye} MVU 变量查看</button>` : ''}
-        <button class='td-btn ${inCharChat ? 'full' : ''}' data-action='open-storage-manager'>${ICONS.database} 存储空间</button>
-      </div>
+      ${buildToolsDrawerHtml(snapCount, inCharChat)}
     </div>
     <div class='td-control-drawer ${showCtrl ? 'is-open' : ''}' id='td-scheme-drawer'>
       <div class='td-bar-row'>
@@ -480,6 +532,8 @@ function describeCurrentUiLocation() {
       worldbookManager: '世界书管理',
       worldbookDetail: `世界书条目(${m.bookName || ''})`,
       personaManager: 'User人设管理',
+      favorites: '收藏夹',
+      notes: '聊天笔记',
       snapshots: '快照中心',
       snapshotRename: '重命名快照',
       presetMergeSelect: '预设缝合选择',
@@ -994,6 +1048,23 @@ function handleRootKeydown(e) {
       return;
     }
 
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tag = e.target?.tagName || '';
+      if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && getTopActiveLayer() === previewLayerEl) {
+        const pcType = state.previewCtx?.type;
+        if (pcType === 'favDetail' || pcType === 'noteDetail') {
+          const dir = e.key === 'ArrowLeft' ? '-1' : '1';
+          const act = pcType === 'favDetail' ? 'fav-detail-step' : 'note-detail-step';
+          const btn = previewLayerEl.querySelector(`[data-action='${act}'][data-dir='${dir}']`);
+          if (btn && !btn.disabled) {
+            e.preventDefault();
+            btn.click();
+            return;
+          }
+        }
+      }
+    }
+
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = String(e.key || '').toLowerCase();
       if (k === 'f') {
@@ -1050,6 +1121,19 @@ function handleRootKeydown(e) {
     else if (e.target.id === 'td-panel-width-input' || e.target.id === 'td-panel-height-input') {
       modalLayerEl.querySelector("[data-action='apply-panel-size']")?.click();
     }
+    else if (e.target.id === 'td-note-cat-new-input') {
+      modalLayerEl.querySelector("[data-action='note-cat-add']")?.click();
+    }
+    else if (e.target.id === 'td-note-folder-new-input') {
+      modalLayerEl.querySelector("[data-action='note-folder-add']")?.click();
+    }
+    else if (e.target.id === 'td-fav-folder-new-input') {
+      modalLayerEl.querySelector("[data-action='fav-folder-add']")?.click();
+    }
+  }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {
+    e.preventDefault();
+    modalLayerEl?.querySelector("[data-action='note-quick-save']")?.click();
   }
 }
 
@@ -1131,6 +1215,7 @@ export function mountUI() {
   });
 
   bindDragListeners();
+  initSelectionQuickBar();
   rootEl.addEventListener('click', handleRootClickCapture, true);
   rootEl.addEventListener('click', handleRootClick);
   rootEl.addEventListener('input', handleRootInput);
@@ -1144,6 +1229,7 @@ export function mountUI() {
 
 export function cleanupDOM() {
   unbindDragListeners();
+  destroySelectionQuickBar();
   if (editHistory.timer) clearTimeout(editHistory.timer);
   if (state.previewCtx?.type === 'mvuAiUpdate') {
     const ai = state.previewCtx;

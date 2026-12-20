@@ -29,6 +29,9 @@ import {
   getBackendLogDayDetail,
   deleteBackendLogDay,
   clearAllBackendLogDays,
+  readBackendJsonFile,
+  writeBackendJsonFile,
+  deleteBackendJsonFile,
 } from './storage-backend.js';
 import {
   MERGE_DRAFTS_STORAGE_KEY,
@@ -62,6 +65,9 @@ export {
   getBackendLogDayDetail,
   deleteBackendLogDay,
   clearAllBackendLogDays,
+  readBackendJsonFile,
+  writeBackendJsonFile,
+  deleteBackendJsonFile,
   getLocalStorageEntriesDiagnostics,
   getLocalStorageItemPreview,
   loadLsTrashFromBackendIfNeeded,
@@ -239,6 +245,44 @@ export function clearAllMergeDrafts() {
   persistMergeDrafts();
 }
 
+export const DEFAULT_TOOLS_LAYOUT = {
+  common: ['presetManager', 'worldbookManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
+  tools: ['snapshots', 'presetMerge', 'wbMerge'],
+  system: ['storageManager', 'logs'],
+};
+
+const TOOLS_ZONE_KEYS = ['common', 'tools', 'system'];
+
+export function normalizeToolsLayout(raw) {
+  const knownIds = new Set();
+  TOOLS_ZONE_KEYS.forEach((zone) => {
+    DEFAULT_TOOLS_LAYOUT[zone].forEach((id) => knownIds.add(id));
+  });
+
+  const out = { common: [], tools: [], system: [] };
+  const seen = new Set();
+  if (raw && typeof raw === 'object') {
+    TOOLS_ZONE_KEYS.forEach((zone) => {
+      const list = Array.isArray(raw[zone]) ? raw[zone] : [];
+      list.forEach((id) => {
+        if (typeof id === 'string' && knownIds.has(id) && !seen.has(id)) {
+          out[zone].push(id);
+          seen.add(id);
+        }
+      });
+    });
+  }
+  TOOLS_ZONE_KEYS.forEach((zone) => {
+    DEFAULT_TOOLS_LAYOUT[zone].forEach((id) => {
+      if (!seen.has(id)) {
+        out[zone].push(id);
+        seen.add(id);
+      }
+    });
+  });
+  return out;
+}
+
 export function createDefaultStore() {
   const defId = genId();
   return {
@@ -254,6 +298,8 @@ export function createDefaultStore() {
       renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
       autoScrollToNewMessageTop: false,
+      enableSelectionQuickBar: true,
+      previewFontSize: 13,
       takeoverNativeToast: false,
       nativeToastTheme: 'glass',
       nativeToastPosition: 'top-right',
@@ -267,6 +313,7 @@ export function createDefaultStore() {
       enableDragSort: false,
       showControlBar: false,
       showToolsDrawer: false,
+      toolsLayout: normalizeToolsLayout(DEFAULT_TOOLS_LAYOUT),
       collapseGroupActions: true,
       collapsedGroupItems: {
         quickToggle: false,
@@ -373,6 +420,9 @@ export function loadStore() {
     settings.renderNativeOnToggle = !!settings.renderNativeOnToggle;
     settings.autoScrollToBottomOnChatOpen = !!settings.autoScrollToBottomOnChatOpen;
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;
+    settings.enableSelectionQuickBar = settings.enableSelectionQuickBar !== false;
+    const rawFs = Number(settings.previewFontSize);
+    settings.previewFontSize = (!Number.isNaN(rawFs) && rawFs >= 11 && rawFs <= 24) ? Math.round(rawFs) : 13;
     settings.takeoverNativeToast = !!settings.takeoverNativeToast;
     if (!settings.nativeToastTheme) settings.nativeToastTheme = 'glass';
     if (!['top-right', 'top-center', 'bottom-right'].includes(settings.nativeToastPosition)) {
@@ -380,6 +430,7 @@ export function loadStore() {
     }
     if (!settings.tdToastTheme) settings.tdToastTheme = 'panel';
     settings.tdSilentToast = !!settings.tdSilentToast;
+    settings.toolsLayout = normalizeToolsLayout(raw.settings?.toolsLayout);
     settings.collapsedGroupItems = Object.assign(
       {},
       def.settings.collapsedGroupItems,
@@ -795,6 +846,50 @@ export function performDrop(op) {
   return false;
 }
 
+export function performToolDrop(op) {
+  const dt = op && op.dropTarget;
+  const toolId = op && op.toolId;
+  if (!dt || !toolId || !TOOLS_ZONE_KEYS.includes(dt.zone)) return false;
+
+  const layout = normalizeToolsLayout(state.store.settings?.toolsLayout);
+  let removed = false;
+  let srcZone = '';
+  let srcIdx = -1;
+  TOOLS_ZONE_KEYS.forEach((z) => {
+    const idx = layout[z].indexOf(toolId);
+    if (idx >= 0) {
+      srcZone = z;
+      srcIdx = idx;
+      layout[z].splice(idx, 1);
+      removed = true;
+    }
+  });
+  if (!removed) return false;
+
+  const targetList = layout[dt.zone];
+  if (dt.kind === 'tool-zone') {
+    if (srcZone === dt.zone && srcIdx === targetList.length) {
+      targetList.push(toolId);
+      return false;
+    }
+    targetList.push(toolId);
+  } else if (dt.kind === 'tool') {
+    let tIdx = targetList.indexOf(dt.targetToolId);
+    if (tIdx < 0) targetList.push(toolId);
+    else {
+      if (dt.pos === 'after') tIdx++;
+      targetList.splice(tIdx, 0, toolId);
+    }
+  } else {
+    layout[srcZone].splice(srcIdx, 0, toolId);
+    return false;
+  }
+
+  state.store.settings.toolsLayout = layout;
+  saveStore(state.store);
+  return true;
+}
+
 async function hydrateSnapshotsForExport(snaps) {
   return Promise.all((snaps || []).map(async (snap) => {
     const copy = JSON.parse(JSON.stringify(snap));
@@ -1026,9 +1121,15 @@ export function getStorageDiagnostics(devLogCount = 0) {
   const backendLogMetaBytes = getUtf8ByteLength(JSON.stringify(backendLogMetaMap));
   const backendLogTotalBytes = Object.values(backendLogMetaMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
 
+  const favMeta = extObj.favoritesMeta && typeof extObj.favoritesMeta === 'object' ? extObj.favoritesMeta : null;
+  const noteMeta = extObj.notesMeta && typeof extObj.notesMeta === 'object' ? extObj.notesMeta : null;
+  const favoritesBytes = Number(favMeta?.bytes) || 0;
+  const notesBytes = Number(noteMeta?.bytes) || 0;
+
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
     'quickTemplates', 'ignoredPresetVars', 'backendLogDays',
+    'favoritesMeta', 'notesMeta',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(
@@ -1170,7 +1271,21 @@ export function getStorageDiagnostics(devLogCount = 0) {
       available: (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore(),
       snapTotalBytes: backendTotalBytes,
       logTotalBytes: backendLogTotalBytes,
-      totalBytes: backendTotalBytes + backendLogTotalBytes,
+      favoritesMeta: favMeta ? {
+        fileName: normalizeBackendFileName(favMeta.fileName) || 'taverndeck_favorites.json',
+        count: Number(favMeta.count) || 0,
+        folderCount: Number(favMeta.folderCount) || 0,
+        bytes: favoritesBytes,
+        updatedAt: Number(favMeta.updatedAt) || 0,
+      } : null,
+      notesMeta: noteMeta ? {
+        fileName: normalizeBackendFileName(noteMeta.fileName) || 'taverndeck_notes.json',
+        count: Number(noteMeta.count) || 0,
+        folderCount: Number(noteMeta.folderCount) || 0,
+        bytes: notesBytes,
+        updatedAt: Number(noteMeta.updatedAt) || 0,
+      } : null,
+      totalBytes: backendTotalBytes + backendLogTotalBytes + favoritesBytes + notesBytes,
       items: backendItems,
       logItems: Object.values(backendLogMetaMap)
         .filter((it) => it && it.date)
@@ -1222,7 +1337,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
       orphanCount: orphanPayloadIds.length,
       missingPayloadCount: missingPayloadSnaps.length,
     },
-    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + tdLocalStorageBytes,
+    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + favoritesBytes + notesBytes + tdLocalStorageBytes,
   };
 }
 
@@ -1341,6 +1456,30 @@ export function clearAllIgnoredPresetVars() {
   const count = Object.keys(map).length;
   delete state.store.extensions.ignoredPresetVars;
   saveStore(state.store);
+  return count;
+}
+
+export async function clearAllFavorites() {
+  const ext = state.store?.extensions;
+  const meta = ext?.favoritesMeta || null;
+  const count = Number(meta?.count) || 0;
+  await deleteBackendJsonFile('taverndeck_favorites.json', meta?.fileName || '');
+  if (ext) {
+    delete ext.favoritesMeta;
+    saveStore(state.store);
+  }
+  return count;
+}
+
+export async function clearAllNotes() {
+  const ext = state.store?.extensions;
+  const meta = ext?.notesMeta || null;
+  const count = Number(meta?.count) || 0;
+  await deleteBackendJsonFile('taverndeck_notes.json', meta?.fileName || '');
+  if (ext) {
+    delete ext.notesMeta;
+    saveStore(state.store);
+  }
   return count;
 }
 

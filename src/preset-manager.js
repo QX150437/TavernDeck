@@ -38,6 +38,8 @@ export function getPresetSummaryList() {
     };
   });
 
+  list.sort((a, b) => (b.isLoaded ? 1 : 0) - (a.isLoaded ? 1 : 0));
+
   return { loadedName, inUseUnsaved, list };
 }
 

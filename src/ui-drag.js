@@ -1,5 +1,5 @@
 import { cssEscape, getTT } from './utils.js';
-import { state, saveStore, performDrop } from './store.js';
+import { state, saveStore, performDrop, performToolDrop } from './store.js';
 import { uiCtx, getOrbSize, setSuppressClickUntil } from './ui-common.js';
 
 let orbIdleTimer = null;
@@ -177,9 +177,14 @@ export function syncOverlayBounds() {
     layer.style.height = `${Math.round(vp.h)}px`;
     const modal = layer.querySelector('.td-modal');
     if (modal) {
-      modal.style.maxHeight = `${maxModalH}px`;
-      if (modal.classList.contains('td-modal-tall')) modal.style.height = `${tallModalH}px`;
-      else modal.style.height = '';
+      if (modal.classList.contains('td-preview-fullscreen')) {
+        modal.style.maxHeight = '';
+        modal.style.height = '';
+      } else {
+        modal.style.maxHeight = `${maxModalH}px`;
+        if (modal.classList.contains('td-modal-tall')) modal.style.height = `${tallModalH}px`;
+        else modal.style.height = '';
+      }
     }
   });
 }
@@ -324,15 +329,21 @@ function clearDragVisuals() {
     el.classList.remove('td-drop-before', 'td-drop-after', 'td-drop-into', 'td-drop-active');
   });
   panelMainEl.querySelector('.td-body')?.classList.remove('is-dragging-group', 'is-dragging-item');
+  panelMainEl.querySelector('#td-tools-drawer')?.classList.remove('is-dragging-tool');
 }
 
 function onSortGripPointerDown(e) {
   if (!state.store.settings.enableDragSort || (e.button !== undefined && e.button !== 0)) return;
   const grip = e.target.closest('.td-drag-grip'); if (!grip) return;
   e.preventDefault(); e.stopPropagation();
+  const dragType = grip.getAttribute('data-drag-type');
   dragOp = {
-    type: grip.getAttribute('data-drag-type'), sourceGroupId: grip.getAttribute('data-group-id'),
-    itemKey: grip.getAttribute('data-item-key') || '', label: grip.getAttribute('data-drag-label') || '拖拽项',
+    type: dragType,
+    sourceGroupId: grip.getAttribute('data-group-id') || '',
+    itemKey: grip.getAttribute('data-item-key') || '',
+    toolId: grip.getAttribute('data-tool-id') || '',
+    sourceZone: grip.getAttribute('data-source-zone') || '',
+    label: grip.getAttribute('data-drag-label') || '拖拽项',
     startX: e.clientX, startY: e.clientY, active: false, ghostEl: null, dropTarget: null,
   };
 }
@@ -346,18 +357,47 @@ function onGlobalPointerMove(e) {
     dragOp.active = true;
     const ghost = document.createElement('div'); ghost.className = 'td-drag-ghost'; ghost.textContent = dragOp.label;
     rootEl.appendChild(ghost); dragOp.ghostEl = ghost;
-    panelMainEl.querySelector('.td-body')?.classList.add(dragOp.type === 'group' ? 'is-dragging-group' : 'is-dragging-item');
-    if (dragOp.type === 'group') panelMainEl.querySelector(`.td-group[data-group-id='${dragOp.sourceGroupId}']`)?.classList.add('td-is-dragging');
-    else panelMainEl.querySelector(`.td-item[data-group-id='${dragOp.sourceGroupId}'][data-item-key='${cssEscape(dragOp.itemKey)}']`)?.classList.add('td-is-dragging');
+    if (dragOp.type === 'tool') {
+      panelMainEl.querySelector('#td-tools-drawer')?.classList.add('is-dragging-tool');
+      panelMainEl.querySelector(`.td-tool-item[data-tool-id='${cssEscape(dragOp.toolId)}']`)?.classList.add('td-is-dragging');
+    } else {
+      panelMainEl.querySelector('.td-body')?.classList.add(dragOp.type === 'group' ? 'is-dragging-group' : 'is-dragging-item');
+      if (dragOp.type === 'group') panelMainEl.querySelector(`.td-group[data-group-id='${dragOp.sourceGroupId}']`)?.classList.add('td-is-dragging');
+      else panelMainEl.querySelector(`.td-item[data-group-id='${dragOp.sourceGroupId}'][data-item-key='${cssEscape(dragOp.itemKey)}']`)?.classList.add('td-is-dragging');
+    }
   }
   if (dragOp.ghostEl) { dragOp.ghostEl.style.left = `${Math.round(e.clientX + 12)}px`; dragOp.ghostEl.style.top = `${Math.round(e.clientY - 18)}px`; }
-  const body = panelMainEl.querySelector('.td-body');
-  if (body) { const br = body.getBoundingClientRect(); if (e.clientY < br.top + 44) body.scrollTop -= 10; else if (e.clientY > br.bottom - 44) body.scrollTop += 10; }
+  if (dragOp.type !== 'tool') {
+    const body = panelMainEl.querySelector('.td-body');
+    if (body) { const br = body.getBoundingClientRect(); if (e.clientY < br.top + 44) body.scrollTop -= 10; else if (e.clientY > br.bottom - 44) body.scrollTop += 10; }
+  }
   panelMainEl.querySelectorAll('.td-drop-before,.td-drop-after,.td-drop-into,.td-drop-active').forEach((el) => {
     el.classList.remove('td-drop-before', 'td-drop-after', 'td-drop-into', 'td-drop-active');
   });
   dragOp.dropTarget = null;
   const hit = document.elementFromPoint(e.clientX, e.clientY); if (!hit || !panelMainEl.contains(hit)) return;
+
+  if (dragOp.type === 'tool') {
+    const toolEl = hit.closest('.td-tool-item[data-tool-id]');
+    if (toolEl) {
+      const tId = toolEl.getAttribute('data-tool-id');
+      const tZone = toolEl.getAttribute('data-tools-zone');
+      if (!tId || !tZone || tId === dragOp.toolId) return;
+      const rect = toolEl.getBoundingClientRect();
+      const pos = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+      toolEl.classList.add(pos === 'before' ? 'td-drop-before' : 'td-drop-after');
+      dragOp.dropTarget = { kind: 'tool', zone: tZone, targetToolId: tId, pos };
+      return;
+    }
+    const zoneEl = hit.closest('[data-tools-zone]');
+    if (zoneEl) {
+      const tZone = zoneEl.getAttribute('data-tools-zone');
+      if (!tZone) return;
+      zoneEl.classList.add('td-drop-into');
+      dragOp.dropTarget = { kind: 'tool-zone', zone: tZone };
+    }
+    return;
+  }
 
   if (dragOp.type === 'item') {
     const itemEl = hit.closest('.td-item[data-item-key]');
@@ -404,7 +444,11 @@ function onGlobalPointerMove(e) {
 function onGlobalPointerUp() {
   if (!dragOp) return; const op = dragOp; dragOp = null;
   op.ghostEl?.remove(); clearDragVisuals();
-  if (op.active && op.dropTarget) { setSuppressClickUntil(Date.now() + 200); if (performDrop(op)) uiCtx.renderMain(); }
+  if (op.active && op.dropTarget) {
+    setSuppressClickUntil(Date.now() + 200);
+    const changed = op.type === 'tool' ? performToolDrop(op) : performDrop(op);
+    if (changed) uiCtx.renderMain();
+  }
 }
 
 function onHostResize() {
