@@ -1407,6 +1407,13 @@
   background: var(--td-surface); border: 1px solid var(--td-border);
   flex-shrink: 0;
 }
+.td-editor-replace-bar {
+  display: none; align-items: center; gap: 5px; flex-wrap: wrap;
+  padding: 5px 7px; border-radius: 9px;
+  background: var(--td-surface); border: 1px solid var(--td-border);
+  flex-shrink: 0;
+}
+.td-editor-replace-bar.is-open { display: flex; }
 .td-editor-search-input {
   height: 28px !important; font-size: 12.5px !important; padding: 0 8px !important;
 }

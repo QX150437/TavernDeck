@@ -834,7 +834,17 @@ function handleRootClick(e) {
     }
     return;
   }
-  if (action.startsWith('es-') && handleEditorSearchClick(e, actionEl, action, actionEl.closest('.td-modal') || previewLayerEl)) {
+  const syncAfterEditorReplace = (targetEl) => {
+    if (selectLayerEl && selectLayerEl.contains(targetEl)) {
+      UI_MODULES.forEach((mod) => mod?.onSnippetInsert?.(selectLayerEl));
+    } else {
+      pushEditSnapshot(true);
+    }
+    scheduleActiveEditDraftSave(previewLayerEl, selectLayerEl);
+  };
+  if (action.startsWith('es-') && handleEditorSearchClick(e, actionEl, action, actionEl.closest('.td-modal') || previewLayerEl, {
+    onAfterReplace: () => syncAfterEditorReplace(actionEl),
+  })) {
     return;
   }
   if (action.startsWith('qi-') && handleQuickInsertClick(e, actionEl, action, {
@@ -907,7 +917,16 @@ function handleRootChange(e) {
 
 function handleRootKeydown(e) {
   const esContainer = e.target?.closest?.('.td-modal') || previewLayerEl;
-  if (esContainer && handleEditorSearchKeydown(e, esContainer)) return;
+  if (esContainer && handleEditorSearchKeydown(e, esContainer, {
+    onAfterReplace: () => {
+      if (selectLayerEl && selectLayerEl.contains(e.target)) {
+        UI_MODULES.forEach((mod) => mod?.onSnippetInsert?.(selectLayerEl));
+      } else {
+        pushEditSnapshot(true);
+      }
+      scheduleActiveEditDraftSave(previewLayerEl, selectLayerEl);
+    },
+  })) return;
   if (e.key === 'Enter' && !e.isComposing && e.target) {
     if (e.target.id === 'td-sp-color-input') selectLayerEl.querySelector("[data-action='select-popup-apply-color']")?.click();
     else if (e.target.id === 'td-move-idx-input') selectLayerEl.querySelector("[data-action='move-by-number']")?.click();
