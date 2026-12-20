@@ -397,6 +397,16 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
   let preparedMvu = mvuData && typeof mvuData === 'object'
     ? JSON.parse(JSON.stringify(mvuData))
     : { initialized_lorebooks: {}, stat_data: {} };
+  if (!preparedMvu.stat_data || typeof preparedMvu.stat_data !== 'object') {
+    const initBooks = (preparedMvu.initialized_lorebooks && typeof preparedMvu.initialized_lorebooks === 'object')
+      ? preparedMvu.initialized_lorebooks
+      : {};
+    const inner = {};
+    Object.keys(preparedMvu).forEach((k) => {
+      if (k !== 'initialized_lorebooks') inner[k] = preparedMvu[k];
+    });
+    preparedMvu = { initialized_lorebooks: initBooks, stat_data: inner };
+  }
   if (preparedMvu.stat_data && typeof preparedMvu.stat_data === 'object' && userName) {
     if (
       Object.prototype.hasOwnProperty.call(preparedMvu.stat_data, userName)

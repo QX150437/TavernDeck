@@ -1,5 +1,8 @@
 # TavernDeck 更新日志
 
+- **v1.9.2** (2026-12-20)
+  - 修复收藏夹「渲染预览」中当 MVU 快照为不含外层 `stat_data` 的裸变量对象时，美化脚本 `_.get(getAllVariables(), 'stat_data', {})` 返回空对象并回退默认值（如 `0` / `200`）的问题；在注入隔离 `iframe` 前自动补齐 `stat_data` 层并同步 `{{user}}` 键。
+
 - **v1.9.1** (2026-12-20)
   - 修复收藏夹「渲染预览」中角色卡美化脚本仍显示默认 MVU 数值的问题：保存并传入真实 `userName`（`name1`），在隔离 `iframe` 的 `substitudeMacros` 中实际替换 `{{user}}`/`{{char}}`，在预览副本中同步 `stat_data["{{user}}"]` 与 `stat_data[userName]`。
   - 为隔离 `iframe` 中的 `SillyTavern.getContext().chat[floorId]` 补齐 `variables` / `swipe_id` 字段，并支持在页面就绪后主动派发一次 `Mvu.events.VARIABLE_UPDATE_ENDED` 回调以驱动美化栏刷新。
