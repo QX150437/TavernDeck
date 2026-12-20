@@ -1383,13 +1383,13 @@ export const aiAssistantUiModule = {
         });
       return true;
     }
-    if (action === 'ai-view-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
+    if (action === 'ai-view-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit')) {
       if (!state.previewCtx.lastError) return true;
       state.selectPopup = { type: 'aiErrorDetail' };
       uiCtx.renderSelectPopup();
       return true;
     }
-    if (action === 'ai-clear-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
+    if (action === 'ai-clear-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit')) {
       state.previewCtx.lastError = null;
       uiCtx.renderPreviewModal();
       return true;

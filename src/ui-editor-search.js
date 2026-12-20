@@ -1,18 +1,18 @@
-import { escapeHtml } from './utils.js';
+import { escapeHtml, notify } from './utils.js';
 
 const searchStates = new Map();
 
 function getSearchState(targetId) {
   let st = searchStates.get(targetId);
   if (!st) {
-    st = { query: '', caseSensitive: false, activeIdx: 0, matches: [] };
+    st = { query: '', replaceText: '', replaceOpen: false, caseSensitive: false, activeIdx: 0, matches: [] };
     searchStates.set(targetId, st);
   }
   return st;
 }
 
 export function resetEditorSearch(targetId = 'td-edit-content') {
-  searchStates.set(targetId, { query: '', caseSensitive: false, activeIdx: 0, matches: [] });
+  searchStates.set(targetId, { query: '', replaceText: '', replaceOpen: false, caseSensitive: false, activeIdx: 0, matches: [] });
 }
 
 export function setEditorSearchQuery(targetId, query, containerEl, opts = {}) {
@@ -84,8 +84,17 @@ export function renderSearchableTextareaHtml({
       <button type='button' class='td-btn sm' data-action='es-prev' data-target='${escapeHtml(id)}' title='上一个匹配 (Shift+Enter)'>↑</button>
       <button type='button' class='td-btn sm' data-action='es-next' data-target='${escapeHtml(id)}' title='下一个匹配 (Enter)'>↓</button>
       <button type='button' class='td-chip' data-action='es-case' data-target='${escapeHtml(id)}' title='区分大小写'>Aa</button>
+      ${readonly ? '' : `<button type='button' class='td-btn sm' data-action='es-toggle-replace' data-target='${escapeHtml(id)}' title='展开/收起替换栏'>替换</button>`}
       <button type='button' class='td-btn sm' data-action='es-clear' data-target='${escapeHtml(id)}' title='清空搜索'>清空</button>
-    </div>`;
+    </div>
+    ${readonly ? '' : `
+      <div class='td-editor-replace-bar' data-replace-bar='${escapeHtml(id)}'>
+        <div class='td-search-input-wrap' style='flex:1;min-width:110px;'>
+          <input class='td-search-input td-editor-search-input' data-role='editor-replace-input' data-target='${escapeHtml(id)}' type='text' placeholder='替换为（留空即删除）...' value='' />
+        </div>
+        <button type='button' class='td-btn sm' data-action='es-replace-one' data-target='${escapeHtml(id)}' title='替换当前匹配 (Enter)'>替换</button>
+        <button type='button' class='td-btn sm primary' data-action='es-replace-all' data-target='${escapeHtml(id)}' title='替换全部匹配'>全部替换</button>
+      </div>`}`;
 }
 
 export function syncEditorSearchHighlights(targetId, containerEl, scrollToActive = false) {
@@ -170,15 +179,70 @@ function stepSearchMatch(targetId, containerEl, delta) {
   syncEditorSearchHighlights(targetId, containerEl, true);
 }
 
-export function handleEditorSearchClick(e, actionEl, action, containerEl) {
+function performEditorReplace(targetId, containerEl, replaceAll, onAfterReplace) {
+  const root = containerEl || document;
+  const ta = root.querySelector(`#${targetId}`);
+  if (!ta || ta.readOnly) return;
+
+  const st = getSearchState(targetId);
+  if (!st.query) {
+    notify('warning', '请先输入要搜索的关键词');
+    root.querySelector(`[data-role='editor-search-input'][data-target='${targetId}']`)?.focus();
+    return;
+  }
+
+  const text = ta.value || '';
+  const matches = findMatches(text, st.query, st.caseSensitive);
+  if (matches.length === 0) {
+    syncEditorSearchHighlights(targetId, root, false);
+    notify('info', '未找到匹配内容');
+    return;
+  }
+
+  const rep = st.replaceText ?? '';
+  if (replaceAll) {
+    let out = '';
+    let last = 0;
+    for (let i = 0; i < matches.length; i++) {
+      out += text.slice(last, matches[i].start) + rep;
+      last = matches[i].end;
+    }
+    out += text.slice(last);
+    ta.value = out;
+    st.activeIdx = 0;
+    syncEditorSearchHighlights(targetId, root, false);
+    if (typeof onAfterReplace === 'function') onAfterReplace();
+    notify('success', `已替换 ${matches.length} 处匹配内容`);
+    return;
+  }
+
+  if (st.activeIdx >= matches.length || st.activeIdx < 0) st.activeIdx = 0;
+  const m = matches[st.activeIdx];
+  const nextText = text.slice(0, m.start) + rep + text.slice(m.end);
+  ta.value = nextText;
+
+  const nextMatches = findMatches(nextText, st.query, st.caseSensitive);
+  if (nextMatches.length === 0) {
+    st.activeIdx = 0;
+  } else {
+    const afterOffset = m.start + rep.length;
+    const nextIdx = nextMatches.findIndex((item) => item.start >= afterOffset);
+    st.activeIdx = nextIdx >= 0 ? nextIdx : 0;
+  }
+  syncEditorSearchHighlights(targetId, root, true);
+  if (typeof onAfterReplace === 'function') onAfterReplace();
+}
+
+export function handleEditorSearchClick(e, actionEl, action, containerEl, opts = {}) {
   const targetId = actionEl.getAttribute('data-target');
   if (!targetId) return false;
+  const root = containerEl || document;
   if (action === 'es-prev') {
-    stepSearchMatch(targetId, containerEl, -1);
+    stepSearchMatch(targetId, root, -1);
     return true;
   }
   if (action === 'es-next') {
-    stepSearchMatch(targetId, containerEl, 1);
+    stepSearchMatch(targetId, root, 1);
     return true;
   }
   if (action === 'es-case') {
@@ -186,7 +250,28 @@ export function handleEditorSearchClick(e, actionEl, action, containerEl) {
     st.caseSensitive = !st.caseSensitive;
     st.activeIdx = 0;
     actionEl.classList.toggle('active', st.caseSensitive);
-    syncEditorSearchHighlights(targetId, containerEl, true);
+    syncEditorSearchHighlights(targetId, root, true);
+    return true;
+  }
+  if (action === 'es-toggle-replace') {
+    const st = getSearchState(targetId);
+    st.replaceOpen = !st.replaceOpen;
+    actionEl.classList.toggle('primary', st.replaceOpen);
+    const bar = root.querySelector(`[data-replace-bar='${targetId}']`);
+    if (bar) {
+      bar.classList.toggle('is-open', st.replaceOpen);
+      if (st.replaceOpen) {
+        bar.querySelector(`[data-role='editor-replace-input'][data-target='${targetId}']`)?.focus();
+      }
+    }
+    return true;
+  }
+  if (action === 'es-replace-one') {
+    performEditorReplace(targetId, root, false, opts.onAfterReplace);
+    return true;
+  }
+  if (action === 'es-replace-all') {
+    performEditorReplace(targetId, root, true, opts.onAfterReplace);
     return true;
   }
   if (action === 'es-clear') {
@@ -194,9 +279,9 @@ export function handleEditorSearchClick(e, actionEl, action, containerEl) {
     st.query = '';
     st.activeIdx = 0;
     st.matches = [];
-    const inp = (containerEl || document).querySelector(`[data-role='editor-search-input'][data-target='${targetId}']`);
+    const inp = root.querySelector(`[data-role='editor-search-input'][data-target='${targetId}']`);
     if (inp) { inp.value = ''; inp.focus(); }
-    syncEditorSearchHighlights(targetId, containerEl, false);
+    syncEditorSearchHighlights(targetId, root, false);
     return true;
   }
   return false;
@@ -205,7 +290,8 @@ export function handleEditorSearchClick(e, actionEl, action, containerEl) {
 export function handleEditorSearchInput(e, containerEl) {
   const target = e.target;
   if (!target) return false;
-  if (target.getAttribute('data-role') === 'editor-search-input') {
+  const role = target.getAttribute('data-role');
+  if (role === 'editor-search-input') {
     const targetId = target.getAttribute('data-target');
     if (!targetId) return false;
     const st = getSearchState(targetId);
@@ -214,19 +300,33 @@ export function handleEditorSearchInput(e, containerEl) {
     syncEditorSearchHighlights(targetId, containerEl, true);
     return true;
   }
+  if (role === 'editor-replace-input') {
+    const targetId = target.getAttribute('data-target');
+    if (!targetId) return false;
+    const st = getSearchState(targetId);
+    st.replaceText = target.value || '';
+    return true;
+  }
   if (target.id && (containerEl || document).querySelector(`[data-search-wrap='${target.id}']`)) {
     syncEditorSearchHighlights(target.id, containerEl, false);
   }
   return false;
 }
 
-export function handleEditorSearchKeydown(e, containerEl) {
+export function handleEditorSearchKeydown(e, containerEl, opts = {}) {
   const target = e.target;
   if (!target || e.key !== 'Enter' || e.isComposing) return false;
-  if (target.getAttribute('data-role') === 'editor-search-input') {
+  const role = target.getAttribute('data-role');
+  if (role === 'editor-search-input') {
     e.preventDefault();
     const targetId = target.getAttribute('data-target');
     if (targetId) stepSearchMatch(targetId, containerEl, e.shiftKey ? -1 : 1);
+    return true;
+  }
+  if (role === 'editor-replace-input') {
+    e.preventDefault();
+    const targetId = target.getAttribute('data-target');
+    if (targetId) performEditorReplace(targetId, containerEl, false, opts.onAfterReplace);
     return true;
   }
   return false;
