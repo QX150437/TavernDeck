@@ -6,7 +6,8 @@ import { state } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
 import {
   collectCharacters, getAllTagsSummary, getAvatarFullUrl, parseTagsStr,
-  estimateTokens, mergeCharAttributes, refreshHostCharacters, openCharByAvatar,
+  estimateTokens, mergeCharAttributes, setCharacterFav, saveCharacterTags,
+  deleteCharacterChat, refreshHostCharacters, openCharByAvatar,
   exportSingleCharacter, exportCharactersBundle, batchToggleFav, batchUpdateTags,
   renameTagAcrossAll, deleteTagAcrossAll, batchBindWorldbook, importCharacterFile,
   loadCharacterExtensionOverview,
@@ -155,9 +156,6 @@ function renderCharacterListModal(m, modalLayerEl) {
 
   const tagSummary = getAllTagsSummary(all);
   const favCount = all.filter((c) => c.fav).length;
-  const wbCount = all.filter((c) => !!c.worldbook).length;
-  const regexCount = all.filter((c) => c.regexCount > 0).length;
-  const scriptCount = all.filter((c) => c.scriptCount > 0).length;
   const filtered = getFilteredCharacters(m, all);
   m._lastVisibleAvatars = filtered.map((c) => c.avatar);
 
@@ -224,9 +222,6 @@ function renderCharacterListModal(m, modalLayerEl) {
         <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
           <button type='button' class='td-chip sm ${filter === 'all' ? 'active' : ''}' data-action='char-set-filter' data-filter='all'>全部 (${all.length})</button>
           <button type='button' class='td-chip sm ${filter === 'fav' ? 'active' : ''}' data-action='char-set-filter' data-filter='fav'>★ 收藏 (${favCount})</button>
-          <button type='button' class='td-chip sm ${filter === 'wb' ? 'active' : ''}' data-action='char-set-filter' data-filter='wb'>世界书 (${wbCount})</button>
-          <button type='button' class='td-chip sm ${filter === 'regex' ? 'active' : ''}' data-action='char-set-filter' data-filter='regex'>正则 (${regexCount})</button>
-          <button type='button' class='td-chip sm ${filter === 'script' ? 'active' : ''}' data-action='char-set-filter' data-filter='script'>脚本 (${scriptCount})</button>
           <button type='button' class='td-chip sm ${filter === 'untagged' ? 'active' : ''}' data-action='char-set-filter' data-filter='untagged'>无标签</button>
         </div>
         ${tagBarHtml}
@@ -247,6 +242,28 @@ function renderCharacterListModal(m, modalLayerEl) {
 
 function renderCharDetailPreview(pc, previewLayerEl) {
   const d = pc.draft;
+  if (typeof pc.fmFsIdx === 'number' && pc.fmFsIdx >= 0 && Array.isArray(d.firstMessages) && pc.fmFsIdx < d.firstMessages.length) {
+    const idx = pc.fmFsIdx;
+    const total = d.firstMessages.length;
+    const txt = d.firstMessages[idx] || '';
+    previewLayerEl.classList.add('is-open');
+    previewLayerEl.innerHTML = `
+      <div class='td-modal td-modal-tall td-preview-fullscreen'>
+        <div class='td-modal-body'>
+          <textarea class='td-textarea td-scroll' data-role='char-fm-fs-ta' data-idx='${idx}' style='font-family:inherit;font-size:14px;line-height:1.65;padding:14px 16px;' placeholder='在此编辑开场白内容...'>${escapeHtml(txt)}</textarea>
+        </div>
+        <div class='td-fs-float-bar'>
+          <span class='td-src-badge'>${idx === 0 ? '默认' : `备选#${idx}`} · ${idx + 1}/${total}</span>
+          <span class='td-src-badge' data-role='char-fm-fs-len'>${txt.length}字</span>
+          <button type='button' class='td-btn xs' data-action='char-fm-fs-step' data-dir='-1' ${idx <= 0 ? 'disabled' : ''} title='上一条开场白'>‹</button>
+          <button type='button' class='td-btn xs' data-action='char-fm-fs-step' data-dir='1' ${idx >= total - 1 ? 'disabled' : ''} title='下一条开场白'>›</button>
+          <button type='button' class='td-btn xs' data-action='char-fm-copy' data-idx='${idx}' title='复制'>${ICONS.copy}</button>
+          <button type='button' class='td-btn xs primary' data-action='char-fm-fs-exit'>${ICONS.minimize} 退出</button>
+        </div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return;
+  }
   const tab = pc.tab || 'basic';
   const books = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
   const bookOpts = [
@@ -369,6 +386,7 @@ function renderCharDetailPreview(pc, previewLayerEl) {
             <span class='td-src-badge'>${String(txt || '').length} 字</span>
           </div>
           <div style='display:flex;gap:4px;flex-wrap:wrap;'>
+            <button type='button' class='td-btn xs icon-only' data-action='char-fm-fullscreen' data-idx='${idx}' title='全屏编辑开场白'>${ICONS.maximize}</button>
             ${idx > 0 ? `<button type='button' class='td-btn xs primary' data-action='char-fm-set-default' data-idx='${idx}' title='设为默认开场白'>设为默认</button>` : ''}
             ${idx > 0 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='-1' title='上移'>↑</button>` : ''}
             ${idx < msgs.length - 1 ? `<button type='button' class='td-btn xs' data-action='char-fm-move' data-idx='${idx}' data-dir='1' title='下移'>↓</button>` : ''}
@@ -485,7 +503,7 @@ function syncDetailDraftFromDom(pc, previewLayerEl) {
   if (q('#td-cd-dp-depth')) d.depthPrompt.depth = Math.max(0, Number(q('#td-cd-dp-depth').value) || 0);
   if (q('#td-cd-dp-role')) d.depthPrompt.role = q('#td-cd-dp-role').value || 'system';
   if (q('#td-cd-dp-prompt')) d.depthPrompt.prompt = q('#td-cd-dp-prompt').value;
-  previewLayerEl.querySelectorAll("textarea[data-role='char-fm-ta']").forEach((ta) => {
+  previewLayerEl.querySelectorAll("textarea[data-role='char-fm-ta'], textarea[data-role='char-fm-fs-ta']").forEach((ta) => {
     const idx = Number(ta.getAttribute('data-idx'));
     if (!Number.isNaN(idx) && d.firstMessages) d.firstMessages[idx] = ta.value;
   });
@@ -520,6 +538,7 @@ function renderCharChatsPreview(pc, previewLayerEl) {
               ${lastMes ? `<div class='td-jrn-excerpt'>${escapeHtml(lastMes.slice(0, 140))}</div>` : ''}
               <div class='td-mgr-row-actions'>
                 <button type='button' class='td-btn sm primary' data-action='char-switch-chat' data-avatar='${escapeHtml(pc.avatar)}' data-file='${escapeHtml(fname)}'>${ICONS.play} 打开对话</button>
+                <button type='button' class='td-btn sm icon-only danger' data-action='char-del-chat' data-avatar='${escapeHtml(pc.avatar)}' data-file='${escapeHtml(fname)}' title='删除此对话'>${ICONS.trash}</button>
               </div>
             </div>`;
         }).join(''));
@@ -747,7 +766,7 @@ export const charactersUiModule = {
         await syncAllCharsAndCatalogs();
         const created = collectCharacters().find((c) => c.name === name);
         if (created && tags.length > 0) {
-          await mergeCharAttributes({ avatar: created.avatar, tags });
+          await saveCharacterTags(created.avatar, tags);
           await syncAllCharsAndCatalogs();
         }
         state.selectPopup = null;
@@ -928,8 +947,7 @@ export const charactersUiModule = {
         const item = collectCharacters().find((c) => c.avatar === avatar);
         if (!item) return true;
         const nextFav = !item.fav;
-        withBtnLoading(actionEl, () => mergeCharAttributes({ avatar, fav: String(nextFav) })
-          .then(syncAllCharsAndCatalogs)
+        withBtnLoading(actionEl, () => setCharacterFav(avatar, nextFav)
           .then(() => {
             uiCtx.renderModal();
             notify('success', nextFav ? `已收藏「${item.name}」` : `已取消收藏「${item.name}」`);
@@ -1102,22 +1120,47 @@ export const charactersUiModule = {
       }
     }
 
-    if (state.previewCtx?.type === 'charChats' && action === 'char-switch-chat') {
-      const avatar = actionEl.getAttribute('data-avatar') || '';
-      const fname = actionEl.getAttribute('data-file') || '';
-      if (!fname) return true;
-      const st = getST();
-      withBtnLoading(actionEl, async () => {
-        const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
-        if (avatar && avatar !== curAvatar) await openCharByAvatar(avatar);
-        const chatName = fname.replace(/\.jsonl$/i, '');
-        if (typeof st?.openCharacterChat === 'function') await st.openCharacterChat(chatName);
-        else throw new Error('当前酒馆版本不支持 openCharacterChat 接口');
-        state.previewCtx = null;
-        uiCtx.setPanelOpen(false, true);
-        notify('success', `已打开对话：${chatName}`);
-      }, '打开中...').catch((err) => { logError('打开历史对话失败', err); notify('error', err.message || String(err)); });
-      return true;
+    if (state.previewCtx?.type === 'charChats') {
+      const pc = state.previewCtx;
+      if (action === 'char-switch-chat') {
+        const avatar = actionEl.getAttribute('data-avatar') || '';
+        const fname = actionEl.getAttribute('data-file') || '';
+        if (!fname) return true;
+        const st = getST();
+        withBtnLoading(actionEl, async () => {
+          const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
+          if (avatar && avatar !== curAvatar) await openCharByAvatar(avatar);
+          const chatName = fname.replace(/\.jsonl$/i, '');
+          if (typeof st?.openCharacterChat === 'function') await st.openCharacterChat(chatName);
+          else throw new Error('当前酒馆版本不支持 openCharacterChat 接口');
+          state.previewCtx = null;
+          uiCtx.setPanelOpen(false, true);
+          notify('success', `已打开对话：${chatName}`);
+        }, '打开中...').catch((err) => { logError('打开历史对话失败', err); notify('error', err.message || String(err)); });
+        return true;
+      }
+      if (action === 'char-del-chat') {
+        const avatar = actionEl.getAttribute('data-avatar') || pc.avatar || '';
+        const fname = actionEl.getAttribute('data-file') || '';
+        if (!fname) return true;
+        const label = fname.replace(/\.jsonl$/i, '');
+        openConfirm({
+          title: '删除历史对话确认',
+          message: `确定要永久删除对话「${label}」吗？此操作不可撤销。`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            deleteCharacterChat(avatar, fname)
+              .then(() => {
+                pc.chats = (pc.chats || []).filter((c) => String(c.file_name || c.name || '') !== fname);
+                uiCtx.renderPreviewModal();
+                notify('info', `已删除对话「${label}」`);
+              })
+              .catch((err) => { logError('删除历史对话失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+        return true;
+      }
     }
 
     if (state.previewCtx?.type === 'charDetail') {
@@ -1193,6 +1236,31 @@ export const charactersUiModule = {
         }
         return true;
       }
+      if (action === 'char-fm-fullscreen') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        if (!Number.isNaN(idx) && idx >= 0 && idx < pc.draft.firstMessages.length) {
+          pc.fmFsIdx = idx;
+          uiCtx.renderPreviewModal();
+        }
+        return true;
+      }
+      if (action === 'char-fm-fs-exit') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        pc.fmFsIdx = -1;
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'char-fm-fs-step') {
+        syncDetailDraftFromDom(pc, previewLayerEl);
+        const dir = Number(actionEl.getAttribute('data-dir')) || 0;
+        const nextIdx = (typeof pc.fmFsIdx === 'number' ? pc.fmFsIdx : 0) + dir;
+        if (nextIdx >= 0 && nextIdx < pc.draft.firstMessages.length) {
+          pc.fmFsIdx = nextIdx;
+          uiCtx.renderPreviewModal();
+        }
+        return true;
+      }
       if (action === 'char-fm-copy') {
         syncDetailDraftFromDom(pc, previewLayerEl);
         const txt = pc.draft.firstMessages[Number(actionEl.getAttribute('data-idx'))] || '';
@@ -1201,9 +1269,15 @@ export const charactersUiModule = {
       }
       if (action === 'char-save-detail') {
         syncDetailDraftFromDom(pc, previewLayerEl);
+        const pendingTagInput = previewLayerEl?.querySelector('#td-cd-tag-add-input');
+        if (pendingTagInput && pendingTagInput.value.trim()) {
+          const extra = parseTagsStr(pendingTagInput.value);
+          pc.draft.tags = Array.from(new Set([...(pc.draft.tags || []), ...extra]));
+        }
         const d = pc.draft;
         const cleanName = String(d.name || '').trim();
         if (!cleanName) { notify('warning', '角色名称不能为空'); return true; }
+        const finalTags = Array.isArray(d.tags) ? d.tags.slice() : [];
 
         withBtnLoading(actionEl, async () => {
           if (hasTH('updateCharacterWith')) {
@@ -1225,11 +1299,13 @@ export const charactersUiModule = {
             personality: String(d.personality || ''),
             scenario: String(d.scenario || ''),
             mes_example: String(d.mesExample || ''),
-            tags: Array.isArray(d.tags) ? d.tags.slice() : [],
+            tags: finalTags,
             data: {
+              tags: finalTags,
               system_prompt: String(d.systemPrompt || ''),
               post_history_instructions: String(d.postHistoryInstructions || ''),
               extensions: {
+                fav: !!d.fav,
                 depth_prompt: {
                   depth: Math.max(0, Number(d.depthPrompt?.depth) || 0),
                   role: d.depthPrompt?.role || 'system',
@@ -1238,6 +1314,8 @@ export const charactersUiModule = {
               },
             },
           });
+          await setCharacterFav(pc.avatar, !!d.fav);
+          await saveCharacterTags(pc.avatar, finalTags);
           if (pc.pendingAvatarUrl) {
             try { URL.revokeObjectURL(pc.pendingAvatarUrl); } catch (err) {}
           }
@@ -1265,6 +1343,15 @@ export const charactersUiModule = {
     if (target.id === 'td-char-chat-search' && state.previewCtx?.type === 'charChats') {
       state.previewCtx.query = target.value;
       uiCtx.renderPreviewModal();
+      return true;
+    }
+    if (target.getAttribute('data-role') === 'char-fm-fs-ta' && state.previewCtx?.type === 'charDetail') {
+      const idx = Number(target.getAttribute('data-idx'));
+      if (!Number.isNaN(idx) && state.previewCtx.draft?.firstMessages) {
+        state.previewCtx.draft.firstMessages[idx] = target.value;
+        const lenEl = uiCtx.getPreviewLayer()?.querySelector("[data-role='char-fm-fs-len']");
+        if (lenEl) lenEl.textContent = `${target.value.length}字`;
+      }
       return true;
     }
     return false;

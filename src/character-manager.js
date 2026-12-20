@@ -64,15 +64,29 @@ export function collectCharacters() {
   const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
   const curIdx = st?.characterId !== undefined && st?.characterId !== '' ? Number(st.characterId) : -1;
 
+  const globalTagsById = new Map();
+  if (Array.isArray(st?.tags)) {
+    st.tags.forEach((t) => {
+      if (t && t.id && t.name) globalTagsById.set(String(t.id), String(t.name));
+    });
+  }
+  const tagMap = st?.tagMap && typeof st.tagMap === 'object' ? st.tagMap : {};
+
   return list.map((ch, idx) => {
     if (!ch || !ch.avatar) return null;
     const v2 = ch.data || {};
     const exts = v2.extensions || {};
-    const rawTags = Array.isArray(ch.tags) ? ch.tags : (Array.isArray(v2.tags) ? v2.tags : []);
-    const tags = Array.from(new Set(rawTags.filter(Boolean).map(String)));
+    const mappedTagNames = Array.isArray(tagMap[ch.avatar])
+      ? tagMap[ch.avatar].map((id) => globalTagsById.get(String(id))).filter(Boolean)
+      : [];
+    const chTags = Array.isArray(ch.tags) ? ch.tags : [];
+    const v2Tags = Array.isArray(v2.tags) ? v2.tags : [];
+    const tags = Array.from(new Set([...chTags, ...v2Tags, ...mappedTagNames].filter(Boolean).map(String)));
     const worldbook = String(exts.world || v2.character_book?.name || '').trim();
     const isCurrent = (curAvatar && ch.avatar === curAvatar) || (curIdx >= 0 && idx === curIdx);
-    const fav = isFavFlag(ch.fav) || isFavFlag(exts.fav);
+    const fav = ch.fav !== undefined
+      ? isFavFlag(ch.fav)
+      : (exts.fav !== undefined ? isFavFlag(exts.fav) : false);
     const desc = String(ch.description || v2.description || '');
     const personality = String(ch.personality || v2.personality || '');
     const scenario = String(ch.scenario || v2.scenario || '');
@@ -210,11 +224,82 @@ export async function exportCharactersBundle(items) {
   downloadJsonFile({ app: 'TavernDeck', type: 'character_bundle', exportedAt: Date.now(), count: cards.length, cards }, `TavernDeck-角色卡打包-${dateStr}.json`);
 }
 
+function syncNativeTagMapForChar(st, avatar, nextTags) {
+  if (!st || !avatar || !Array.isArray(st.tags) || !st.tagMap || typeof st.tagMap !== 'object') return false;
+  const tagIdByName = new Map();
+  st.tags.forEach((t) => {
+    if (t && t.id && t.name) tagIdByName.set(String(t.name), String(t.id));
+  });
+  const ids = [];
+  let created = false;
+  (nextTags || []).forEach((name) => {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    let id = tagIdByName.get(clean);
+    if (!id) {
+      id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      st.tags.push({
+        id,
+        name: clean,
+        folder_type: 'NONE',
+        filter_state: 'UNDEFINED',
+        create_date: Date.now(),
+        color: '',
+        color2: '',
+      });
+      tagIdByName.set(clean, id);
+      created = true;
+    }
+    if (!ids.includes(id)) ids.push(id);
+  });
+  st.tagMap[avatar] = ids;
+  if (typeof st.saveSettingsDebounced === 'function') {
+    st.saveSettingsDebounced();
+  }
+  return created;
+}
+
+export async function setCharacterFav(avatar, nextFav) {
+  const flag = !!nextFav;
+  await mergeCharAttributes({
+    avatar,
+    fav: String(flag),
+    data: { extensions: { fav: flag } },
+  });
+  const st = getST();
+  const ch = Array.isArray(st?.characters) ? st.characters.find((c) => c && c.avatar === avatar) : null;
+  if (ch) {
+    ch.fav = flag;
+    ch.data = ch.data || {};
+    ch.data.extensions = ch.data.extensions || {};
+    ch.data.extensions.fav = flag;
+  }
+  return flag;
+}
+
+export async function saveCharacterTags(avatar, nextTags) {
+  const cleanTags = Array.from(new Set((Array.isArray(nextTags) ? nextTags : []).map((s) => String(s || '').trim()).filter(Boolean)));
+  await mergeCharAttributes({
+    avatar,
+    tags: cleanTags,
+    data: { tags: cleanTags },
+  });
+  const st = getST();
+  const ch = Array.isArray(st?.characters) ? st.characters.find((c) => c && c.avatar === avatar) : null;
+  if (ch) {
+    ch.tags = cleanTags.slice();
+    ch.data = ch.data || {};
+    ch.data.tags = cleanTags.slice();
+  }
+  syncNativeTagMapForChar(st, avatar, cleanTags);
+  return cleanTags;
+}
+
 export async function batchToggleFav(items, targetFav) {
   let ok = 0;
   for (const it of items) {
     if (!!it.fav === !!targetFav) continue;
-    await mergeCharAttributes({ avatar: it.avatar, fav: String(!!targetFav) });
+    await setCharacterFav(it.avatar, !!targetFav);
     ok++;
   }
   return ok;
@@ -231,7 +316,7 @@ export async function batchUpdateTags(items, addTags, removeTags) {
     ]));
     const changed = next.length !== it.tags.length || next.some((t, i) => t !== it.tags[i]);
     if (!changed) continue;
-    await mergeCharAttributes({ avatar: it.avatar, tags: next });
+    await saveCharacterTags(it.avatar, next);
     ok++;
   }
   return ok;
@@ -244,7 +329,7 @@ export async function renameTagAcrossAll(items, oldTag, newTag) {
   for (const it of items) {
     if (!it.tags.includes(oldTag)) continue;
     const next = Array.from(new Set(it.tags.map((t) => (t === oldTag ? cleanNew : t))));
-    await mergeCharAttributes({ avatar: it.avatar, tags: next });
+    await saveCharacterTags(it.avatar, next);
     ok++;
   }
   return ok;
@@ -256,10 +341,32 @@ export async function deleteTagAcrossAll(items, tag) {
   for (const it of items) {
     if (!it.tags.includes(tag)) continue;
     const next = it.tags.filter((t) => t !== tag);
-    await mergeCharAttributes({ avatar: it.avatar, tags: next });
+    await saveCharacterTags(it.avatar, next);
     ok++;
   }
   return ok;
+}
+
+export async function deleteCharacterChat(avatar, fileName) {
+  if (!avatar || !fileName) throw new Error('缺少角色或对话文件名');
+  const st = getST();
+  const headers = typeof st?.getRequestHeaders === 'function'
+    ? st.getRequestHeaders()
+    : { 'Content-Type': 'application/json' };
+  const chatfile = String(fileName).endsWith('.jsonl') ? String(fileName) : `${fileName}.jsonl`;
+  const res = await fetch('/api/chats/delete', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      chatfile,
+      avatar_url: avatar,
+    }),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(txt || `HTTP ${res.status}`);
+  }
+  return true;
 }
 
 export async function batchBindWorldbook(items, bookName) {
@@ -282,15 +389,41 @@ export async function batchBindWorldbook(items, bookName) {
 
 export async function importCharacterFile(file) {
   if (!file) throw new Error('未选择文件');
-  if (!hasTH('importRawCharacter')) {
-    throw new Error('当前酒馆助手版本不支持 importRawCharacter 接口');
+  const rawName = String(file.name || 'character.png');
+  const extMatch = rawName.match(/\.([A-Za-z0-9]+)$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'png';
+  const baseName = extMatch ? rawName.slice(0, -extMatch[0].length) : rawName;
+  const normalizedName = `${baseName}.${ext}`;
+
+  const st = getST();
+  const rawHeaders = typeof st?.getRequestHeaders === 'function' ? st.getRequestHeaders() : {};
+  const headers = Object.assign({}, rawHeaders);
+  delete headers['Content-Type'];
+  delete headers['content-type'];
+
+  try {
+    const formData = new FormData();
+    formData.append('avatar', file, normalizedName);
+    formData.append('file_type', ext);
+    const res = await fetch('/api/characters/import', {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+    if (res.ok) return true;
+    const errText = await res.text().catch(() => '');
+    throw new Error(errText || `HTTP ${res.status}`);
+  } catch (apiErr) {
+    if (hasTH('importRawCharacter')) {
+      const res = await callTH('importRawCharacter', baseName, file);
+      if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
+        const txt = await res.text?.().catch(() => '');
+        throw new Error(txt || apiErr.message || `导入失败 (HTTP ${res.status})`);
+      }
+      return true;
+    }
+    throw apiErr;
   }
-  const res = await callTH('importRawCharacter', file.name, file);
-  if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
-    const txt = await res.text?.().catch(() => '');
-    throw new Error(txt || `导入失败 (HTTP ${res.status})`);
-  }
-  return true;
 }
 
 export async function loadCharacterExtensionOverview(avatar) {
