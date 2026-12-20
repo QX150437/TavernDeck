@@ -1,5 +1,10 @@
 # TavernDeck 更新日志
 
+- **v1.8.0** (2026-12-20)
+  - 拆分超大模块 `src/store.js` 为 `src/storage-backend.js`（快照载荷、后端文件/TauriTavern 适配与按天日志队列）、`src/storage-diag.js`（`localStorage` 分类诊断与回收站）和核心 `src/store.js`，通过 re-export 保持全部对外接口 100% 兼容，单文件体量回归健康区间。
+  - 修复 `src/ui-ai-ref.js` 在预设名或世界书名自身包含 `::` 时参考条目 key 解析被截断的问题，同时完全兼容既有草稿格式。
+  - 同步更新 `src/dev-tools.js` 源码归属列表与 `AI_GUIDE.md` 模块索引表。
+
 - **v1.7.9** (2026-12-20)
   - 完善 `hasUnsavedPresetChanges`，补齐对 `prompts_unused`（未添加池）、`settings`（生成参数）以及预设正则的未保存变动检测。
   - 补全重命名预设/世界书时的关联数据迁移（快照目标名、AI 编辑草稿、变量忽略列表及临时加载世界书索引），并在世界书重命名 `rebind` 异常时自动回滚新建副本避免重复。
