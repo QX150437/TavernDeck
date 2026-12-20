@@ -1,5 +1,22 @@
 # TavernDeck 更新日志
 
+- **v1.8.0** (2026-12-20)
+  - 拆分超大模块 `src/store.js` 为 `src/storage-backend.js`（快照载荷、后端文件/TauriTavern 适配与按天日志队列）、`src/storage-diag.js`（`localStorage` 分类诊断与回收站）和核心 `src/store.js`，通过 re-export 保持全部对外接口 100% 兼容，单文件体量回归健康区间。
+  - 修复 `src/ui-ai-ref.js` 在预设名或世界书名自身包含 `::` 时参考条目 key 解析被截断的问题，同时完全兼容既有草稿格式。
+  - 同步更新 `src/dev-tools.js` 源码归属列表与 `AI_GUIDE.md` 模块索引表。
+
+- **v1.7.9** (2026-12-20)
+  - 完善 `hasUnsavedPresetChanges`，补齐对 `prompts_unused`（未添加池）、`settings`（生成参数）以及预设正则的未保存变动检测。
+  - 补全重命名预设/世界书时的关联数据迁移（快照目标名、AI 编辑草稿、变量忽略列表及临时加载世界书索引），并在世界书重命名 `rebind` 异常时自动回滚新建副本避免重复。
+  - 优化输入性能：正则实时测试（`ui-regex-test.js`）改为 150ms 防抖并仅局部刷新结果区，避免闪烁卡顿；预设、世界书与 AI 编辑搜索框统一增加 120ms 防抖。
+  - 对齐 MVU AI 更新（`mvuAiUpdate`）交互体验：补齐请求读秒、手动终止（`AbortController` + `stopGenerationById`）与底部报错详情栏（复用 `aiErrorDetail`）。
+
+- **v1.7.8** (2026-12-20)
+  - 修复预设/世界书 AI 编辑草稿恢复时遗漏 `persona::` 参考条目的问题，并将 `src/ui-ai-assistant.js` 中部的 `import` 语句统一移至文件顶部。
+  - 完善 `copyToClipboard` 的异常处理，在 `TavernHelper.builtin.copyText` 或 `navigator.clipboard.writeText` 报错时自动降级回退。
+  - 移除 `src/ui-snapshots.js` 中未调用的 `renderQuickCreateModal` 死代码。
+  - 在 `cleanupDOM` 中补充清理 `aiEditJobs` / `personaAiJobs` 的定时器、`AbortController` 与运行中生成请求，避免卸载重载后残留。
+
 - **v1.7.7** (2026-12-20)
   - 补全 `src/dev-tools.js` 源码归属列表（`edit-draft.js` / `ui-personas.js` / `ui-ai-ref.js` / `ui-regex-test.js`），完善异常捕获与堆栈定位。
   - 为 User 人设手动内容编辑（`personaContentEdit`）补齐防丢失编辑草稿与恢复横幅支持。

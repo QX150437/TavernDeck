@@ -3,6 +3,20 @@ import { state } from './store.js';
 import { getPresetRegexes } from './preset-manager.js';
 import { ICONS, uiCtx } from './ui-common.js';
 
+function extractPresetNameFromRefKey(rk) {
+  const s = String(rk || '');
+  if (!s.startsWith('preset::')) return '';
+  const m = s.match(/^preset::([\s\S]+)::(?:prompts|prompts_unused|regex)::(?:id|idx)::/);
+  return m ? m[1] : s.slice(8).split('::')[0];
+}
+
+function extractWbNameFromRefKey(rk) {
+  const s = String(rk || '');
+  if (!s.startsWith('wb::')) return '';
+  const m = s.match(/^wb::([\s\S]+)::(?:uid|idx)::/);
+  return m ? m[1] : s.slice(4).split('::')[0];
+}
+
 export function buildPresetRefItemsList(presetName, presetData, regexListOverride = null) {
   const out = [];
   const seen = new Set();
@@ -186,11 +200,11 @@ export function hydrateSelectedRefData(ai) {
   ai.refSelectedKeys.forEach((rk) => {
     if (ai.refSelectedData.has(rk)) return;
     if (rk.startsWith('preset::')) {
-      const sName = rk.slice(8).split('::')[0];
+      const sName = extractPresetNameFromRefKey(rk);
       const hit = getPresetRefItems(ai, sName).find((x) => x.refKey === rk);
       if (hit) ai.refSelectedData.set(rk, hit);
     } else if (rk.startsWith('wb::')) {
-      const bName = rk.slice(4).split('::')[0];
+      const bName = extractWbNameFromRefKey(rk);
       const { items } = getWorldbookRefItemsSync(ai, bName);
       const hit = items.find((x) => x.refKey === rk);
       if (hit) ai.refSelectedData.set(rk, hit);
@@ -206,7 +220,7 @@ export async function resolveAllSelectedReferenceItems(ai) {
   const missingBooks = new Set();
   ai.refSelectedKeys.forEach((rk) => {
     if (!ai.refSelectedData.has(rk) && rk.startsWith('wb::')) {
-      const bName = rk.slice(4).split('::')[0];
+      const bName = extractWbNameFromRefKey(rk);
       if (bName) missingBooks.add(bName);
     }
   });
@@ -374,9 +388,9 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
     let it = ai.refSelectedData.get(rk);
     if (!it) {
       if (rk.startsWith('preset::')) {
-        it = getPresetRefItems(ai, rk.slice(8).split('::')[0]).find((x) => x.refKey === rk);
+        it = getPresetRefItems(ai, extractPresetNameFromRefKey(rk)).find((x) => x.refKey === rk);
       } else if (rk.startsWith('wb::')) {
-        it = getWorldbookRefItemsSync(ai, rk.slice(4).split('::')[0]).items.find((x) => x.refKey === rk);
+        it = getWorldbookRefItemsSync(ai, extractWbNameFromRefKey(rk)).items.find((x) => x.refKey === rk);
       } else if (rk.startsWith('persona::')) {
         it = getPersonaRefItems(ai).find((x) => x.refKey === rk);
       }
@@ -466,10 +480,10 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
     } else {
       ai.refSelectedKeys.add(k);
       if (k.startsWith('preset::')) {
-        const hit = getPresetRefItems(ai, k.slice(8).split('::')[0]).find((x) => x.refKey === k);
+        const hit = getPresetRefItems(ai, extractPresetNameFromRefKey(k)).find((x) => x.refKey === k);
         if (hit) ai.refSelectedData.set(k, hit);
       } else if (k.startsWith('wb::')) {
-        const hit = getWorldbookRefItemsSync(ai, k.slice(4).split('::')[0]).items.find((x) => x.refKey === k);
+        const hit = getWorldbookRefItemsSync(ai, extractWbNameFromRefKey(k)).items.find((x) => x.refKey === k);
         if (hit) ai.refSelectedData.set(k, hit);
       } else if (k.startsWith('persona::')) {
         const hit = getPersonaRefItems(ai).find((x) => x.refKey === k);

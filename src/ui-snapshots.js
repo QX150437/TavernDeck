@@ -958,42 +958,6 @@ export const snapshotsUiModule = {
     return false;
   },
 
-  renderQuickCreateModal(kind, targetName) {
-    const isWb = kind === 'worldbook';
-    const m = state.modal;
-    const mode = m.quickSnapMode === 'full' ? 'full' : 'state';
-    const dName = m.quickSnapName || '';
-    const dNote = m.quickSnapNote || '';
-    return `
-      <div class='td-modal td-modal-sm'>
-        <div class='td-modal-head'>
-          <div class='td-modal-title'>${ICONS.camera} 新建${isWb ? '世界书' : '预设'}快照</div>
-          <button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
-        </div>
-        <div class='td-modal-body'>
-          <div class='td-field'>
-            <label class='td-label'>目标${isWb ? '世界书' : '预设'}：${escapeHtml(targetName || '当前')}</label>
-            <input class='td-input' id='td-qsnap-name' type='text' placeholder='快照名称（留空自动生成）' value='${escapeHtml(dName)}' />
-            <input class='td-input' id='td-qsnap-note' type='text' placeholder='备注说明（可选）' value='${escapeHtml(dNote)}' />
-          </div>
-          <div class='td-seg-grid'>
-            <button type='button' class='td-seg-card ${mode === 'state' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='state' style='padding:8px 10px;'>
-              <div class='td-seg-title' style='font-size:12.5px;'>开关状态快照</div>
-              <div class='td-seg-desc'>极轻量，记录条目启用状态</div>
-            </button>
-            <button type='button' class='td-seg-card single-card ${mode === 'full' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='full' style='padding:8px 10px;'>
-              <div class='td-seg-title' style='font-size:12.5px;'>${isWb ? '完整世界书快照' : '完整预设快照'}</div>
-              <div class='td-seg-desc'>${isWb ? '含全部条目正文、关键词与策略' : '含全部提示词正文与生成参数'}</div>
-            </button>
-          </div>
-        </div>
-        <div class='td-modal-foot'>
-          <button class='td-btn' data-action='close-select-popup'>取消</button>
-          <button class='td-btn primary' data-action='qsnap-confirm'>${ICONS.camera} 保存快照</button>
-        </div>
-      </div>`;
-  },
-
   handleChange(e) {
     const target = e.target;
     if (!target) return false;

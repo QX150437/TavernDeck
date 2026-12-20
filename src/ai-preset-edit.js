@@ -1083,6 +1083,8 @@ export async function runAiMvuUpdate({
   ruleEntries,
   instruction,
   apiCfg,
+  generationId,
+  signal,
 }) {
   const systemPrompt = [
     '你是一个专业的 SillyTavern (酒馆) MVU (MagVarUpdate) 变量状态更新助手。',
@@ -1133,6 +1135,8 @@ export async function runAiMvuUpdate({
     systemPrompt,
     userPrompt: blocks.join('\n\n'),
     apiCfg,
+    generationId,
+    signal,
   });
   if (!String(replyText).trim()) {
     throw new Error('AI 返回内容为空');

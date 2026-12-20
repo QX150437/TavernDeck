@@ -1,7 +1,7 @@
 export const APP_NAME = 'TavernDeck';
 export const APP_SHORT = 'TD';
 export const APP_CN = '酒馆总控台';
-export const APP_VERSION = 'v1.7.7';
+export const APP_VERSION = 'v1.8.0';
 export const STORAGE_KEY = 'TavernDeck';
 export const SCHEMA_VERSION = 3;
 export const ROOT_ID = 'tavern-deck-root';
@@ -367,17 +367,26 @@ export function cloneItemRef(ref) {
 }
 
 export async function copyToClipboard(text) {
+  const str = String(text ?? '');
   const th = getTH();
   if (th && th.builtin && typeof th.builtin.copyText === 'function') {
-    th.builtin.copyText(text);
-    return;
+    try {
+      await Promise.resolve(th.builtin.copyText(str));
+      return;
+    } catch (e) {
+      logWarn('TavernHelper.builtin.copyText 复制失败，尝试降级', e);
+    }
   }
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    await navigator.clipboard.writeText(text);
-    return;
+    try {
+      await navigator.clipboard.writeText(str);
+      return;
+    } catch (e) {
+      logWarn('navigator.clipboard.writeText 复制失败，尝试降级', e);
+    }
   }
   const ta = document.createElement('textarea');
-  ta.value = text;
+  ta.value = str;
   document.body.appendChild(ta);
   ta.select();
   const ok = document.execCommand('copy');

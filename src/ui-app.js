@@ -11,6 +11,7 @@ import {
 import { refreshAllCatalogs, resolveGroupItemStatus } from './catalog.js';
 import { syncTopBarButton } from './native-ui.js';
 import { isInActiveChat } from './worldbook-manager.js';
+import { stopAiGenerationRequest } from './ai-preset-edit.js';
 import {
   flushActiveMergeDraft, scheduleActiveMergeDraftSave, discardPendingCustomMergeDraft,
 } from './merge-ui.js';
@@ -1119,6 +1120,24 @@ export function mountUI() {
 export function cleanupDOM() {
   unbindDragListeners();
   if (editHistory.timer) clearTimeout(editHistory.timer);
+  [state.aiEditJobs, state.personaAiJobs].forEach((jobsMap) => {
+    if (!(jobsMap instanceof Map)) return;
+    jobsMap.forEach((job) => {
+      if (!job) return;
+      job.cancelled = true;
+      if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
+      const ai = job.aiCtx;
+      if (ai) {
+        ai.loading = false;
+        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+        try { ai._abortController?.abort(); } catch (e) {}
+        if (ai._generationId) stopAiGenerationRequest(ai._generationId);
+        ai._abortController = null;
+        ai._generationId = '';
+      }
+    });
+    jobsMap.clear();
+  });
   document.removeEventListener('click', onHostWandClick, true);
   window.removeEventListener('beforeunload', onHostBeforeUnload);
   window.removeEventListener('pagehide', onHostBeforeUnload);

@@ -17,8 +17,20 @@ import {
 import {
   buildRegexAttrFieldsHtml, readRegexAttrFields, openRegexTestPreview,
 } from './ui-regex-test.js';
+import { renderQuickInsertHtml } from './ui-snippets.js';
+import { renderSearchableTextareaHtml, bindEditorSearchEvents, syncEditorSearchHighlights } from './ui-editor-search.js';
+import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
 
 let aiDraftSaveTimer = null;
+let aiSearchRenderTimer = null;
+
+function scheduleAiPreviewRender() {
+  if (aiSearchRenderTimer) clearTimeout(aiSearchRenderTimer);
+  aiSearchRenderTimer = setTimeout(() => {
+    aiSearchRenderTimer = null;
+    uiCtx.renderPreviewModal();
+  }, 120);
+}
 
 function getAiDraftKey(type) {
   if (type === 'pmAiEdit' && state.modal?.type === 'presetDetail') {
@@ -237,7 +249,7 @@ export function createAiEditPreviewCtx(type) {
       if (resolved) selectedKeys.add(resolved);
     });
     (Array.isArray(rawDraft.refSelected) ? rawDraft.refSelected : []).forEach((t) => {
-      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::'))) {
+      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::') || t.startsWith('persona::'))) {
         refSelectedKeys.add(t);
         return;
       }
@@ -324,9 +336,6 @@ export function flushAiEditDraft(previewLayerEl) {
   syncAiPreviewDraftInputs(previewLayerEl);
   persistAiEditDraft(pc);
 }
-import { renderQuickInsertHtml } from './ui-snippets.js';
-import { renderSearchableTextareaHtml, bindEditorSearchEvents, syncEditorSearchHighlights } from './ui-editor-search.js';
-import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
 
 function readAiResultEditSnapshot(selectLayerEl, itemType) {
   const q = (sel) => selectLayerEl?.querySelector(sel);
@@ -1383,13 +1392,13 @@ export const aiAssistantUiModule = {
         });
       return true;
     }
-    if (action === 'ai-view-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit')) {
+    if (action === 'ai-view-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit' || state.previewCtx?.type === 'mvuAiUpdate')) {
       if (!state.previewCtx.lastError) return true;
       state.selectPopup = { type: 'aiErrorDetail' };
       uiCtx.renderSelectPopup();
       return true;
     }
-    if (action === 'ai-clear-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit')) {
+    if (action === 'ai-clear-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit' || state.previewCtx?.type === 'mvuAiUpdate')) {
       state.previewCtx.lastError = null;
       uiCtx.renderPreviewModal();
       return true;
@@ -1736,8 +1745,8 @@ export const aiAssistantUiModule = {
 
     if (id === 'td-ai-tpl-name' && state.previewCtx) { state.previewCtx.tplDraftName = target.value; return true; }
     if (id === 'td-ai-tpl-content' && state.previewCtx) { state.previewCtx.tplDraftContent = target.value; return true; }
-    if (id === 'td-ai-ref-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit')) { state.previewCtx.refSearch = target.value; uiCtx.renderPreviewModal(); return true; }
-    if (id === 'td-ai-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) { state.previewCtx.search = target.value; uiCtx.renderPreviewModal(); return true; }
+    if (id === 'td-ai-ref-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit')) { state.previewCtx.refSearch = target.value; scheduleAiPreviewRender(); return true; }
+    if (id === 'td-ai-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) { state.previewCtx.search = target.value; scheduleAiPreviewRender(); return true; }
     return false;
   },
 

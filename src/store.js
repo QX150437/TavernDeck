@@ -1,366 +1,77 @@
 import {
   STORAGE_KEY, SCHEMA_VERSION,
-  getST, getTTStore, hasTH, callTH, notify, genId, makeItemKey, cloneItemRef, logWarn, logError,
+  getTTStore, hasTH, callTH, notify, genId, makeItemKey, cloneItemRef, logWarn, logError,
 } from './utils.js';
-import { pushDevLog, getDevLogsStorageInfo } from './dev-tools.js';
+import { getDevLogsStorageInfo } from './dev-tools.js';
+import {
+  SNAPSHOT_PAYLOADS_STORAGE_KEY,
+  configureStorageBackend,
+  getUtf8ByteLength,
+  serializeRegExpDeep,
+  reviveRegExpDeep,
+  stringifyWithRegExp,
+  parseWithRegExp,
+  normalizeBackendFileName,
+  invalidateSnapshotPayloadCache,
+  readAllSnapshotPayloads,
+  writeAllSnapshotPayloads,
+  setSnapshotPayloadLocal,
+  hasSnapshotPayload,
+  getSnapshotPayload,
+  setSnapshotPayload,
+  deleteBackendFileByName,
+  deleteSnapshotPayload,
+  getSnapshotPayloadSizeBytes,
+  getPendingBackendLogCount,
+  enqueueBackendLogPersist,
+  flushBackendLogQueue,
+  getBackendLogDayDetail,
+  deleteBackendLogDay,
+  clearAllBackendLogDays,
+} from './storage-backend.js';
+import {
+  MERGE_DRAFTS_STORAGE_KEY,
+  EDIT_DRAFTS_STORAGE_KEY,
+  configureStorageDiag,
+  getLocalStorageEntriesDiagnostics,
+  getLocalStorageItemPreview,
+  loadLsTrashFromBackendIfNeeded,
+  getLsTrashBatches,
+  getLsTrashTotalCount,
+  restoreLsTrashItem,
+  restoreLsTrashBatch,
+  deleteLsTrashBatch,
+  clearLsTrash,
+  deleteLocalStorageKey,
+  cleanSafeLocalStorageKeys,
+} from './storage-diag.js';
 
-const MERGE_DRAFTS_STORAGE_KEY = 'TavernDeck_mergeDrafts_v1';
-const SNAPSHOT_PAYLOADS_STORAGE_KEY = 'TavernDeck_snapshotPayloads_v1';
-const EDIT_DRAFTS_STORAGE_KEY = 'TavernDeck_editDrafts_v1';
-const LS_TRASH_FILE = 'taverndeck_ls_trash.json';
-const MAX_LS_TRASH_BATCHES = 15;
-
-export function serializeRegExpDeep(val) {
-  if (val instanceof RegExp) return { __td_re: [val.source, val.flags] };
-  if (Array.isArray(val)) return val.map(serializeRegExpDeep);
-  if (val && typeof val === 'object') {
-    const out = {};
-    Object.keys(val).forEach((k) => { out[k] = serializeRegExpDeep(val[k]); });
-    return out;
-  }
-  return val;
-}
-
-export function reviveRegExpDeep(val) {
-  if (Array.isArray(val)) return val.map(reviveRegExpDeep);
-  if (val && typeof val === 'object') {
-    if (Array.isArray(val.__td_re) && val.__td_re.length === 2) {
-      try { return new RegExp(val.__td_re[0], val.__td_re[1]); } catch (e) { return String(val.__td_re[0] || ''); }
-    }
-    const out = {};
-    Object.keys(val).forEach((k) => { out[k] = reviveRegExpDeep(val[k]); });
-    return out;
-  }
-  return val;
-}
-
-function stringifyWithRegExp(obj) {
-  return JSON.stringify(serializeRegExpDeep(obj));
-}
-
-function parseWithRegExp(str) {
-  return reviveRegExpDeep(JSON.parse(str));
-}
-
-let snapshotPayloadCache = null;
-
-function readAllSnapshotPayloads() {
-  if (snapshotPayloadCache) return snapshotPayloadCache;
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SNAPSHOT_PAYLOADS_STORAGE_KEY) : null;
-    if (!raw) {
-      snapshotPayloadCache = {};
-      return snapshotPayloadCache;
-    }
-    const parsed = parseWithRegExp(raw);
-    snapshotPayloadCache = parsed && typeof parsed === 'object' ? parsed : {};
-    return snapshotPayloadCache;
-  } catch (e) {
-    logWarn('读取本地快照载荷失败', e);
-    snapshotPayloadCache = {};
-    return snapshotPayloadCache;
-  }
-}
-
-function jsonToBlob(jsonStr) {
-  return new Blob([String(jsonStr || '')], { type: 'application/json;charset=utf-8' });
-}
-
-function utf8ToBase64(str) {
-  const s = String(str || '');
-  if (typeof TextEncoder !== 'undefined') {
-    const bytes = new TextEncoder().encode(s);
-    let bin = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
-    }
-    return btoa(bin);
-  }
-  return btoa(unescape(encodeURIComponent(s)));
-}
-
-const TT_STORE_PREFIX = 'ttstore::';
-
-function parseTTStoreRef(raw) {
-  const s = String(raw || '').trim();
-  if (!s.startsWith(TT_STORE_PREFIX)) return null;
-  const rest = s.slice(TT_STORE_PREFIX.length);
-  const sep = rest.indexOf('::');
-  if (sep <= 0) return null;
-  return { table: rest.slice(0, sep), key: rest.slice(sep + 2) };
-}
-
-function makeTTStoreRef(table, key) {
-  return `${TT_STORE_PREFIX}${table}::${key}`;
-}
-
-function normalizeBackendFileName(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return '';
-  if (s.startsWith(TT_STORE_PREFIX)) return s;
-  const parts = s.split(/[\\/]/).filter(Boolean);
-  return parts.length > 0 ? parts[parts.length - 1] : '';
-}
-
-function getBackendFileCandidates(raw) {
-  const s = String(raw || '').trim();
-  const base = normalizeBackendFileName(s);
-  const out = [];
-  const push = (v) => { if (v && !out.includes(v)) out.push(v); };
-  push(base);
-  if (base) {
-    push(`/user/files/${base}`);
-    push(`user/files/${base}`);
-  }
-  push(s);
-  return out;
-}
-
-function writeAllSnapshotPayloads(map) {
-  snapshotPayloadCache = map || {};
-  try {
-    if (typeof localStorage === 'undefined') return true;
-    const keys = Object.keys(snapshotPayloadCache);
-    if (keys.length === 0) {
-      localStorage.removeItem(SNAPSHOT_PAYLOADS_STORAGE_KEY);
-    } else {
-      localStorage.setItem(SNAPSHOT_PAYLOADS_STORAGE_KEY, stringifyWithRegExp(snapshotPayloadCache));
-    }
-    return true;
-  } catch (e) {
-    logWarn('写入本地快照载荷失败（可能超出浏览器存储配额）', e);
-    notify('warning', '本地浏览器存储空间不足');
-    return false;
-  }
-}
-
-export function setSnapshotPayloadLocal(snapId, payload) {
-  if (!snapId || !payload) return 0;
-  const map = readAllSnapshotPayloads();
-  const serialized = serializeRegExpDeep(payload);
-  map[snapId] = reviveRegExpDeep(serialized);
-  const bytes = getUtf8ByteLength(JSON.stringify(serialized));
-  writeAllSnapshotPayloads(map);
-  return bytes;
-}
-
-export function hasSnapshotPayload(snap) {
-  if (!snap) return false;
-  if (snap.payloadFile) return true;
-  const map = readAllSnapshotPayloads();
-  return !!map[snap.id];
-}
-
-export async function getSnapshotPayload(snapOrId) {
-  if (!snapOrId) return null;
-  const snap = typeof snapOrId === 'string'
-    ? (state.store.snapshots || []).find((s) => s.id === snapOrId)
-    : snapOrId;
-  const snapId = typeof snapOrId === 'string' ? snapOrId : snapOrId.id;
-
-  if (snap?.payloadFile) {
-    const ttRef = parseTTStoreRef(snap.payloadFile);
-    const ttStore = ttRef ? getTTStore() : null;
-    if (ttRef && ttStore) {
-      try {
-        const blob = await ttStore.getBlob({ namespace: STORAGE_KEY, table: ttRef.table, key: ttRef.key });
-        if (blob) {
-          const text = await blob.text();
-          if (text) return parseWithRegExp(text);
-        }
-      } catch (e) {}
-    }
-    const base = normalizeBackendFileName(snap.payloadFile);
-    if (hasTH('getTavernFile')) {
-      for (const cand of [base, snap.payloadFile].filter((v, i, a) => v && a.indexOf(v) === i)) {
-        try {
-          const res = await callTH('getTavernFile', cand);
-          if (res && res.ok) {
-            const text = await res.text();
-            if (text) return parseWithRegExp(text);
-          }
-        } catch (e) {}
-      }
-    }
-    if (base && typeof fetch === 'function') {
-      for (const url of [`/user/files/${encodeURIComponent(base)}`, `user/files/${encodeURIComponent(base)}`]) {
-        try {
-          const res = await fetch(url);
-          if (res && res.ok) {
-            const text = await res.text();
-            if (text) return parseWithRegExp(text);
-          }
-        } catch (e) {}
-      }
-    }
-  }
-
-  if (snapId) {
-    const map = readAllSnapshotPayloads();
-    if (map[snapId]) return map[snapId];
-  }
-  return null;
-}
-
-export async function setSnapshotPayload(snapId, payload, opts = {}) {
-  if (!snapId || !payload) return { fileName: '', bytes: 0, storage: 'none' };
-  const serialized = serializeRegExpDeep(payload);
-  const jsonStr = JSON.stringify(serialized);
-  const bytes = getUtf8ByteLength(jsonStr);
-
-  const ttStore = getTTStore();
-  if (ttStore) {
-    await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'snapshots', key: snapId, data: jsonToBlob(jsonStr) });
-    const fileName = makeTTStoreRef('snapshots', snapId);
-    const prevNorm = normalizeBackendFileName(opts.prevFileName);
-    if (prevNorm && prevNorm !== fileName) {
-      await deleteBackendFileByName(opts.prevFileName, { silent: true });
-    }
-    const localMap = readAllSnapshotPayloads();
-    if (Object.prototype.hasOwnProperty.call(localMap, snapId)) {
-      delete localMap[snapId];
-      writeAllSnapshotPayloads(localMap);
-    }
-    return { fileName, bytes, storage: 'ttstore' };
-  }
-
-  if (hasTH('uploadTavernFile')) {
-    const desiredName = opts.prevFileName
-      ? `taverndeck_snap_${snapId}_${Date.now().toString(36)}.json`
-      : `taverndeck_snap_${snapId}.json`;
-    const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
-    const fileName = normalizeBackendFileName(actualName) || desiredName;
-    const prevNorm = normalizeBackendFileName(opts.prevFileName);
-    if (prevNorm && prevNorm !== fileName && hasTH('deleteTavernFile')) {
-      for (const cand of getBackendFileCandidates(opts.prevFileName)) {
-        try {
-          await callTH('deleteTavernFile', cand);
-          break;
-        } catch (e) {
-          logWarn(`清理旧快照文件「${cand}」失败`, e);
-        }
-      }
-    }
-    const localMap = readAllSnapshotPayloads();
-    if (Object.prototype.hasOwnProperty.call(localMap, snapId)) {
-      delete localMap[snapId];
-      writeAllSnapshotPayloads(localMap);
-    }
-    return { fileName, bytes, storage: 'file' };
-  }
-
-  setSnapshotPayloadLocal(snapId, payload);
-  return { fileName: '', bytes, storage: 'local' };
-}
-
-async function deleteBackendFileByName(rawFileName, opts = {}) {
-  const fileName = String(rawFileName || '').trim();
-  if (!fileName) return;
-  const ttRef = parseTTStoreRef(fileName);
-  if (ttRef) {
-    const ttStore = getTTStore();
-    if (ttStore && typeof ttStore.deleteBlob === 'function') {
-      try {
-        await ttStore.deleteBlob({ namespace: STORAGE_KEY, table: ttRef.table, key: ttRef.key });
-      } catch (e) {
-        if (!opts.silent) logWarn(`删除 TauriTavern 扩展存储「${fileName}」失败`, e);
-        if (opts.strict) throw e;
-      }
-    }
-    return;
-  }
-  const base = normalizeBackendFileName(fileName);
-  const thCands = [base, fileName].filter((v, i, a) => v && a.indexOf(v) === i);
-  let deletedOk = false;
-  let lastErr = null;
-
-  if (hasTH('deleteTavernFile')) {
-    for (const cand of thCands) {
-      try {
-        await callTH('deleteTavernFile', cand);
-        deletedOk = true;
-        break;
-      } catch (e) {
-        lastErr = e;
-      }
-    }
-  }
-
-  if (!deletedOk && typeof fetch === 'function') {
-    const st = getST();
-    const headers = st && typeof st.getRequestHeaders === 'function'
-      ? st.getRequestHeaders()
-      : { 'Content-Type': 'application/json' };
-    const apiCands = [
-      base,
-      base ? `user/files/${base}` : '',
-      base ? `/user/files/${base}` : '',
-      base ? `files/${base}` : '',
-      base ? `/files/${base}` : '',
-      fileName,
-    ].filter((v, i, a) => v && a.indexOf(v) === i);
-
-    for (const p of apiCands) {
-      try {
-        const res = await fetch('/api/files/delete', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ path: p }),
-        });
-        if (res.ok || res.status === 404) {
-          deletedOk = true;
-          break;
-        }
-        const errText = await res.text().catch(() => '');
-        lastErr = new Error(errText || `HTTP ${res.status}`);
-      } catch (e) {
-        lastErr = e;
-      }
-    }
-  }
-
-  if (!deletedOk && lastErr) {
-    if (!opts.silent) logWarn(`删除酒馆后端文件「${fileName}」失败`, lastErr);
-    if (opts.strict) throw lastErr;
-  }
-}
-
-export async function deleteSnapshotPayload(snapOrId, opts = {}) {
-  const snap = typeof snapOrId === 'string'
-    ? (state.store.snapshots || []).find((s) => s.id === snapOrId)
-    : snapOrId;
-  const snapId = typeof snapOrId === 'string' ? snapOrId : snapOrId?.id;
-
-  if (snap?.payloadFile) {
-    await deleteBackendFileByName(snap.payloadFile, opts);
-    delete snap.payloadFile;
-  }
-
-  if (snapId) {
-    const map = readAllSnapshotPayloads();
-    if (Object.prototype.hasOwnProperty.call(map, snapId)) {
-      delete map[snapId];
-      writeAllSnapshotPayloads(map);
-    }
-  }
-}
-
-export function getSnapshotPayloadSizeBytes(snap) {
-  if (!snap) return 0;
-  if (typeof snap.payloadBytes === 'number' && snap.payloadBytes > 0) return snap.payloadBytes;
-  if (snap.payloadFile) return 0;
-  const map = readAllSnapshotPayloads();
-  const p = map[snap.id];
-  if (!p) return 0;
-  try {
-    const bytes = getUtf8ByteLength(stringifyWithRegExp(p));
-    snap.payloadBytes = bytes;
-    return bytes;
-  } catch (e) {
-    return 0;
-  }
-}
+export {
+  serializeRegExpDeep,
+  reviveRegExpDeep,
+  setSnapshotPayloadLocal,
+  hasSnapshotPayload,
+  getSnapshotPayload,
+  setSnapshotPayload,
+  deleteSnapshotPayload,
+  getSnapshotPayloadSizeBytes,
+  enqueueBackendLogPersist,
+  flushBackendLogQueue,
+  getBackendLogDayDetail,
+  deleteBackendLogDay,
+  clearAllBackendLogDays,
+  getLocalStorageEntriesDiagnostics,
+  getLocalStorageItemPreview,
+  loadLsTrashFromBackendIfNeeded,
+  getLsTrashBatches,
+  getLsTrashTotalCount,
+  restoreLsTrashItem,
+  restoreLsTrashBatch,
+  deleteLsTrashBatch,
+  clearLsTrash,
+  deleteLocalStorageKey,
+  cleanSafeLocalStorageKeys,
+};
 
 export function loadMergeDrafts() {
   try {
@@ -1300,16 +1011,6 @@ export async function importStoreData(data, opts) {
   saveStore(state.store);
 }
 
-function getUtf8ByteLength(str) {
-  const s = String(str || '');
-  if (!s) return 0;
-  try {
-    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length;
-    if (typeof Blob !== 'undefined') return new Blob([s]).size;
-  } catch (e) {}
-  return s.length;
-}
-
 export function getStorageDiagnostics(devLogCount = 0) {
   const storeObj = state.store || createDefaultStore();
   const globalJson = JSON.stringify(storeObj);
@@ -1390,6 +1091,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
 
   const backendLogMetaMap = extObj.backendLogDays && typeof extObj.backendLogDays === 'object' ? extObj.backendLogDays : {};
   const backendLogMetaBytes = getUtf8ByteLength(JSON.stringify(backendLogMetaMap));
+  const backendLogTotalBytes = Object.values(backendLogMetaMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
 
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
@@ -1500,8 +1202,6 @@ export function getStorageDiagnostics(devLogCount = 0) {
 
   const devLogStats = getDevLogsStorageInfo();
   const extraLoadedBooks = Object.keys(state.extraLoadedBooks || {});
-  const extraLoadedBooksCount = extraLoadedBooks.length;
-
   const autoUnpinnedCount = snapList.filter((s) => s && s.auto && !s.pinned).length;
   const fullUnpinnedCount = snapList.filter((s) => s && s.mode === 'full' && !s.pinned && (!!s.payloadFile || !!payloadMap[s.id])).length;
 
@@ -1536,16 +1236,10 @@ export function getStorageDiagnostics(devLogCount = 0) {
     backend: {
       available: (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore(),
       snapTotalBytes: backendTotalBytes,
-      logTotalBytes: (() => {
-        const logMap = storeObj.extensions?.backendLogDays || {};
-        return Object.values(logMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
-      })(),
-      totalBytes: backendTotalBytes + (() => {
-        const logMap = storeObj.extensions?.backendLogDays || {};
-        return Object.values(logMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
-      })(),
+      logTotalBytes: backendLogTotalBytes,
+      totalBytes: backendTotalBytes + backendLogTotalBytes,
       items: backendItems,
-      logItems: Object.values(storeObj.extensions?.backendLogDays || {})
+      logItems: Object.values(backendLogMetaMap)
         .filter((it) => it && it.date)
         .map((it) => ({
           date: it.date,
@@ -1585,8 +1279,8 @@ export function getStorageDiagnostics(devLogCount = 0) {
       devLogCount: devLogCount || devLogStats.count,
       devLogBytes: devLogStats.bytes,
       opStepCount: devLogStats.opStepCount,
-      pendingBackendLogCount: pendingBackendLogs.length,
-      extraLoadedBooksCount,
+      pendingBackendLogCount: getPendingBackendLogCount(),
+      extraLoadedBooksCount: extraLoadedBooks.length,
       extraLoadedBooks,
     },
     quickCounts: {
@@ -1595,10 +1289,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
       orphanCount: orphanPayloadIds.length,
       missingPayloadCount: missingPayloadSnaps.length,
     },
-    grandTotalBytes: globalTotalBytes + backendTotalBytes + (() => {
-      const logMap = storeObj.extensions?.backendLogDays || {};
-      return Object.values(logMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
-    })() + tdLocalStorageBytes,
+    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + tdLocalStorageBytes,
   };
 }
 
@@ -1614,633 +1305,6 @@ export function cleanOrphanSnapshotPayloads() {
   });
   if (removed > 0) writeAllSnapshotPayloads(map);
   return removed;
-}
-
-function inspectLocalStorageValueHint(key, val) {
-  const raw = String(val || '');
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return {
-      category: 'cache',
-      categoryLabel: '缓存/临时',
-      safety: 'safe',
-      friendlyName: `空值记录 (${key})`,
-      description: '存储内容为空字符串，可安全清理。',
-    };
-  }
-  if (trimmed === 'true' || trimmed === 'false') {
-    return {
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      safety: 'caution',
-      friendlyName: key,
-      description: `布尔开关状态标记（当前值：${trimmed}），可能属于某个扩展或界面选项。`,
-    };
-  }
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
-    return {
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      safety: 'caution',
-      friendlyName: key,
-      description: `数值状态记录（当前值：${trimmed}），可能属于某个扩展、计数或界面尺寸参数。`,
-    };
-  }
-  if ((trimmed.startsWith('{') || trimmed.startsWith('[')) && trimmed.length <= 200000) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) {
-        return {
-          category: 'ext',
-          categoryLabel: '其他扩展',
-          safety: 'caution',
-          friendlyName: key,
-          description: `JSON 列表数据（共 ${parsed.length} 项），建议点「预览」确认来源后再决定是否清理。`,
-        };
-      }
-      if (parsed && typeof parsed === 'object') {
-        const keys = Object.keys(parsed);
-        const keySet = new Set(keys);
-        if (keySet.has('stat_data') || keySet.has('initialized_lorebooks')) {
-          return {
-            category: 'th',
-            categoryLabel: '酒馆助手',
-            safety: 'caution',
-            friendlyName: `MVU 变量数据 (${key})`,
-            description: '检测到 stat_data / initialized_lorebooks 结构，属于 MVU 变量框架数据或缓存。',
-          };
-        }
-        if (keySet.has('prompts') || (keySet.has('temperature') && keySet.has('max_context'))) {
-          return {
-            category: 'st',
-            categoryLabel: '酒馆核心',
-            safety: 'caution',
-            friendlyName: `预设数据缓存 (${key})`,
-            description: '检测到预设提示词或生成参数结构，可能为酒馆预设本地备份或草稿。',
-          };
-        }
-        if (keySet.has('entries') && (keySet.has('scan_depth') || keySet.has('name'))) {
-          return {
-            category: 'st',
-            categoryLabel: '酒馆核心',
-            safety: 'caution',
-            friendlyName: `世界书数据缓存 (${key})`,
-            description: '检测到世界书条目结构，可能为世界书本地缓存或草稿。',
-          };
-        }
-        const posKeys = ['x', 'y', 'left', 'top', 'width', 'height', 'collapsed', 'open'];
-        if (keys.length > 0 && keys.length <= 8 && keys.every((k) => posKeys.includes(k))) {
-          return {
-            category: 'cache',
-            categoryLabel: '缓存/临时',
-            safety: 'safe',
-            friendlyName: `窗口位置/尺寸 (${key})`,
-            description: '记录某个悬浮窗或面板的坐标、尺寸与折叠状态，清除后通常仅恢复默认布局。',
-          };
-        }
-        const previewKeys = keys.slice(0, 4).join('、');
-        return {
-          category: 'ext',
-          categoryLabel: '其他扩展',
-          safety: 'caution',
-          friendlyName: key,
-          description: keys.length > 0
-            ? `JSON 配置对象（含 ${previewKeys}${keys.length > 4 ? ' 等' : ''} 共 ${keys.length} 个字段），可点「预览」查看详情。`
-            : '空 JSON 对象（{}），可点「预览」确认后清理。',
-        };
-      }
-    } catch (e) {}
-  }
-  return {
-    category: 'ext',
-    categoryLabel: '其他扩展',
-    safety: 'caution',
-    friendlyName: key,
-    description: `其他扩展或网页存储的文本数据（${raw.length} 字符），建议点「预览」确认归属后再清理。`,
-  };
-}
-
-function classifyLocalStorageEntry(key, val, snapIds) {
-  if (key === MERGE_DRAFTS_STORAGE_KEY) {
-    return {
-      isTd: true,
-      safety: 'safe',
-      category: 'td',
-      categoryLabel: '本插件',
-      friendlyName: 'TavernDeck 对比缝合草稿',
-      description: '未保存的预设/世界书对比缝合临时进度，清除后不影响已保存的预设和世界书。',
-    };
-  }
-  if (key === EDIT_DRAFTS_STORAGE_KEY) {
-    return {
-      isTd: true,
-      safety: 'safe',
-      category: 'td',
-      categoryLabel: '本插件',
-      friendlyName: 'TavernDeck 内容编辑草稿',
-      description: '未保存的预设/世界书/条目正文编辑草稿，防止意外刷新丢失，可安全清理。',
-    };
-  }
-  if (key === SNAPSHOT_PAYLOADS_STORAGE_KEY) {
-    const map = readAllSnapshotPayloads();
-    const mapKeys = Object.keys(map);
-    const allOrphans = mapKeys.length === 0 || mapKeys.every((id) => !snapIds.has(id));
-    return {
-      isTd: true,
-      safety: allOrphans ? 'safe' : 'caution',
-      category: 'td',
-      categoryLabel: '本插件',
-      friendlyName: 'TavernDeck 旧版快照载荷',
-      description: allOrphans
-        ? '仅包含未关联任何快照的孤儿遗留数据，可安全清除释放配额。'
-        : '旧版浏览器本地完整快照数据，建议优先点击「迁至后端」，或确认无需保留后再清除。',
-    };
-  }
-  if (/^taverndeck/i.test(key)) {
-    return {
-      isTd: true,
-      safety: 'caution',
-      category: 'td',
-      categoryLabel: '本插件',
-      friendlyName: `TavernDeck 数据 (${key})`,
-      description: '本插件关联的本地存储数据。',
-    };
-  }
-
-  if (/(?:tavern[-_]?helper|js[-_]?slash[-_]?runner|^jsr[-_.]|^th[-_.])/i.test(key)) {
-    const isCache = /log|cache|temp|tmp|debug|history/i.test(key);
-    const isAudio = /audio|bgm|ambient/i.test(key);
-    return {
-      isTd: false,
-      safety: isCache ? 'safe' : 'caution',
-      category: 'th',
-      categoryLabel: '酒馆助手',
-      friendlyName: isCache ? '酒馆助手缓存/日志' : (isAudio ? '酒馆助手音频设置' : '酒馆助手配置/状态'),
-      description: isCache
-        ? '酒馆助手 (TavernHelper) 产生的临时缓存或调试日志，可安全清理。'
-        : (isAudio
-          ? '酒馆助手背景音乐 (BGM) / 音效播放列表或音量设置。'
-          : '酒馆助手 (TavernHelper / JS-Slash-Runner) 的本地配置或脚本运行状态。'),
-    };
-  }
-  if (/(?:ejs[-_]?template|st[-_]?prompt[-_]?template|prompt[-_]?template)/i.test(key)) {
-    const isCache = /cache|compile/i.test(key);
-    return {
-      isTd: false,
-      safety: isCache ? 'safe' : 'caution',
-      category: 'th',
-      categoryLabel: '酒馆助手',
-      friendlyName: isCache ? '提示词模板编译缓存' : '提示词模板语法配置',
-      description: isCache
-        ? 'ST-Prompt-Template (EJS) 的模板编译缓存，清除后会自动重建。'
-        : 'ST-Prompt-Template (EJS) 插件的功能开关或编译设置。',
-    };
-  }
-  if (/(?:^mvu[-_.]|mag[-_]?var[-_]?update)/i.test(key)) {
-    const isCache = /cache|temp|draft/i.test(key);
-    return {
-      isTd: false,
-      safety: isCache ? 'safe' : 'caution',
-      category: 'th',
-      categoryLabel: '酒馆助手',
-      friendlyName: 'MVU 变量框架本地数据',
-      description: 'MagVarUpdate (MVU) 变量框架的本地状态或缓存记录。',
-    };
-  }
-
-  if (/^(?:account|st[-_]?account|user[-_]?account|csrf|session|auth[-_]?token)/i.test(key) || /accountstorage/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'caution',
-      category: 'st',
-      categoryLabel: '酒馆核心',
-      friendlyName: '酒馆账号/会话状态',
-      description: 'SillyTavern 登录账号或会话标识（accountStorage），清除后可能需要重新选择用户或登录。',
-    };
-  }
-  if (/movingui|movable[-_]?panels?|nav[-_]?bar|top[-_]?settings|drawer[-_]?state|panel[-_]?(?:pos|size|rect|state)|sidebar|left[-_]?nav|right[-_]?nav/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'safe',
-      category: 'st',
-      categoryLabel: '酒馆核心',
-      friendlyName: '酒馆界面布局与面板位置',
-      description: '记录酒馆可移动面板、侧边栏或抽屉的展开/位置状态，清除后仅恢复默认窗口布局。',
-    };
-  }
-  if (/^(?:st[-_.]|sillytavern[-_.])?(?:theme|custom[-_]?css|css[-_]?var|background|bg[-_]|font[-_]|ui[-_]?theme|blur|opacity)/i.test(key) || /^power_user/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'caution',
-      category: 'st',
-      categoryLabel: '酒馆核心',
-      friendlyName: '酒馆外观与主题设置',
-      description: 'SillyTavern 的界面主题、字体、背景或视觉外观本地设置。',
-    };
-  }
-  if (/^(?:language|locale|i18next|st[-_]?lang)/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'caution',
-      category: 'st',
-      categoryLabel: '酒馆核心',
-      friendlyName: '酒馆界面语言设置',
-      description: '记录当前选择的界面语言或 i18n 本地化翻译缓存，清除后将恢复默认语言。',
-    };
-  }
-  if (/^(?:selected[-_]|last[-_]?(?:char|chat|group|preset)|active[-_]?(?:char|preset)|character[-_]?sort|character[-_]?filter|world[-_]?info|worldinfo|chat[-_]?completion|text[-_]?completion|oai[-_]|kobold|novelai|openai|claude|anthropic|google|makersuite|openrouter|deepseek|proxy[-_]|connection[-_]?profile|sillytavern|st[-_.])/i.test(key)) {
-    const isUiState = /(?:sort|filter|scroll|collapsed|expanded|last[-_]|selected[-_])/i.test(key);
-    return {
-      isTd: false,
-      safety: isUiState ? 'safe' : 'caution',
-      category: 'st',
-      categoryLabel: '酒馆核心',
-      friendlyName: isUiState ? '酒馆列表排序/选中状态' : '酒馆核心配置状态',
-      description: isUiState
-        ? '记录酒馆角色/聊天/世界书的排序、筛选或最近选中项，清除后仅恢复默认视图。'
-        : 'SillyTavern 原生功能的本地配置或连接状态记录。',
-    };
-  }
-
-  if (/eruda|vconsole/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'safe',
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      friendlyName: '移动端调试控制台 (Eruda/vConsole)',
-      description: '移动端网页调试工具的面板位置与开关状态，可安全清理。',
-    };
-  }
-  if (/codemirror|monaco|ace[-_]?editor/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'safe',
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      friendlyName: '代码编辑器本地状态',
-      description: '网页代码编辑器记录的光标、折叠或历史状态，可安全清理。',
-    };
-  }
-  if (/^(?:qr[-_.]|quick[-_]?reply)/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'caution',
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      friendlyName: '快速回复 (Quick Reply) 状态',
-      description: '酒馆快速回复扩展的本地配置或按钮栏状态。',
-    };
-  }
-  if (/(?:tts|sovits|vits|silero|elevenlabs|edge[-_]?tts)/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'caution',
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      friendlyName: '语音合成 (TTS) 扩展设置',
-      description: '语音合成扩展的音色、语速或接口本地配置。',
-    };
-  }
-  if (/(?:memory|summary|vector|rag|embedding|chromadb|vectra)/i.test(key)) {
-    const isCache = /cache|index|embed/i.test(key);
-    return {
-      isTd: false,
-      safety: isCache ? 'safe' : 'caution',
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      friendlyName: isCache ? '记忆/向量索引缓存' : '记忆/总结扩展配置',
-      description: isCache
-        ? '记忆增强或向量检索扩展的本地缓存数据，清除后通常可重新生成。'
-        : '记忆增强、聊天总结或向量检索扩展的本地设置。',
-    };
-  }
-  if (/(?:^sd[-_.]|stable[-_]?diffusion|comfy|expression|sprite|live2d|vrm)/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'caution',
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      friendlyName: '立绘/生图扩展配置',
-      description: '角色立绘、Live2D 或 AI 生图扩展的本地配置或位置状态。',
-    };
-  }
-  if (/(?:translate|immersive|bing[-_]?trans|deepl)/i.test(key)) {
-    const isCache = /cache/i.test(key);
-    return {
-      isTd: false,
-      safety: isCache ? 'safe' : 'caution',
-      category: 'ext',
-      categoryLabel: '其他扩展',
-      friendlyName: isCache ? '翻译扩展译文缓存' : '翻译扩展本地配置',
-      description: isCache
-        ? '聊天翻译扩展缓存的译文数据，清除后可重新翻译。'
-        : '聊天翻译扩展的本地接口或偏好设置。',
-    };
-  }
-
-  if (/(?:^|[_\-.])(cache|temp|tmp|log|logs|history|draft|drafts|backup|debug|toast|scroll|recent|search|telemetry|analytics|collapsed|expanded)(?:$|[_\-.])/i.test(key)
-    || /cache|temp|draft|history/i.test(key)) {
-    return {
-      isTd: false,
-      safety: 'safe',
-      category: 'cache',
-      categoryLabel: '缓存/临时',
-      friendlyName: key,
-      description: '疑似缓存、折叠状态、历史记录或临时状态数据，清除后通常会自动重建，可安全释放空间。',
-    };
-  }
-
-  return Object.assign({ isTd: false }, inspectLocalStorageValueHint(key, val));
-}
-
-export function getLocalStorageEntriesDiagnostics() {
-  const quotaEstimateBytes = 5 * 1024 * 1024;
-  const items = [];
-  let totalBytes = 0;
-  let tdBytes = 0;
-  let safeBytes = 0;
-  let safeCount = 0;
-  let cautionCount = 0;
-  let tdCount = 0;
-
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const snapIds = new Set((state.store?.snapshots || []).map((s) => s.id));
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-        const val = localStorage.getItem(key) || '';
-        const bytes = getUtf8ByteLength(key) + getUtf8ByteLength(val);
-        totalBytes += bytes;
-
-        const info = classifyLocalStorageEntry(key, val, snapIds);
-        if (info.isTd) {
-          tdBytes += bytes;
-          tdCount++;
-        }
-        if (info.safety === 'safe') {
-          safeBytes += bytes;
-          safeCount++;
-        } else {
-          cautionCount++;
-        }
-
-        items.push({
-          key,
-          friendlyName: info.friendlyName,
-          description: info.description,
-          safety: info.safety,
-          category: info.category,
-          categoryLabel: info.categoryLabel,
-          isTd: info.isTd,
-          bytes,
-        });
-      }
-    }
-  } catch (e) {
-    logWarn('读取 localStorage 诊断列表失败', e);
-  }
-
-  items.sort((a, b) => b.bytes - a.bytes);
-  return {
-    quotaEstimateBytes,
-    totalBytes,
-    tdBytes,
-    otherBytes: Math.max(0, totalBytes - tdBytes),
-    safeBytes,
-    safeCount,
-    cautionCount,
-    tdCount,
-    items,
-  };
-}
-
-export function getLocalStorageItemPreview(key, maxLen = 8000) {
-  try {
-    if (typeof localStorage === 'undefined' || !key) return { exists: false, text: '', truncated: false, totalChars: 0, bytes: 0 };
-    const raw = localStorage.getItem(key);
-    if (raw === null) return { exists: false, text: '', truncated: false, totalChars: 0, bytes: 0 };
-    const bytes = getUtf8ByteLength(key) + getUtf8ByteLength(raw);
-    const truncated = raw.length > maxLen;
-    return {
-      exists: true,
-      text: truncated ? raw.slice(0, maxLen) : raw,
-      truncated,
-      totalChars: raw.length,
-      bytes,
-    };
-  } catch (e) {
-    return { exists: false, text: '', truncated: false, totalChars: 0, bytes: 0 };
-  }
-}
-
-let lsRecycleBin = [];
-let lsTrashLoadedFromBackend = false;
-
-function syncLsTrashToBackend() {
-  const ttStore = getTTStore();
-  if (!hasTH('uploadTavernFile') && !ttStore) return Promise.resolve();
-  try {
-    if (lsRecycleBin.length === 0) {
-      const prevFile = state.store?.extensions?.lsTrashMeta?.fileName;
-      if (state.store?.extensions?.lsTrashMeta) {
-        delete state.store.extensions.lsTrashMeta;
-        saveStore(state.store, { silent: true });
-      }
-      if (prevFile) return deleteBackendFileByName(prevFile, { silent: true });
-      return Promise.resolve();
-    }
-    const jsonStr = JSON.stringify({ app: 'TavernDeck', updatedAt: Date.now(), batches: lsRecycleBin });
-    const bytes = getUtf8ByteLength(jsonStr);
-    const prevFile = state.store?.extensions?.lsTrashMeta?.fileName || '';
-    const uploadTask = ttStore
-      ? ttStore.setBlob({ namespace: STORAGE_KEY, table: 'trash', key: LS_TRASH_FILE, data: jsonToBlob(jsonStr) })
-          .then(() => makeTTStoreRef('trash', LS_TRASH_FILE))
-      : callTH('uploadTavernFile', LS_TRASH_FILE, utf8ToBase64(jsonStr));
-    return uploadTask.then((actualName) => {
-      const fileName = normalizeBackendFileName(actualName) || LS_TRASH_FILE;
-      if (prevFile && prevFile !== fileName) {
-        deleteBackendFileByName(prevFile, { silent: true });
-      }
-      state.store.extensions = state.store.extensions || {};
-      state.store.extensions.lsTrashMeta = { fileName, bytes, updatedAt: Date.now() };
-      saveStore(state.store, { silent: true });
-    }).catch((err) => {
-      logWarn('同步 localStorage 回收站到后端失败', err);
-    });
-  } catch (e) {
-    return Promise.resolve();
-  }
-}
-
-export async function loadLsTrashFromBackendIfNeeded() {
-  if (lsTrashLoadedFromBackend) return lsRecycleBin;
-  lsTrashLoadedFromBackend = true;
-  const metaFile = state.store?.extensions?.lsTrashMeta?.fileName;
-  const ttStore = getTTStore();
-  if (!metaFile && !hasTH('getTavernFile') && !ttStore) return lsRecycleBin;
-  try {
-    const doc = await readBackendLogJson([metaFile, ttStore ? makeTTStoreRef('trash', LS_TRASH_FILE) : '', LS_TRASH_FILE]);
-    if (doc && Array.isArray(doc.batches) && lsRecycleBin.length === 0) {
-      lsRecycleBin = doc.batches.slice(0, MAX_LS_TRASH_BATCHES);
-    }
-  } catch (e) {}
-  return lsRecycleBin;
-}
-
-export function getLsTrashBatches() {
-  return lsRecycleBin.slice();
-}
-
-export function getLsTrashTotalCount() {
-  return lsRecycleBin.reduce((sum, b) => sum + (Array.isArray(b.entries) ? b.entries.length : 0), 0);
-}
-
-function recordLsTrashBatch(entries, label) {
-  if (!Array.isArray(entries) || entries.length === 0) return;
-  const totalBytes = entries.reduce((sum, it) => sum + (it.bytes || 0), 0);
-  lsRecycleBin.unshift({
-    id: genId(),
-    deletedAt: Date.now(),
-    label: label || `清理 ${entries.length} 项`,
-    totalBytes,
-    entries,
-  });
-  if (lsRecycleBin.length > MAX_LS_TRASH_BATCHES) {
-    lsRecycleBin.length = MAX_LS_TRASH_BATCHES;
-  }
-  lsTrashLoadedFromBackend = true;
-  syncLsTrashToBackend();
-}
-
-export function restoreLsTrashItem(batchId, key) {
-  const batch = lsRecycleBin.find((b) => b.id === batchId);
-  if (!batch) return { ok: false, error: '未找到该回收站批次' };
-  const idx = (batch.entries || []).findIndex((e) => e.key === key);
-  if (idx < 0) return { ok: false, error: '未找到该条目' };
-  const ent = batch.entries[idx];
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(ent.key, ent.value);
-    }
-  } catch (e) {
-    return { ok: false, error: '浏览器本地存储空间不足，无法恢复该项，请先清理其他项目' };
-  }
-  if (ent.key === SNAPSHOT_PAYLOADS_STORAGE_KEY) snapshotPayloadCache = null;
-  if (ent.key === MERGE_DRAFTS_STORAGE_KEY) state.mergeDrafts = loadMergeDrafts();
-  batch.entries.splice(idx, 1);
-  if (batch.entries.length === 0) {
-    lsRecycleBin = lsRecycleBin.filter((b) => b.id !== batchId);
-  } else {
-    batch.totalBytes = batch.entries.reduce((s, x) => s + (x.bytes || 0), 0);
-  }
-  syncLsTrashToBackend();
-  return { ok: true, restoredCount: 1, key: ent.key, friendlyName: ent.friendlyName || ent.key };
-}
-
-export function restoreLsTrashBatch(batchId) {
-  const batch = lsRecycleBin.find((b) => b.id === batchId);
-  if (!batch) return { ok: false, restoredCount: 0, error: '未找到该回收站批次' };
-  let restoredCount = 0;
-  const kept = [];
-  let lastErr = '';
-  (batch.entries || []).forEach((ent) => {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(ent.key, ent.value);
-      }
-      if (ent.key === SNAPSHOT_PAYLOADS_STORAGE_KEY) snapshotPayloadCache = null;
-      if (ent.key === MERGE_DRAFTS_STORAGE_KEY) state.mergeDrafts = loadMergeDrafts();
-      restoredCount++;
-    } catch (e) {
-      lastErr = '浏览器本地存储空间不足，部分条目未能恢复';
-      kept.push(ent);
-    }
-  });
-  if (kept.length === 0) {
-    lsRecycleBin = lsRecycleBin.filter((b) => b.id !== batchId);
-  } else {
-    batch.entries = kept;
-    batch.totalBytes = kept.reduce((s, x) => s + (x.bytes || 0), 0);
-  }
-  if (restoredCount > 0) syncLsTrashToBackend();
-  return { ok: restoredCount > 0, restoredCount, error: lastErr };
-}
-
-export function deleteLsTrashBatch(batchId) {
-  const prevLen = lsRecycleBin.length;
-  lsRecycleBin = lsRecycleBin.filter((b) => b.id !== batchId);
-  if (lsRecycleBin.length !== prevLen) syncLsTrashToBackend();
-}
-
-export function clearLsTrash() {
-  lsRecycleBin = [];
-  lsTrashLoadedFromBackend = true;
-  syncLsTrashToBackend();
-}
-
-export function deleteLocalStorageKey(key, opts = {}) {
-  if (typeof localStorage === 'undefined' || !key) return 0;
-  const raw = localStorage.getItem(key);
-  if (raw === null) return 0;
-  const bytes = getUtf8ByteLength(key) + getUtf8ByteLength(raw);
-
-  if (!opts.skipTrash) {
-    const snapIds = new Set((state.store?.snapshots || []).map((s) => s.id));
-    const info = classifyLocalStorageEntry(key, raw, snapIds);
-    recordLsTrashBatch([{
-      key,
-      value: raw,
-      bytes,
-      friendlyName: info.friendlyName,
-      categoryLabel: info.categoryLabel,
-    }], `清除「${info.friendlyName}」`);
-  }
-
-  localStorage.removeItem(key);
-
-  if (key === SNAPSHOT_PAYLOADS_STORAGE_KEY) {
-    snapshotPayloadCache = {};
-    repairMissingSnapshotPayloads();
-  } else if (key === MERGE_DRAFTS_STORAGE_KEY) {
-    state.mergeDrafts = { preset: null, worldbook: null };
-  }
-  return bytes;
-}
-
-export function cleanSafeLocalStorageKeys(keys) {
-  const list = Array.isArray(keys) ? keys : [];
-  const snapIds = new Set((state.store?.snapshots || []).map((s) => s.id));
-  const trashEntries = [];
-  list.forEach((k) => {
-    if (typeof localStorage === 'undefined' || !k) return;
-    const raw = localStorage.getItem(k);
-    if (raw === null) return;
-    const bytes = getUtf8ByteLength(k) + getUtf8ByteLength(raw);
-    const info = classifyLocalStorageEntry(k, raw, snapIds);
-    trashEntries.push({
-      key: k,
-      value: raw,
-      bytes,
-      friendlyName: info.friendlyName,
-      categoryLabel: info.categoryLabel,
-    });
-  });
-  if (trashEntries.length > 0) {
-    recordLsTrashBatch(trashEntries, `一键清理建议项 (${trashEntries.length} 项)`);
-  }
-
-  let count = 0;
-  let freedBytes = 0;
-  list.forEach((k) => {
-    const freed = deleteLocalStorageKey(k, { skipTrash: true });
-    if (freed > 0) {
-      count++;
-      freedBytes += freed;
-    }
-  });
-  return { count, freedBytes };
 }
 
 export function repairMissingSnapshotPayloads() {
@@ -2423,189 +1487,24 @@ export async function migrateLocalSnapshotsToBackend() {
   return { migrated, orphansRemoved };
 }
 
-const pendingBackendLogs = [];
-let backendLogFlushTimer = null;
-let backendLogTaskChain = Promise.resolve();
+configureStorageBackend({
+  getStore: () => state.store,
+  saveStore,
+});
 
-function getLocalDateStr(ts = Date.now()) {
-  const d = new Date(ts);
-  const pad = (n) => (n < 10 ? `0${n}` : String(n));
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-async function readBackendLogJson(candidates) {
-  const cands = (candidates || []).map((c) => String(c || '').trim()).filter((v, i, a) => v && a.indexOf(v) === i);
-  for (const raw of cands) {
-    const ttRef = parseTTStoreRef(raw);
-    if (ttRef) {
-      const ttStore = getTTStore();
-      if (ttStore) {
-        try {
-          const blob = await ttStore.getBlob({ namespace: STORAGE_KEY, table: ttRef.table, key: ttRef.key });
-          if (blob) {
-            const text = await blob.text();
-            if (text) return JSON.parse(text);
-          }
-        } catch (e) {}
-      }
-      continue;
+configureStorageDiag({
+  getStore: () => state.store,
+  saveStore,
+  onKeyRestored: (key) => {
+    if (key === SNAPSHOT_PAYLOADS_STORAGE_KEY) invalidateSnapshotPayloadCache(null);
+    if (key === MERGE_DRAFTS_STORAGE_KEY) state.mergeDrafts = loadMergeDrafts();
+  },
+  onKeyDeleted: (key) => {
+    if (key === SNAPSHOT_PAYLOADS_STORAGE_KEY) {
+      invalidateSnapshotPayloadCache({});
+      repairMissingSnapshotPayloads();
+    } else if (key === MERGE_DRAFTS_STORAGE_KEY) {
+      state.mergeDrafts = { preset: null, worldbook: null };
     }
-    const base = normalizeBackendFileName(raw);
-    if (hasTH('getTavernFile')) {
-      for (const cand of [base, raw].filter((v, i, a) => v && a.indexOf(v) === i)) {
-        try {
-          const res = await callTH('getTavernFile', cand);
-          if (res && res.ok) {
-            const text = await res.text();
-            if (text) return JSON.parse(text);
-          }
-        } catch (e) {}
-      }
-    }
-    if (base && typeof fetch === 'function') {
-      for (const url of [`/user/files/${encodeURIComponent(base)}`, `user/files/${encodeURIComponent(base)}`]) {
-        try {
-          const res = await fetch(url, { cache: 'no-store' });
-          if (res && res.ok) {
-            const text = await res.text();
-            if (text) return JSON.parse(text);
-          }
-        } catch (e) {}
-      }
-    }
-  }
-  return null;
-}
-
-export function enqueueBackendLogPersist(entry) {
-  if (!entry || (entry.level !== 'WARN' && entry.level !== 'ERR')) return;
-  const date = entry.date || getLocalDateStr(entry.ts || Date.now());
-  pendingBackendLogs.push(Object.assign({}, entry, { date }));
-  if (backendLogFlushTimer) clearTimeout(backendLogFlushTimer);
-  backendLogFlushTimer = setTimeout(() => {
-    backendLogFlushTimer = null;
-    flushBackendLogQueue();
-  }, 300);
-}
-
-export function flushBackendLogQueue() {
-  if (backendLogFlushTimer) {
-    clearTimeout(backendLogFlushTimer);
-    backendLogFlushTimer = null;
-  }
-  backendLogTaskChain = backendLogTaskChain.then(async () => {
-    const ttStore = getTTStore();
-    if (pendingBackendLogs.length === 0 || (!hasTH('uploadTavernFile') && !ttStore)) return;
-    const batch = pendingBackendLogs.splice(0, pendingBackendLogs.length);
-    const byDate = new Map();
-    batch.forEach((item) => {
-      const d = item.date || getLocalDateStr(item.ts || Date.now());
-      if (!byDate.has(d)) byDate.set(d, []);
-      byDate.get(d).push(item);
-    });
-
-    for (const [date, items] of byDate.entries()) {
-      try {
-        const curMeta = state.store?.extensions?.backendLogDays?.[date] || null;
-        const prevFile = curMeta?.fileName ? normalizeBackendFileName(curMeta.fileName) : '';
-        const existingDoc = await readBackendLogJson([prevFile, `taverndeck_log_${date}.json`]);
-        const existingLogs = Array.isArray(existingDoc?.logs) ? existingDoc.logs : [];
-        const combined = [...existingLogs, ...items];
-        if (combined.length > 2000) combined.splice(0, combined.length - 2000);
-
-        const warnCount = combined.filter((x) => x.level === 'WARN').length;
-        const errCount = combined.filter((x) => x.level === 'ERR').length;
-        const updatedAt = Date.now();
-        const doc = { app: 'TavernDeck', date, updatedAt, logs: combined };
-        const jsonStr = JSON.stringify(doc, null, 2);
-        const bytes = getUtf8ByteLength(jsonStr);
-        const desiredName = prevFile
-          ? `taverndeck_log_${date}_${Date.now().toString(36)}.json`
-          : `taverndeck_log_${date}.json`;
-
-        let fileName = '';
-        if (ttStore) {
-          await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'logs', key: date, data: jsonToBlob(jsonStr) });
-          fileName = makeTTStoreRef('logs', date);
-        } else {
-          const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
-          fileName = normalizeBackendFileName(actualName) || desiredName;
-        }
-        if (prevFile && prevFile !== fileName) {
-          await deleteBackendFileByName(prevFile, { silent: true });
-        }
-
-        state.store.extensions = state.store.extensions || {};
-        state.store.extensions.backendLogDays = state.store.extensions.backendLogDays || {};
-        state.store.extensions.backendLogDays[date] = {
-          date,
-          fileName,
-          count: combined.length,
-          warnCount,
-          errCount,
-          bytes,
-          updatedAt,
-        };
-        saveStore(state.store, { silent: true });
-      } catch (err) {
-        if (pendingBackendLogs.length < 200) {
-          pendingBackendLogs.push(...items.slice(0, 200 - pendingBackendLogs.length));
-        }
-        pushDevLog('WARN', `写入 ${date} 后端日志文件失败: ${err?.message || err}`, { skipPersist: true });
-      }
-    }
-  }).catch((err) => {
-    pushDevLog('WARN', `后端日志持久化队列异常: ${err?.message || err}`, { skipPersist: true });
-  });
-  return backendLogTaskChain;
-}
-
-export async function getBackendLogDayDetail(date) {
-  await flushBackendLogQueue();
-  const meta = state.store?.extensions?.backendLogDays?.[date] || null;
-  const fileName = meta?.fileName ? normalizeBackendFileName(meta.fileName) : `taverndeck_log_${date}.json`;
-  const doc = await readBackendLogJson([meta?.fileName, `taverndeck_log_${date}.json`]);
-  if (!doc || !Array.isArray(doc.logs)) {
-    return { date, fileName, logs: [], missing: true };
-  }
-  return { date, fileName, logs: doc.logs, missing: false };
-}
-
-export function deleteBackendLogDay(date) {
-  for (let i = pendingBackendLogs.length - 1; i >= 0; i--) {
-    if (pendingBackendLogs[i].date === date) pendingBackendLogs.splice(i, 1);
-  }
-  backendLogTaskChain = backendLogTaskChain.then(async () => {
-    const map = state.store?.extensions?.backendLogDays;
-    const meta = map?.[date] || null;
-    const targetFile = meta?.fileName || `taverndeck_log_${date}.json`;
-    await deleteBackendFileByName(targetFile, { strict: !!meta?.fileName, silent: true });
-    if (map && Object.prototype.hasOwnProperty.call(map, date)) {
-      delete map[date];
-      if (Object.keys(map).length === 0) delete state.store.extensions.backendLogDays;
-      saveStore(state.store, { silent: true });
-    }
-  });
-  return backendLogTaskChain;
-}
-
-export function clearAllBackendLogDays() {
-  pendingBackendLogs.length = 0;
-  if (backendLogFlushTimer) {
-    clearTimeout(backendLogFlushTimer);
-    backendLogFlushTimer = null;
-  }
-  backendLogTaskChain = backendLogTaskChain.then(async () => {
-    const map = state.store?.extensions?.backendLogDays;
-    if (!map) return 0;
-    const dates = Object.keys(map);
-    for (const d of dates) {
-      const f = map[d]?.fileName || `taverndeck_log_${d}.json`;
-      await deleteBackendFileByName(f, { silent: true });
-    }
-    delete state.store.extensions.backendLogDays;
-    saveStore(state.store, { silent: true });
-    return dates.length;
-  });
-  return backendLogTaskChain;
-}
+  },
+});

@@ -160,21 +160,42 @@ export async function renameWorldbookSafe(oldName, newName) {
   const entries = cloneWorldbookEntries(await callTH('getWorldbook', oldName));
   await callTH('createWorldbook', clean, entries);
 
-  const snap = getWorldbookBindingsSnapshot();
-  if (snap.globalSet.has(oldName)) {
-    const nextGlobal = snap.globalList.map((n) => (n === oldName ? clean : n));
-    await callTH('rebindGlobalWorldbooks', nextGlobal);
-  }
-  if (snap.hasCharacter && (snap.charPrimary === oldName || snap.charAdditionalSet.has(oldName))) {
-    const nextPrimary = snap.charPrimary === oldName ? clean : snap.charPrimary;
-    const nextAdd = snap.charAdditional.map((n) => (n === oldName ? clean : n));
-    await callTH('rebindCharWorldbooks', 'current', { primary: nextPrimary, additional: nextAdd });
-  }
-  if (snap.chatBook === oldName) {
-    try { await callTH('rebindChatWorldbook', 'current', clean); } catch (e) { logWarn('重命名时迁移聊天世界书绑定失败', e); }
+  try {
+    const snap = getWorldbookBindingsSnapshot();
+    if (snap.globalSet.has(oldName)) {
+      const nextGlobal = snap.globalList.map((n) => (n === oldName ? clean : n));
+      await callTH('rebindGlobalWorldbooks', nextGlobal);
+    }
+    if (snap.hasCharacter && (snap.charPrimary === oldName || snap.charAdditionalSet.has(oldName))) {
+      const nextPrimary = snap.charPrimary === oldName ? clean : snap.charPrimary;
+      const nextAdd = snap.charAdditional.map((n) => (n === oldName ? clean : n));
+      await callTH('rebindCharWorldbooks', 'current', { primary: nextPrimary, additional: nextAdd });
+    }
+    if (snap.chatBook === oldName) {
+      try { await callTH('rebindChatWorldbook', 'current', clean); } catch (e) { logWarn('重命名时迁移聊天世界书绑定失败', e); }
+    }
+  } catch (err) {
+    try { await callTH('deleteWorldbook', clean); } catch (e) {}
+    throw err;
   }
 
   (state.store.schemes || []).forEach((s) => replaceBookRefInGroups(s.groups, oldName, clean));
+  (state.store.snapshots || []).forEach((s) => {
+    if (!s || s.kind !== 'worldbook') return;
+    if (s.targetName === oldName || s.presetName === oldName) {
+      s.targetName = clean;
+      s.presetName = clean;
+    }
+  });
+  if (state.extraLoadedBooks && Object.prototype.hasOwnProperty.call(state.extraLoadedBooks, oldName)) {
+    state.extraLoadedBooks[clean] = state.extraLoadedBooks[oldName];
+    delete state.extraLoadedBooks[oldName];
+  }
+  const ext = state.store.extensions;
+  if (ext && ext.aiEditDrafts && Object.prototype.hasOwnProperty.call(ext.aiEditDrafts, `worldbook::${oldName}`)) {
+    ext.aiEditDrafts[`worldbook::${clean}`] = ext.aiEditDrafts[`worldbook::${oldName}`];
+    delete ext.aiEditDrafts[`worldbook::${oldName}`];
+  }
   saveStore(state.store);
 
   await callTH('deleteWorldbook', oldName);
