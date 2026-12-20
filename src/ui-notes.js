@@ -122,6 +122,7 @@ function addNoteItem({ content, tag = '', folderId = '', meta = null }) {
 }
 
 function renderNotesModal(m, modalLayerEl) {
+  const prevFolderScrollLeft = modalLayerEl.querySelector('.td-folder-bar')?.scrollLeft || 0;
   const meta = getCurrentChatMeta();
   const allNotes = ensureNotesStore();
   const folders = ensureNoteFolders();
@@ -277,6 +278,13 @@ function renderNotesModal(m, modalLayerEl) {
       </div>
     </div>`;
   uiCtx.syncOverlayBounds();
+  if (prevFolderScrollLeft > 0) {
+    const nextBar = modalLayerEl.querySelector('.td-folder-bar');
+    if (nextBar) {
+      nextBar.scrollLeft = prevFolderScrollLeft;
+      requestAnimationFrame(() => { nextBar.scrollLeft = prevFolderScrollLeft; });
+    }
+  }
 }
 
 export const notesUiModule = {
@@ -338,35 +346,48 @@ export const notesUiModule = {
     const isFs = !!pc.isFullscreen;
 
     previewLayerEl.classList.add('is-open');
-    previewLayerEl.innerHTML = `
-      <div class='td-modal td-modal-tall ${isFs ? 'td-preview-fullscreen' : ''}'>
-        <div class='td-modal-head'>
-          <div class='td-modal-title'>${ICONS.note} 笔记预览${fName ? ` · ${escapeHtml(fName)}` : ''}</div>
-          <div class='td-modal-head-actions'>
-            <button type='button' class='td-icon-btn' data-action='note-detail-copy' title='复制笔记'>${ICONS.copy}</button>
-            <button type='button' class='td-icon-btn ${isFs ? 'is-active' : ''}' data-action='note-detail-fullscreen' title='${isFs ? '退出全屏' : '全屏查看'}'>${isFs ? ICONS.minimize : ICONS.maximize}</button>
-            <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
+    previewLayerEl.innerHTML = isFs
+      ? `
+        <div class='td-modal td-modal-tall td-preview-fullscreen'>
+          <div class='td-modal-body'>
+            <div class='td-jrn-note-detail-box td-scroll'>${escapeHtml(note.content)}</div>
           </div>
-        </div>
-        <div class='td-modal-body' style='gap:8px;'>
-          <div class='td-preview-meta'>
-            ${note.pinned ? "<span class='td-meta-tag'>置顶</span>" : ''}
-            ${fName ? `<span class='td-meta-tag'>📁 ${escapeHtml(fName)}</span>` : "<span class='td-meta-tag'>未归类</span>"}
-            ${note.tag ? `<span class='td-meta-tag'>${escapeHtml(note.tag)}</span>` : ''}
-            ${note.charName ? `<span class='td-meta-tag'>${escapeHtml(note.charName)}</span>` : ''}
-            <span class='td-meta-tag'>${escapeHtml(formatTime(note.updatedAt || note.createdAt))}</span>
-          </div>
-          <div class='td-jrn-note-detail-box td-scroll'>${escapeHtml(note.content)}</div>
-        </div>
-        <div class='td-modal-foot' style='justify-content:space-between;'>
-          <div class='td-jrn-nav-bar'>
-            <button type='button' class='td-btn sm' data-action='note-detail-step' data-dir='-1' ${hasPrev ? '' : 'disabled'}>‹ 上一条</button>
+          <div class='td-fs-float-bar'>
+            <button type='button' class='td-btn xs' data-action='note-detail-step' data-dir='-1' ${hasPrev ? '' : 'disabled'} title='上一条'>‹</button>
             <span class='td-src-badge'>${navIdx >= 0 ? `${navIdx + 1}/${navIds.length}` : '1/1'}</span>
-            <button type='button' class='td-btn sm' data-action='note-detail-step' data-dir='1' ${hasNext ? '' : 'disabled'}>下一条 ›</button>
+            <button type='button' class='td-btn xs' data-action='note-detail-step' data-dir='1' ${hasNext ? '' : 'disabled'} title='下一条'>›</button>
+            <button type='button' class='td-btn xs primary' data-action='note-detail-fullscreen'>${ICONS.minimize} 退出全屏</button>
           </div>
-          <button type='button' class='td-btn primary' data-action='close-preview'>关闭</button>
-        </div>
-      </div>`;
+        </div>`
+      : `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.note} 笔记预览${fName ? ` · ${escapeHtml(fName)}` : ''}</div>
+            <div class='td-modal-head-actions'>
+              <button type='button' class='td-icon-btn' data-action='note-detail-copy' title='复制笔记'>${ICONS.copy}</button>
+              <button type='button' class='td-icon-btn' data-action='note-detail-fullscreen' title='内容全屏'>${ICONS.maximize}</button>
+              <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
+            </div>
+          </div>
+          <div class='td-modal-body' style='gap:8px;'>
+            <div class='td-preview-meta'>
+              ${note.pinned ? "<span class='td-meta-tag'>置顶</span>" : ''}
+              ${fName ? `<span class='td-meta-tag'>📁 ${escapeHtml(fName)}</span>` : "<span class='td-meta-tag'>未归类</span>"}
+              ${note.tag ? `<span class='td-meta-tag'>${escapeHtml(note.tag)}</span>` : ''}
+              ${note.charName ? `<span class='td-meta-tag'>${escapeHtml(note.charName)}</span>` : ''}
+              <span class='td-meta-tag'>${escapeHtml(formatTime(note.updatedAt || note.createdAt))}</span>
+            </div>
+            <div class='td-jrn-note-detail-box td-scroll'>${escapeHtml(note.content)}</div>
+          </div>
+          <div class='td-modal-foot' style='justify-content:space-between;'>
+            <div class='td-jrn-nav-bar'>
+              <button type='button' class='td-btn sm' data-action='note-detail-step' data-dir='-1' ${hasPrev ? '' : 'disabled'}>‹ 上一条</button>
+              <span class='td-src-badge'>${navIdx >= 0 ? `${navIdx + 1}/${navIds.length}` : '1/1'}</span>
+              <button type='button' class='td-btn sm' data-action='note-detail-step' data-dir='1' ${hasNext ? '' : 'disabled'}>下一条 ›</button>
+            </div>
+            <button type='button' class='td-btn primary' data-action='close-preview'>关闭</button>
+          </div>
+        </div>`;
     uiCtx.syncOverlayBounds();
     return true;
   },
