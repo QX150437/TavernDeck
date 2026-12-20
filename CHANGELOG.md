@@ -1,14 +1,5 @@
 # TavernDeck 更新日志
 
-- **v1.8.3** (2026-12-20)
-  - 修复移动端导入预设/世界书时因提前清空 `<input type="file">` 导致 `Unexpected end of JSON input` 的问题，新增 `readFileTextSafe`（`FileReader` 降级与 BOM 清理）。
-  - 增强预设/世界书重复导入检测（Unicode NFC 与大小写归一化比较，并合并 `state.presetNames` 兜底）。
-  - 修复导入含酒馆助手脚本的预设时控制台弹窗遮挡原生脚本确认框的问题（导入期间自动临时隐去控制台层，完成后恢复）。
-
-- **v1.8.2** (2026-12-20)
-  - 预设管理与世界书管理新增 JSON 文件导入功能（`importPresetFromJsonText` / `importWorldbookFromJsonText`）。
-  - 导入同名预设或世界书时增加重复导入弹窗提醒，支持选择「覆盖导入」或「重命名导入」（自动推荐不冲突副本名，重命名仍冲突时继续提醒）。
-
 - **v1.8.1** (2026-12-20)
   - 全量性能优化：新增 `openPrompt` 自定义输入弹窗替换各处原生 `window.prompt`；为 MVU、变量检测、本地存储、User 人设及双栏缝合搜索框补齐 120ms 防抖；为预设/世界书详情编辑草稿增加 600ms 防抖写盘；提取轻量 `isBackendStorageAvailable()` 消除本地存储管理弹窗的重复全量诊断。
   - 修复遗漏细节：将 `src/ui-mvu.js` 中部 `import` 移至文件顶部；在预设切换/保存实时修改确认窗中补齐预设正则变动明细；将 `mvuAiUpdate` 的定时器与请求中断接入关闭/卸载清理流程。

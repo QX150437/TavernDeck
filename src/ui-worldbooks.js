@@ -1,6 +1,6 @@
 import {
   escapeHtml, notify, cloneWorldbookEntry, formatKeysInput, parseKeysInput,
-  hasTH, callTH, readFileTextSafe, logError,
+  callTH, logError,
 } from './utils.js';
 import { state, serializeRegExpDeep, reviveRegExpDeep } from './store.js';
 import { refreshWorldbookCatalog } from './catalog.js';
@@ -9,7 +9,7 @@ import {
   WB_POSITION_OPTIONS, getWorldbookBindingsSnapshot, toggleGlobalWorldbook,
   toggleCharPrimaryWorldbook, toggleCharAdditionalWorldbook, bindChatWorldbookSafe,
   createWorldbookSafe, renameWorldbookSafe,
-  deleteWorldbookSafe, exportWorldbookFile, importWorldbookFromJsonText,
+  deleteWorldbookSafe, exportWorldbookFile,
   buildDefaultWorldbookEntry, disableAllRecursionInEntries,
 } from './worldbook-manager.js';
 import {
@@ -32,69 +32,6 @@ function scheduleWbRender(renderFn) {
     wbSearchRenderTimer = null;
     renderFn();
   }, 120);
-}
-
-function normalizeWorldbookCompareKey(name) {
-  return String(name || '').trim().normalize('NFC').toLowerCase();
-}
-
-function suggestUniqueWorldbookName(baseName, existingNormSet) {
-  let cand = `${baseName}-副本`;
-  let i = 2;
-  while (existingNormSet.has(normalizeWorldbookCompareKey(cand))) cand = `${baseName}-副本${i++}`;
-  return cand;
-}
-
-function handleWorldbookImportFlow(targetName, rawText, actionBtn) {
-  const existingNames = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
-  const existingNormMap = new Map(existingNames.map((n) => [normalizeWorldbookCompareKey(n), n]));
-  const existingNormSet = new Set(existingNormMap.keys());
-  const matchedExisting = existingNormMap.get(normalizeWorldbookCompareKey(targetName)) || '';
-
-  const doImport = (name) => withBtnLoading(actionBtn, () => importWorldbookFromJsonText(name, rawText)
-    .then(() => refreshWorldbookCatalog(false))
-    .then(() => {
-      uiCtx.renderMain();
-      if (state.modal?.type === 'worldbookManager') uiCtx.renderModal();
-    })
-    .catch((err) => {
-      logError('导入世界书失败', err);
-      notify('error', `导入世界书失败: ${err.message || err}`);
-    }), '导入中...');
-
-  if (matchedExisting) {
-    openConfirm({
-      title: '重复导入世界书提醒',
-      message: `已存在同名世界书「${matchedExisting}」，继续覆盖导入将替换现有世界书内容。请选择处理方式：`,
-      confirmText: '覆盖导入',
-      confirmClass: 'danger',
-      extraButton: {
-        text: '重命名导入',
-        className: 'primary',
-        onClick: () => {
-          openPrompt({
-            title: '重命名导入世界书',
-            message: `世界书「${matchedExisting}」已存在，请输入新的世界书名称：`,
-            placeholder: '请输入新世界书名称',
-            defaultValue: suggestUniqueWorldbookName(targetName, existingNormSet),
-            confirmText: '确认导入',
-            onConfirm: (rawName) => {
-              const nextName = (rawName || '').trim().replace(/\.json$/i, '');
-              if (!nextName) {
-                notify('warning', '请输入有效的世界书名称');
-                return;
-              }
-              handleWorldbookImportFlow(nextName, rawText, actionBtn);
-            },
-          });
-        },
-      },
-      onConfirm: () => doImport(matchedExisting),
-    });
-    return;
-  }
-
-  doImport(targetName);
 }
 
 function serializeWbEntries(entries) {
@@ -341,8 +278,6 @@ export const worldbooksUiModule = {
             ${draftsBannerHtml}
             <div class='td-compact-bar'>
               <input class='td-input' id='td-wbm-search' type='text' placeholder='搜索世界书名称...' value='${escapeHtml(m.query || '')}' style='flex:1;min-width:110px;height:30px;font-size:12.5px;border-radius:8px;' />
-              <button type='button' class='td-btn sm' data-action='wbm-import' style='min-height:30px;'>${ICONS.upload} 导入</button>
-              <input type='file' id='td-wbm-import-file' accept='.json,application/json' style='display:none;' />
               <button class='td-btn sm primary' data-action='wbm-create' style='min-height:30px;'>${ICONS.plus} 新建</button>
             </div>
             <div class='td-filter-bar td-snap-filter-bar'>
@@ -670,10 +605,6 @@ export const worldbooksUiModule = {
     if (action === 'wbm-toggle-chat') {
       const name = actionEl.getAttribute('data-name'), snap = getWorldbookBindingsSnapshot();
       withBtnLoading(actionEl, () => bindChatWorldbookSafe(snap.chatBook === name ? '' : name).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('绑定/解绑聊天世界书失败', err); notify('error', err.message || String(err)); }));
-      return true;
-    }
-    if (action === 'wbm-import' && state.modal?.type === 'worldbookManager') {
-      modalLayerEl?.querySelector('#td-wbm-import-file')?.click();
       return true;
     }
     if (action === 'wbm-create') {
@@ -1070,32 +1001,7 @@ export const worldbooksUiModule = {
     return false;
   },
 
-  handleChange(e) {
-    const target = e.target;
-    if (!target) return false;
-    if (target.id === 'td-wbm-import-file' && state.modal?.type === 'worldbookManager') {
-      const file = target.files?.[0];
-      if (!file) return true;
-      const baseName = file.name.replace(/\.json$/i, '').trim() || '导入世界书';
-      const importBtn = uiCtx.getModalLayer()?.querySelector("[data-action='wbm-import']");
-      readFileTextSafe(file).then((rawText) => {
-        const cleanText = String(rawText || '').replace(/^\uFEFF/, '');
-        if (!cleanText.trim()) {
-          throw new Error('文件内容为空，请确认文件已下载到本地');
-        }
-        const parsed = JSON.parse(cleanText);
-        if (!parsed || typeof parsed !== 'object') {
-          throw new Error('无效的世界书 JSON 文件格式');
-        }
-        handleWorldbookImportFlow(baseName, cleanText, importBtn);
-      }).catch((err) => {
-        logError('读取导入世界书文件失败', err);
-        notify('error', `读取导入文件失败: ${err.message || err}`);
-      }).finally(() => {
-        target.value = '';
-      });
-      return true;
-    }
+  handleChange() {
     return false;
   },
 };

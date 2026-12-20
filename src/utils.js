@@ -1,7 +1,7 @@
 export const APP_NAME = 'TavernDeck';
 export const APP_SHORT = 'TD';
 export const APP_CN = '酒馆总控台';
-export const APP_VERSION = 'v1.8.3';
+export const APP_VERSION = 'v1.8.1';
 export const STORAGE_KEY = 'TavernDeck';
 export const SCHEMA_VERSION = 3;
 export const ROOT_ID = 'tavern-deck-root';
@@ -726,22 +726,6 @@ export function parseKeysInput(str) {
 export function keysSignature(keys) {
   if (!Array.isArray(keys)) return '';
   return keys.map(formatKeyItem).join('\x00');
-}
-
-export function readFileTextSafe(file) {
-  const readWithReader = () => new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
-    reader.readAsText(file, 'utf-8');
-  });
-  if (file && typeof file.text === 'function') {
-    return file.text().then((txt) => {
-      if (txt && txt.length > 0) return txt;
-      return readWithReader();
-    }).catch(() => readWithReader());
-  }
-  return readWithReader();
 }
 
 export function downloadTextFile(text, filename, mimeType = 'text/plain;charset=utf-8') {

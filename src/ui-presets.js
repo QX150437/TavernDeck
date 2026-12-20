@@ -1,11 +1,11 @@
-import { escapeHtml, hasTH, callTH, notify, computeLineDiff, readFileTextSafe, logError } from './utils.js';
+import { escapeHtml, notify, computeLineDiff, logError } from './utils.js';
 import { state } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import {
   PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS, getPresetSummaryList, getPresetDetail,
   savePresetDetail, createNewPresetSafe, renameSavedPresetSafe, deleteSavedPresetSafe,
-  getRawPresetForExport, sanitizePresetForExport, exportPresetFile, importPresetFromJsonText, buildNewPromptEntry,
+  getRawPresetForExport, sanitizePresetForExport, exportPresetFile, buildNewPromptEntry,
   getPresetRegexes, savePresetRegexes, buildDefaultPresetRegex,
 } from './preset-manager.js';
 import {
@@ -31,80 +31,6 @@ function schedulePresetRender(renderFn) {
     presetSearchRenderTimer = null;
     renderFn();
   }, 120);
-}
-
-function normalizePresetCompareKey(name) {
-  return String(name || '').trim().normalize('NFC').toLowerCase();
-}
-
-function suggestUniquePresetName(baseName, existingNormSet) {
-  let cand = `${baseName}-副本`;
-  let i = 2;
-  while (existingNormSet.has(normalizePresetCompareKey(cand))) cand = `${baseName}-副本${i++}`;
-  return cand;
-}
-
-function handlePresetImportFlow(targetName, rawText, actionBtn) {
-  const rawNames = hasTH('getPresetNames') ? (callTH('getPresetNames') || []) : [];
-  const existingNames = Array.from(new Set([
-    ...rawNames,
-    ...(Array.isArray(state.presetNames) ? state.presetNames : []),
-  ])).filter((n) => n && n !== 'in_use');
-  const existingNormMap = new Map(existingNames.map((n) => [normalizePresetCompareKey(n), n]));
-  const existingNormSet = new Set(existingNormMap.keys());
-  const matchedExisting = existingNormMap.get(normalizePresetCompareKey(targetName)) || '';
-
-  const doImport = (name) => withBtnLoading(actionBtn, () => {
-    const rootEl = uiCtx.getRootEl?.();
-    rootEl?.classList.add('is-yielding');
-    return importPresetFromJsonText(name, rawText)
-      .then(() => refreshAllCatalogs())
-      .then(() => {
-        uiCtx.renderMain();
-        if (state.modal?.type === 'presetManager') uiCtx.renderModal();
-      })
-      .catch((err) => {
-        logError('导入预设失败', err);
-        notify('error', `导入预设失败: ${err.message || err}`);
-      })
-      .finally(() => {
-        rootEl?.classList.remove('is-yielding');
-      });
-  }, '导入中...');
-
-  if (matchedExisting) {
-    openConfirm({
-      title: '重复导入预设提醒',
-      message: `已存在同名预设「${matchedExisting}」，继续覆盖导入将替换现有预设内容。请选择处理方式：`,
-      confirmText: '覆盖导入',
-      confirmClass: 'danger',
-      extraButton: {
-        text: '重命名导入',
-        className: 'primary',
-        onClick: () => {
-          openPrompt({
-            title: '重命名导入预设',
-            message: `预设「${matchedExisting}」已存在，请输入新的预设名称：`,
-            placeholder: '请输入新预设名称',
-            defaultValue: suggestUniquePresetName(targetName, existingNormSet),
-            confirmText: '确认导入',
-            onConfirm: (rawName) => {
-              const nextName = (rawName || '').trim().replace(/\.json$/i, '');
-              if (!nextName || nextName === 'in_use') {
-                notify('warning', '请输入有效的预设名称');
-                return;
-              }
-              handlePresetImportFlow(nextName, rawText, actionBtn);
-            },
-          });
-        },
-      },
-      onConfirm: () => doImport(matchedExisting),
-    });
-    return;
-  }
-
-  doImport(targetName);
 }
 
 function syncPresetDetailDirty(m) {
@@ -317,8 +243,6 @@ export const presetsUiModule = {
             ${draftsBannerHtml}
             <div class='td-mgr-topbar'>
               <input class='td-input' id='td-pm-search' type='text' placeholder='搜索预设名称...' value='${escapeHtml(m.query || '')}' />
-              <button type='button' class='td-btn sm primary' data-action='pm-import' style='height:34px;flex-shrink:0;'>${ICONS.upload} 导入</button>
-              <input type='file' id='td-pm-import-file' accept='.json,application/json' style='display:none;' />
             </div>
             <div class='td-dual-btn-row'>
               <button class='td-btn sm' data-action='pm-open-detail' data-name='in_use'>${ICONS.sliders} 编辑实时预设</button>
@@ -871,10 +795,6 @@ export const presetsUiModule = {
 
     if (action === 'open-preset-manager') {
       withBtnLoading(actionEl, () => { state.modal = { type: 'presetManager', query: '' }; uiCtx.renderModal(); }, '加载中...');
-      return true;
-    }
-    if (action === 'pm-import' && state.modal?.type === 'presetManager') {
-      modalLayerEl?.querySelector('#td-pm-import-file')?.click();
       return true;
     }
     if (action === 'pm-discard-detail-draft') {
@@ -1581,30 +1501,6 @@ export const presetsUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id || '';
-
-    if (id === 'td-pm-import-file' && state.modal?.type === 'presetManager') {
-      const file = target.files?.[0];
-      if (!file) return true;
-      const baseName = file.name.replace(/\.json$/i, '').trim() || '导入预设';
-      const importBtn = uiCtx.getModalLayer()?.querySelector("[data-action='pm-import']");
-      readFileTextSafe(file).then((rawText) => {
-        const cleanText = String(rawText || '').replace(/^\uFEFF/, '');
-        if (!cleanText.trim()) {
-          throw new Error('文件内容为空，请确认文件已下载到本地');
-        }
-        const parsed = JSON.parse(cleanText);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('无效的预设 JSON 文件格式');
-        }
-        handlePresetImportFlow(baseName, cleanText, importBtn);
-      }).catch((err) => {
-        logError('读取导入预设文件失败', err);
-        notify('error', `读取导入文件失败: ${err.message || err}`);
-      }).finally(() => {
-        target.value = '';
-      });
-      return true;
-    }
 
     if (state.selectPopup?.type === 'presetExport') {
       if (id === 'td-pm-exp-api-meta') { state.selectPopup.stripApiMeta = !!target.checked; uiCtx.renderSelectPopup(); return true; }

@@ -164,17 +164,6 @@
 
 #tavern-deck-root * { box-sizing: border-box; }
 #tavern-deck-root svg { width: 17px; height: 17px; display: block; flex-shrink: 0; }
-#tavern-deck-root.is-yielding .td-orb,
-#tavern-deck-root.is-yielding .td-panel,
-#tavern-deck-root.is-yielding .td-modal-layer,
-#tavern-deck-root.is-yielding .td-preview-layer,
-#tavern-deck-root.is-yielding .td-select-layer,
-#tavern-deck-root.is-yielding .td-confirm-layer,
-#tavern-deck-root.is-yielding .td-help-layer {
-  opacity: 0 !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
 
 .td-orb {
   position: fixed; width: 50px; height: 50px; border-radius: 50%; overflow: hidden;

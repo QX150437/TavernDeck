@@ -226,25 +226,6 @@ export async function exportWorldbookFile(name) {
   notify('success', `已导出世界书「${name}」`);
 }
 
-export async function importWorldbookFromJsonText(targetName, rawText) {
-  if (!hasTH('importRawWorldbook')) {
-    throw new Error('当前酒馆助手版本不支持 importRawWorldbook 接口');
-  }
-  const clean = String(targetName || '').trim().replace(/\.json$/i, '');
-  if (!clean) throw new Error('无效的世界书名称');
-  const parsed = JSON.parse(String(rawText || ''));
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('无效的世界书 JSON 文件格式');
-  }
-  const res = await callTH('importRawWorldbook', `${clean}.json`, rawText);
-  if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
-    const errText = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
-    throw new Error(errText || `HTTP ${res.status || 'ERROR'}`);
-  }
-  notify('success', `已导入世界书「${clean}」`);
-  return clean;
-}
-
 export function moveWorldbookEntriesBatchBeforeIndex(list, fromIndices, beforeIdx) {
   if (!Array.isArray(list) || !Array.isArray(fromIndices) || fromIndices.length === 0) return false;
   const idxSet = new Set(fromIndices.map(Number).filter((n) => !Number.isNaN(n) && n >= 0 && n < list.length));
