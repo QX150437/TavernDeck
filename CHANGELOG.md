@@ -1,5 +1,9 @@
 # TavernDeck 更新日志
 
+- **v1.9.1** (2026-12-20)
+  - 修复收藏夹「渲染预览」中角色卡美化脚本仍显示默认 MVU 数值的问题：保存并传入真实 `userName`（`name1`），在隔离 `iframe` 的 `substitudeMacros` 中实际替换 `{{user}}`/`{{char}}`，在预览副本中同步 `stat_data["{{user}}"]` 与 `stat_data[userName]`。
+  - 为隔离 `iframe` 中的 `SillyTavern.getContext().chat[floorId]` 补齐 `variables` / `swipe_id` 字段，并支持在页面就绪后主动派发一次 `Mvu.events.VARIABLE_UPDATE_ENDED` 回调以驱动美化栏刷新。
+
 - **v1.9.0** (2026-12-20)
   - 收藏夹「渲染预览」支持自动解析并幂等应用消息中的 `<json_patch>` `replace` 操作到 MVU `stat_data` 快照（兼容 `[值, "说明"]` 元组），修复快照滞后或为初始值时美化数值显示错误的问题。
   - 补全预览隔离 `iframe` 中 `SillyTavern.getContext().chat[floorId]` 索引映射。

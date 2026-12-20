@@ -393,9 +393,24 @@ function buildFavBridgeScript(highlights = []) {
 }
 
 function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
-  const mvuJson = escapeJsonForScript(mvuData || { initialized_lorebooks: {}, stat_data: {} });
+  const userName = String(embedMeta?.userName || '').trim();
+  let preparedMvu = mvuData && typeof mvuData === 'object'
+    ? JSON.parse(JSON.stringify(mvuData))
+    : { initialized_lorebooks: {}, stat_data: {} };
+  if (preparedMvu.stat_data && typeof preparedMvu.stat_data === 'object' && userName) {
+    if (
+      Object.prototype.hasOwnProperty.call(preparedMvu.stat_data, userName)
+      && Object.prototype.hasOwnProperty.call(preparedMvu.stat_data, '{{user}}')
+      && typeof preparedMvu.stat_data[userName] === 'object'
+      && preparedMvu.stat_data[userName] !== null
+    ) {
+      preparedMvu.stat_data['{{user}}'] = JSON.parse(JSON.stringify(preparedMvu.stat_data[userName]));
+    }
+  }
+  const mvuJson = escapeJsonForScript(preparedMvu);
   const floorVal = (typeof floorId === 'number' && !Number.isNaN(floorId)) ? floorId : 0;
   const metaJson = escapeJsonForScript({
+    userName: userName || 'User',
     speaker: embedMeta?.speaker || '',
     role: embedMeta?.role || 'assistant',
     message: embedMeta?.message || '',
@@ -404,6 +419,7 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
   var __TD_MVU = ${mvuJson};
   var __TD_FLOOR = ${floorVal};
   var __TD_META = ${metaJson};
+  var __TD_EV = {};
   function __clone(v){ try { return JSON.parse(JSON.stringify(v)); } catch(e){ return v; } }
   function __getVars(){ return __clone(__TD_MVU || { initialized_lorebooks: {}, stat_data: {} }); }
   function __getAll(){
@@ -414,17 +430,49 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
     return base;
   }
   function __getChatMsgs(){
+    var vars = __getVars();
     return [{
       message_id: __TD_FLOOR,
       name: __TD_META.speaker || '',
       role: __TD_META.role || 'assistant',
       is_hidden: false,
+      is_user: __TD_META.role === 'user',
+      is_system: false,
+      swipe_id: 0,
+      mes: __TD_META.message || '',
       message: __TD_META.message || '',
-      data: __getVars(),
+      data: vars,
+      variables: [__clone(vars)],
       extra: {}
     }];
   }
-  function __noop(){ return { stop: function(){} }; }
+  function __onEv(type, fn){
+    if (typeof fn !== 'function') return { stop: function(){} };
+    __TD_EV[type] = __TD_EV[type] || [];
+    __TD_EV[type].push(fn);
+    return {
+      stop: function(){
+        if (!__TD_EV[type]) return;
+        __TD_EV[type] = __TD_EV[type].filter(function(f){ return f !== fn; });
+      }
+    };
+  }
+  function __offEv(type, fn){
+    if (!__TD_EV[type]) return;
+    if (!fn) delete __TD_EV[type];
+    else __TD_EV[type] = __TD_EV[type].filter(function(f){ return f !== fn; });
+  }
+  function __emitEv(type){
+    var args = Array.prototype.slice.call(arguments, 1);
+    var list = (__TD_EV[type] || []).slice();
+    list.forEach(function(fn){ try { fn.apply(null, args); } catch(e){} });
+    return Promise.resolve();
+  }
+  function __macro(s){
+    return String(s == null ? '' : s)
+      .replace(/\{\{\s*user\s*\}\}/gi, __TD_META.userName || 'User')
+      .replace(/\{\{\s*char\s*\}\}/gi, __TD_META.speaker || '');
+  }
   function __noopAsync(){ return Promise.resolve(); }
   function __toPath(p){
     if (Array.isArray(p)) return p;
@@ -494,15 +542,25 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
   window.getVariables = __getVars;
   window.getAllVariables = __getAll;
   window.getChatMessages = __getChatMsgs;
-  window.substitudeMacros = function(s){ return String(s == null ? '' : s); };
+  window.substitudeMacros = __macro;
   window.triggerSlash = function(){ return Promise.resolve(''); };
-  window.eventOn = __noop;
-  window.eventOnce = __noop;
-  window.eventMakeLast = __noop;
-  window.eventMakeFirst = __noop;
-  window.eventRemoveListener = function(){};
-  window.eventEmit = __noopAsync;
-  window.eventEmitAndWait = function(){};
+  window.eventOn = __onEv;
+  window.eventOnce = __onEv;
+  window.eventMakeLast = __onEv;
+  window.eventMakeFirst = __onEv;
+  window.eventRemoveListener = __offEv;
+  window.eventEmit = __emitEv;
+  window.eventEmitAndWait = function(){ __emitEv.apply(null, arguments); };
+  function __fireReadyMvu(){
+    var v = __getVars();
+    __emitEv('mag_variable_update_ended', v, v);
+    __emitEv('mag_variable_initiailized', v, 0);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function(){ setTimeout(__fireReadyMvu, 60); }, { once: true });
+  } else {
+    setTimeout(__fireReadyMvu, 60);
+  }
   window.toastr = window.toastr || {
     info: function(){}, success: function(){}, warning: function(){}, error: function(){},
     clear: function(){}, remove: function(){}
@@ -532,9 +590,9 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
     errorCatched: window.errorCatched,
     substitudeMacros: window.substitudeMacros,
     triggerSlash: window.triggerSlash,
-    eventOn: __noop,
-    eventOnce: __noop,
-    eventEmit: __noopAsync,
+    eventOn: __onEv,
+    eventOnce: __onEv,
+    eventEmit: __emitEv,
     builtin: { renderMarkdown: function(s){ return String(s == null ? '' : s); }, uuidv4: function(){ return 'td-fav'; } }
   };
   window.SillyTavern = window.SillyTavern || {
@@ -544,7 +602,7 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
       if (__TD_FLOOR > 0 && __TD_FLOOR < 5000) chatArr[__TD_FLOOR] = msgs[0];
       return {
         chat: chatArr,
-        name1: 'User',
+        name1: __TD_META.userName || 'User',
         name2: __TD_META.speaker || '',
         chatId: 'td-fav-preview'
       };
@@ -1112,7 +1170,12 @@ function applyTavernBeautifyForPreview(rawText, fav = null) {
 function buildPreviewSrcdoc(rawText, fav = null) {
   const { html, embeds, mvuData } = applyTavernBeautifyForPreview(rawText, fav);
   const highlights = Array.isArray(fav?.highlights) ? fav.highlights : [];
+  let userName = fav?.userName || '';
+  if (!userName) {
+    try { userName = String(getST()?.name1 || '').trim(); } catch (e) {}
+  }
   const embedMeta = {
+    userName,
     speaker: fav?.speaker || '',
     role: fav?.role || 'assistant',
     message: String(rawText || ''),
@@ -1168,6 +1231,8 @@ function addFavoriteItem({ kind, text, title = '', floorId = null, role = '', sp
   const isMsg = kind === 'message';
   const mvuSnapshot = (isMsg && resolvedFloorId !== null) ? captureFloorMvuSnapshot(resolvedFloorId) : null;
   const renderedCache = isMsg ? captureRenderedCache(cleanText, role, ctxMeta.charName || '', mvuSnapshot) : '';
+  let userName = '';
+  try { userName = String(getST()?.name1 || '').trim(); } catch (e) {}
   const fav = {
     id: genId(),
     kind: isMsg ? 'message' : 'highlight',
@@ -1181,6 +1246,7 @@ function addFavoriteItem({ kind, text, title = '', floorId = null, role = '', sp
     pinned: false,
     charId: ctxMeta.charId || '',
     charName: ctxMeta.charName || '',
+    userName,
     chatId: ctxMeta.chatId || '',
     floorId: resolvedFloorId,
     role: String(role || ''),
