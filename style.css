@@ -2016,6 +2016,31 @@
 .td-char-avatar {
   cursor: pointer;
 }
+.td-char-wb-link {
+  cursor: pointer;
+  border-color: rgba(99, 102, 241, 0.35);
+  color: var(--td-accent);
+  background: var(--td-accent-soft);
+}
+.td-char-wb-link:hover {
+  background: var(--td-accent);
+  color: #fff;
+  border-color: var(--td-accent);
+}
+.td-cd-wb-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.td-cd-wb-row .td-select {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.td-cd-wb-row .td-btn {
+  flex-shrink: 0;
+  height: 36px;
+}
 .td-char-batch-bar {
   display: flex;
   flex-direction: column;

@@ -165,6 +165,30 @@ export async function refreshHostCharacters() {
   }
 }
 
+export async function syncNativeWorldInfoUi(targetBookName = '') {
+  const st = getST();
+  try {
+    if (typeof st?.updateWorldInfoList === 'function') {
+      await st.updateWorldInfoList();
+    }
+  } catch (e) {
+    logWarn('同步原生世界书列表失败', e);
+  }
+  const book = String(targetBookName || '').trim()
+    || (hasTH('getCharWorldbookNames') ? (() => {
+      try { return callTH('getCharWorldbookNames', 'current')?.primary || ''; } catch (e) { return ''; }
+    })() : '');
+  if (book) {
+    try {
+      if (typeof st?.reloadWorldInfoEditor === 'function') {
+        st.reloadWorldInfoEditor(book, false);
+      }
+    } catch (e) {
+      logWarn('刷新原生世界书编辑器失败', e);
+    }
+  }
+}
+
 export async function openCharByAvatar(avatar) {
   const st = getST();
   const list = Array.isArray(st?.characters) ? st.characters : [];
@@ -277,6 +301,27 @@ export async function setCharacterFav(avatar, nextFav) {
   return flag;
 }
 
+export function syncCharacterMetaLocal(avatar, { fav, tags } = {}) {
+  const st = getST();
+  const ch = Array.isArray(st?.characters) ? st.characters.find((c) => c && c.avatar === avatar) : null;
+  if (ch) {
+    if (fav !== undefined) {
+      const flag = !!fav;
+      ch.fav = flag;
+      ch.data = ch.data || {};
+      ch.data.extensions = ch.data.extensions || {};
+      ch.data.extensions.fav = flag;
+    }
+    if (Array.isArray(tags)) {
+      const cleanTags = Array.from(new Set(tags.map((s) => String(s || '').trim()).filter(Boolean)));
+      ch.tags = cleanTags.slice();
+      ch.data = ch.data || {};
+      ch.data.tags = cleanTags.slice();
+      syncNativeTagMapForChar(st, avatar, cleanTags);
+    }
+  }
+}
+
 export async function saveCharacterTags(avatar, nextTags) {
   const cleanTags = Array.from(new Set((Array.isArray(nextTags) ? nextTags : []).map((s) => String(s || '').trim()).filter(Boolean)));
   await mergeCharAttributes({
@@ -284,14 +329,7 @@ export async function saveCharacterTags(avatar, nextTags) {
     tags: cleanTags,
     data: { tags: cleanTags },
   });
-  const st = getST();
-  const ch = Array.isArray(st?.characters) ? st.characters.find((c) => c && c.avatar === avatar) : null;
-  if (ch) {
-    ch.tags = cleanTags.slice();
-    ch.data = ch.data || {};
-    ch.data.tags = cleanTags.slice();
-  }
-  syncNativeTagMapForChar(st, avatar, cleanTags);
+  syncCharacterMetaLocal(avatar, { tags: cleanTags });
   return cleanTags;
 }
 
@@ -353,7 +391,13 @@ export async function deleteCharacterChat(avatar, fileName) {
   const headers = typeof st?.getRequestHeaders === 'function'
     ? st.getRequestHeaders()
     : { 'Content-Type': 'application/json' };
-  const chatfile = String(fileName).endsWith('.jsonl') ? String(fileName) : `${fileName}.jsonl`;
+  const rawName = String(fileName).trim();
+  const chatBase = rawName.replace(/\.jsonl$/i, '');
+  const chatfile = `${chatBase}.jsonl`;
+  const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
+  const curChatId = String(st?.getCurrentChatId?.() || st?.chatId || '').trim().replace(/\.jsonl$/i, '');
+  const isCurrentChat = !!(curAvatar && curAvatar === avatar && curChatId && curChatId === chatBase);
+
   const res = await fetch('/api/chats/delete', {
     method: 'POST',
     headers,
@@ -366,7 +410,32 @@ export async function deleteCharacterChat(avatar, fileName) {
     const txt = await res.text().catch(() => '');
     throw new Error(txt || `HTTP ${res.status}`);
   }
-  return true;
+
+  try {
+    document.querySelectorAll('.select_chat_block').forEach((el) => {
+      const f = String(el.getAttribute('file_name') || '').replace(/\.jsonl$/i, '');
+      if (f && f === chatBase) el.remove();
+    });
+  } catch (e) {}
+
+  try {
+    if (st?.eventSource && st?.eventTypes?.CHAT_DELETED) {
+      await st.eventSource.emit(st.eventTypes.CHAT_DELETED, chatfile);
+    }
+  } catch (e) {
+    logWarn('派发 CHAT_DELETED 事件失败', e);
+  }
+
+  if (isCurrentChat) {
+    try {
+      if (typeof st?.clearChat === 'function') await st.clearChat();
+    } catch (e) {
+      logWarn('清空当前已删除聊天视口失败', e);
+    }
+  }
+
+  await refreshHostCharacters().catch((e) => logWarn('删除对话后刷新角色列表失败', e));
+  return { isCurrentChat };
 }
 
 export async function batchBindWorldbook(items, bookName) {

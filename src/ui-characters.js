@@ -1,12 +1,13 @@
 import {
-  escapeHtml, getST, hasTH, callTH, notify,
+  escapeHtml, cloneWorldbookEntry, getST, hasTH, callTH, notify,
   copyToClipboard, logWarn, logError,
 } from './utils.js';
-import { state } from './store.js';
+import { state, serializeRegExpDeep } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
 import {
   collectCharacters, getAllTagsSummary, getAvatarFullUrl, parseTagsStr,
   estimateTokens, mergeCharAttributes, setCharacterFav, saveCharacterTags,
+  syncCharacterMetaLocal, syncNativeWorldInfoUi,
   deleteCharacterChat, refreshHostCharacters, openCharByAvatar,
   exportSingleCharacter, exportCharactersBundle, batchToggleFav, batchUpdateTags,
   renameTagAcrossAll, deleteTagAcrossAll, batchBindWorldbook, importCharacterFile,
@@ -89,7 +90,7 @@ function renderListItemHtml(c, batchMode, checked) {
           <div class='td-char-meta-bar'>
             ${c.version ? `<span class='td-src-badge'>v${escapeHtml(c.version)}</span>` : ''}
             ${c.creator ? `<span class='td-src-badge'>by ${escapeHtml(c.creator)}</span>` : ''}
-            ${c.worldbook ? `<span class='td-src-badge' title='绑定主世界书'>📖 ${escapeHtml(c.worldbook)}</span>` : ''}
+            ${c.worldbook ? `<button type='button' class='td-src-badge td-char-wb-link' data-action='char-open-worldbook' data-book='${escapeHtml(c.worldbook)}' title='点击管理世界书「${escapeHtml(c.worldbook)}」'>📖 ${escapeHtml(c.worldbook)}</button>` : ''}
             ${c.greetingCount > 1 ? `<span class='td-src-badge' title='开场白数量'>${c.greetingCount} 开场</span>` : ''}
             ${c.regexCount > 0 ? `<span class='td-src-badge' title='局部正则数'>正则 ${c.regexCount}</span>` : ''}
             ${c.scriptCount > 0 ? `<span class='td-src-badge' title='内置脚本数'>脚本 ${c.scriptCount}</span>` : ''}
@@ -165,14 +166,14 @@ function renderCharacterListModal(m, modalLayerEl) {
       ? `<div class='td-char-grid'>${filtered.map((c) => renderGridItemHtml(c, batchMode, selectedSet.has(c.avatar))).join('')}</div>`
       : filtered.map((c) => renderListItemHtml(c, batchMode, selectedSet.has(c.avatar))).join(''));
 
-  const tagBarHtml = tagSummary.length > 0 || true ? `
+  const tagBarHtml = `
     <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
       <button type='button' class='td-chip sm ${!tagFilter ? 'active' : ''}' data-action='char-set-tag' data-tag=''>全部标签</button>
       ${tagSummary.slice(0, 24).map(({ tag, count }) => (
         `<button type='button' class='td-chip sm ${tagFilter === tag ? 'active' : ''}' data-action='char-set-tag' data-tag='${escapeHtml(tag)}'>${escapeHtml(tag)} (${count})</button>`
       )).join('')}
       <button type='button' class='td-chip sm' data-action='char-open-tag-mgr' style='margin-left:auto;'>${ICONS.sliders} 管理标签</button>
-    </div>` : '';
+    </div>`;
 
   const batchBarHtml = batchMode ? `
     <div class='td-char-batch-bar'>
@@ -327,7 +328,10 @@ function renderCharDetailPreview(pc, previewLayerEl) {
 
       <div class='td-field'>
         <label class='td-label'>绑定主世界书</label>
-        <select class='td-select' id='td-cd-worldbook'>${bookOpts}</select>
+        <div class='td-cd-wb-row'>
+          <select class='td-select' id='td-cd-worldbook'>${bookOpts}</select>
+          ${d.worldbook ? `<button type='button' class='td-btn sm' data-action='char-open-worldbook' data-book='${escapeHtml(d.worldbook)}' data-from-detail='1' title='跳转到世界书条目管理'>${ICONS.list} 管理</button>` : ''}
+        </div>
       </div>
 
       <div class='td-field'>
@@ -739,6 +743,58 @@ export const charactersUiModule = {
       return true;
     }
 
+    if (action === 'char-open-worldbook') {
+      e.stopPropagation();
+      const bookName = String(actionEl.getAttribute('data-book') || '').trim();
+      const fromDetail = actionEl.getAttribute('data-from-detail') === '1';
+      if (!bookName) return true;
+      const doOpenWb = () => withBtnLoading(actionEl, async () => {
+        let allBooks = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
+        if (!allBooks.includes(bookName)) {
+          await syncNativeWorldInfoUi(bookName);
+          allBooks = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
+        }
+        if (!allBooks.includes(bookName)) {
+          notify('warning', `未找到世界书「${bookName}」，请确认该世界书已导入`);
+          return;
+        }
+        const entries = await callTH('getWorldbook', bookName);
+        const clonedEntries = (entries || []).map(cloneWorldbookEntry);
+        state.previewKey = null;
+        state.previewCtx = null;
+        state.snapshotDetailId = null;
+        state.modal = {
+          type: 'worldbookDetail',
+          bookName,
+          entries: clonedEntries,
+          savedSnapshot: JSON.stringify(serializeRegExpDeep(clonedEntries)),
+          query: '',
+          dirty: false,
+          toolsOpen: false,
+          batchMode: false,
+          selectedIdx: new Set(),
+          prevManagerState: { filter: 'all', query: '' },
+        };
+        uiCtx.renderPreviewModal();
+        uiCtx.renderModal();
+      }, '读取中...').catch((err) => {
+        logError(`打开世界书「${bookName}」失败`, err);
+        notify('error', err.message || String(err));
+      });
+      if (fromDetail) {
+        openConfirm({
+          title: '跳转世界书管理',
+          message: `确定要跳转到世界书「${bookName}」吗？当前未保存的角色卡编辑将会关闭。`,
+          confirmText: '跳转',
+          confirmClass: 'primary',
+          onConfirm: doOpenWb,
+        });
+      } else {
+        doOpenWb();
+      }
+      return true;
+    }
+
     if (action === 'char-preview-avatar') {
       e.stopPropagation();
       state.selectPopup = {
@@ -957,13 +1013,20 @@ export const charactersUiModule = {
       }
       if (action === 'char-enter-chat') {
         const avatar = actionEl.getAttribute('data-avatar') || '';
-        withBtnLoading(actionEl, () => openCharByAvatar(avatar)
+        const targetItem = collectCharacters().find((c) => c.avatar === avatar);
+        uiCtx.setPanelOpen(false, true);
+        openCharByAvatar(avatar)
+          .then(() => syncNativeWorldInfoUi(targetItem?.worldbook || ''))
           .then(() => refreshAllCatalogs())
           .then(() => {
-            uiCtx.setPanelOpen(false, true);
-            notify('success', '已切换角色卡');
+            setTimeout(() => {
+              syncNativeWorldInfoUi(targetItem?.worldbook || '')
+                .then(() => refreshAllCatalogs())
+                .catch(() => {});
+            }, 500);
+            notify('success', `已切换角色卡${targetItem?.name ? `「${targetItem.name}」` : ''}`);
           })
-          .catch((err) => { logError('切换角色卡失败', err); notify('error', err.message || String(err)); }), '切换中...');
+          .catch((err) => { logError('切换角色卡失败', err); notify('error', err.message || String(err)); });
         return true;
       }
       if (action === 'char-open-detail') {
@@ -1151,10 +1214,10 @@ export const charactersUiModule = {
           confirmClass: 'danger',
           onConfirm: () => {
             deleteCharacterChat(avatar, fname)
-              .then(() => {
+              .then(({ isCurrentChat } = {}) => {
                 pc.chats = (pc.chats || []).filter((c) => String(c.file_name || c.name || '') !== fname);
                 uiCtx.renderPreviewModal();
-                notify('info', `已删除对话「${label}」`);
+                notify('info', isCurrentChat ? `已删除当前对话「${label}」并清空聊天窗口` : `已删除对话「${label}」`);
               })
               .catch((err) => { logError('删除历史对话失败', err); notify('error', err.message || String(err)); });
           },
@@ -1314,8 +1377,7 @@ export const charactersUiModule = {
               },
             },
           });
-          await setCharacterFav(pc.avatar, !!d.fav);
-          await saveCharacterTags(pc.avatar, finalTags);
+          syncCharacterMetaLocal(pc.avatar, { fav: !!d.fav, tags: finalTags });
           if (pc.pendingAvatarUrl) {
             try { URL.revokeObjectURL(pc.pendingAvatarUrl); } catch (err) {}
           }
@@ -1370,6 +1432,7 @@ export const charactersUiModule = {
       target.value = '';
       if (!file) return true;
       importCharacterFile(file)
+        .then(() => syncNativeWorldInfoUi(''))
         .then(syncAllCharsAndCatalogs)
         .then(() => {
           state.selectPopup = null;
