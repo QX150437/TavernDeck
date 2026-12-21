@@ -1127,8 +1127,14 @@ function handleRootKeydown(e) {
     else if (e.target.id === 'td-panel-width-input' || e.target.id === 'td-panel-height-input') {
       modalLayerEl.querySelector("[data-action='apply-panel-size']")?.click();
     }
-    else if (e.target.id === 'td-note-cat-new-input') {
-      modalLayerEl.querySelector("[data-action='note-cat-add']")?.click();
+    else if (e.target.id === 'td-fav-tag-new-input') {
+      selectLayerEl.querySelector("[data-action='fav-tm-add']")?.click();
+    }
+    else if (e.target.id === 'td-note-tag-new-input') {
+      selectLayerEl.querySelector("[data-action='note-tm-add']")?.click();
+    }
+    else if (e.target.id === 'td-char-tag-new-input') {
+      selectLayerEl.querySelector("[data-action='char-tm-add']")?.click();
     }
     else if (e.target.id === 'td-note-folder-new-input') {
       modalLayerEl.querySelector("[data-action='note-folder-add']")?.click();

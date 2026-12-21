@@ -7,7 +7,7 @@ import { refreshAllCatalogs } from './catalog.js';
 import { isInActiveChat, bindChatWorldbookSafe } from './worldbook-manager.js';
 import { captureHistoryChatSnapshotData } from './snapshot.js';
 import {
-  collectCharacters, getAllTagsSummary, getAvatarFullUrl, parseTagsStr,
+  collectCharacters, getAllTagsSummary, addNativeTag, getAvatarFullUrl, parseTagsStr,
   estimateTokens, mergeCharAttributes, setCharacterFav, saveCharacterTags,
   syncCharacterMetaLocal, syncNativeWorldInfoUi,
   getCharWorldbookBindings, rebindCharWorldbooksSafe,
@@ -16,7 +16,10 @@ import {
   renameTagAcrossAll, deleteTagAcrossAll, batchBindWorldbook, importCharacterFile,
   loadCharacterExtensionOverview,
 } from './character-manager.js';
-import { ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
+import {
+  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading,
+  renderTagCheckboxesHtml, renderTagManagerPopupHtml,
+} from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
 
@@ -396,10 +399,7 @@ function renderCharDetailPreview(pc, previewLayerEl) {
   ].join('');
 
   const curTags = Array.isArray(d.tags) ? d.tags : [];
-  const allSuggestions = getAllTagsSummary(collectCharacters())
-    .map((x) => x.tag)
-    .filter((t) => !curTags.includes(t))
-    .slice(0, 12);
+  const allTagNames = getAllTagsSummary(collectCharacters()).map((x) => x.tag);
 
   const coreTextTotal = (d.description || '').length + (d.personality || '').length + (d.scenario || '').length + (d.mesExample || '').length;
   const coreEstTokens = estimateTokens((d.description || '') + (d.personality || '') + (d.scenario || '') + (d.mesExample || ''));
@@ -493,22 +493,13 @@ function renderCharDetailPreview(pc, previewLayerEl) {
 
       <div class='td-field'>
         <label class='td-label'>角色标签 (${curTags.length})</label>
-        <div class='td-cd-tags-box'>
-          ${curTags.length > 0
-            ? `<div class='td-cd-tags-list'>${curTags.map((t) => (
-                `<span class='td-note-cat-chip'><span class='td-note-cat-name'>${escapeHtml(t)}</span><button type='button' class='td-note-cat-op del' data-action='char-det-del-tag' data-tag='${escapeHtml(t)}' title='移除标签'>×</button></span>`
-              )).join('')}</div>`
-            : `<div style='font-size:11.5px;color:var(--td-text-dim);'>暂无标签</div>`}
-          <div style='display:flex;gap:6px;align-items:center;'>
-            <input class='td-input' id='td-cd-tag-add-input' type='text' placeholder='输入新标签（逗号可批量添加）' style='flex:1;height:32px;font-size:12.5px;' />
-            <button type='button' class='td-btn sm primary' data-action='char-det-add-tag' style='height:32px;'>添加</button>
-          </div>
-          ${allSuggestions.length > 0
-            ? `<div class='td-cd-tag-sugs'><span style='font-size:11px;color:var(--td-text-dim);'>常用：</span>${allSuggestions.map((t) => (
-                `<button type='button' class='td-chip sm' data-action='char-det-pick-sug-tag' data-tag='${escapeHtml(t)}'>+ ${escapeHtml(t)}</button>`
-              )).join('')}</div>`
-            : ''}
-        </div>
+        ${renderTagCheckboxesHtml({
+          allTags: allTagNames,
+          selectedTags: curTags,
+          action: 'char-det-toggle-tag',
+          addInputId: 'td-cd-tag-add-input',
+          addAction: 'char-det-add-tag',
+        })}
       </div>
 
       <div class='td-field'>
@@ -925,38 +916,25 @@ export const charactersUiModule = {
 
     if (sp.type === 'charTagManager') {
       const tags = getAllTagsSummary(collectCharacters());
-      const rowsHtml = tags.length === 0
-        ? "<div class='td-group-empty'>当前没有任何角色卡标签</div>"
-        : tags.map(({ tag, count }) => `
-            <div class='td-storage-row' style='padding:7px 10px;'>
-              <div style='display:flex;align-items:center;gap:6px;flex:1;min-width:0;'>
-                <span class='td-mode-tag multi'>${escapeHtml(tag)}</span>
-                <span class='td-src-badge'>${count} 张</span>
-              </div>
-              <div style='display:flex;gap:4px;'>
-                <button type='button' class='td-btn xs' data-action='char-tm-filter' data-tag='${escapeHtml(tag)}'>筛选</button>
-                <button type='button' class='td-btn xs' data-action='char-tm-rename' data-tag='${escapeHtml(tag)}'>重命名</button>
-                <button type='button' class='td-btn xs danger' data-action='char-tm-del' data-tag='${escapeHtml(tag)}'>移除</button>
-              </div>
-            </div>`).join('');
-      selectLayerEl.innerHTML = `
-        <div class='td-modal td-modal-tall'>
-          <div class='td-modal-head'>
-            <div class='td-modal-title'>${ICONS.sliders} 角色卡标签管理 (${tags.length})</div>
-            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
-          </div>
-          <div class='td-modal-body td-picker-body'>
-            <div class='td-picker-list td-scroll'>${rowsHtml}</div>
-          </div>
-          <div class='td-modal-foot'>
-            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
-          </div>
-        </div>`;
+      selectLayerEl.innerHTML = renderTagManagerPopupHtml({
+        title: '角色卡标签管理',
+        tags,
+        unitLabel: '张',
+        filterAction: 'char-tm-filter',
+        renameAction: 'char-tm-rename',
+        delAction: 'char-tm-del',
+        addInputId: 'td-char-tag-new-input',
+        addAction: 'char-tm-add',
+        emptyHint: '当前没有任何角色卡标签，可在上方新增',
+      });
       uiCtx.syncOverlayBounds();
       return true;
     }
 
     if (sp.type === 'charBatchTags') {
+      const allTagNames = getAllTagsSummary(collectCharacters()).map((x) => x.tag);
+      sp.addTags = Array.isArray(sp.addTags) ? sp.addTags : [];
+      sp.remTags = Array.isArray(sp.remTags) ? sp.remTags : [];
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-sm'>
           <div class='td-modal-head'>
@@ -965,12 +943,23 @@ export const charactersUiModule = {
           </div>
           <div class='td-modal-body' style='gap:9px;'>
             <div class='td-field'>
-              <label class='td-label'>添加标签（逗号分隔）</label>
-              <input class='td-input' id='td-char-bt-add' type='text' placeholder='留空则不添加' />
+              <label class='td-label'>添加标签（可多选）</label>
+              ${renderTagCheckboxesHtml({
+                allTags: allTagNames,
+                selectedTags: sp.addTags,
+                action: 'char-bt-toggle-add',
+                addInputId: 'td-char-bt-add-input',
+                addAction: 'char-bt-add-new',
+              })}
             </div>
             <div class='td-field'>
-              <label class='td-label'>移除标签（逗号分隔）</label>
-              <input class='td-input' id='td-char-bt-rem' type='text' placeholder='留空则不移除' />
+              <label class='td-label'>移除标签（可多选）</label>
+              ${renderTagCheckboxesHtml({
+                allTags: allTagNames,
+                selectedTags: sp.remTags,
+                action: 'char-bt-toggle-rem',
+                emptyHint: '暂无可移除的标签',
+              })}
             </div>
           </div>
           <div class='td-modal-foot'>
@@ -1146,6 +1135,19 @@ export const charactersUiModule = {
     }
 
     if (state.selectPopup?.type === 'charTagManager') {
+      if (action === 'char-tm-add') {
+        const inp = selectLayerEl?.querySelector('#td-char-tag-new-input');
+        const names = parseTagsStr(inp?.value || '');
+        if (names.length === 0) { notify('warning', '请输入标签名称'); inp?.focus(); return true; }
+        let added = 0;
+        names.forEach((n) => { if (addNativeTag(n)) added++; });
+        if (added === 0) { notify('info', '标签已存在'); return true; }
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        selectLayerEl?.querySelector('#td-char-tag-new-input')?.focus();
+        notify('success', `已新增 ${added} 个标签`);
+        return true;
+      }
       if (action === 'char-tm-filter') {
         if (state.modal?.type === 'characterManager') {
           state.modal.tagFilter = actionEl.getAttribute('data-tag') || '';
@@ -1201,20 +1203,44 @@ export const charactersUiModule = {
       }
     }
 
-    if (action === 'char-batch-tags-confirm' && state.selectPopup?.type === 'charBatchTags' && state.modal?.type === 'characterManager') {
-      const addTags = parseTagsStr(selectLayerEl?.querySelector('#td-char-bt-add')?.value || '');
-      const remTags = parseTagsStr(selectLayerEl?.querySelector('#td-char-bt-rem')?.value || '');
-      const targets = collectCharacters().filter((c) => state.modal.selectedAvatars.has(c.avatar));
-      withBtnLoading(actionEl, () => batchUpdateTags(targets, addTags, remTags)
-        .then(syncAllCharsAndCatalogs)
-        .then((cnt) => {
-          state.selectPopup = null;
-          uiCtx.renderSelectPopup();
-          uiCtx.renderModal();
-          notify('success', `已更新 ${cnt} 张角色卡的标签`);
-        })
-        .catch((err) => { logError('批量更新标签失败', err); notify('error', err.message || String(err)); }), '应用中...');
-      return true;
+    if (state.selectPopup?.type === 'charBatchTags' && state.modal?.type === 'characterManager') {
+      const sp = state.selectPopup;
+      if (action === 'char-bt-toggle-add' || action === 'char-bt-toggle-rem') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        const arrKey = action === 'char-bt-toggle-add' ? 'addTags' : 'remTags';
+        const list = Array.isArray(sp[arrKey]) ? sp[arrKey] : (sp[arrKey] = []);
+        const idx = list.indexOf(tag);
+        if (idx >= 0) list.splice(idx, 1);
+        else list.push(tag);
+        actionEl.closest('.td-tag-check-item')?.classList.toggle('checked', idx < 0);
+        return true;
+      }
+      if (action === 'char-bt-add-new') {
+        const inp = selectLayerEl?.querySelector('#td-char-bt-add-input');
+        const names = parseTagsStr(inp?.value || '');
+        if (names.length === 0) return true;
+        names.forEach((n) => addNativeTag(n));
+        sp.addTags = Array.from(new Set([...(sp.addTags || []), ...names]));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'char-batch-tags-confirm') {
+        const pending = parseTagsStr(selectLayerEl?.querySelector('#td-char-bt-add-input')?.value || '');
+        pending.forEach((n) => addNativeTag(n));
+        const addTags = Array.from(new Set([...(sp.addTags || []), ...pending]));
+        const remTags = Array.isArray(sp.remTags) ? sp.remTags : [];
+        const targets = collectCharacters().filter((c) => state.modal.selectedAvatars.has(c.avatar));
+        withBtnLoading(actionEl, () => batchUpdateTags(targets, addTags, remTags)
+          .then(syncAllCharsAndCatalogs)
+          .then((cnt) => {
+            state.selectPopup = null;
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('success', `已更新 ${cnt} 张角色卡的标签`);
+          })
+          .catch((err) => { logError('批量更新标签失败', err); notify('error', err.message || String(err)); }), '应用中...');
+        return true;
+      }
     }
 
     if (state.selectPopup?.type === 'charWbBind') {
@@ -1716,26 +1742,23 @@ export const charactersUiModule = {
         uiCtx.renderPreviewModal();
         return true;
       }
+      if (action === 'char-det-toggle-tag') {
+        const t = actionEl.getAttribute('data-tag') || '';
+        if (!t) return true;
+        pc.draft.tags = Array.isArray(pc.draft.tags) ? pc.draft.tags : [];
+        const idx = pc.draft.tags.indexOf(t);
+        if (idx >= 0) pc.draft.tags.splice(idx, 1);
+        else pc.draft.tags.push(t);
+        actionEl.closest('.td-tag-check-item')?.classList.toggle('checked', idx < 0);
+        return true;
+      }
       if (action === 'char-det-add-tag') {
         syncDetailDraftFromDom(pc, previewLayerEl);
         const inp = previewLayerEl?.querySelector('#td-cd-tag-add-input');
         const added = parseTagsStr(inp?.value || '');
         if (added.length === 0) return true;
+        added.forEach((n) => addNativeTag(n));
         pc.draft.tags = Array.from(new Set([...(pc.draft.tags || []), ...added]));
-        uiCtx.renderPreviewModal();
-        return true;
-      }
-      if (action === 'char-det-pick-sug-tag') {
-        syncDetailDraftFromDom(pc, previewLayerEl);
-        const t = actionEl.getAttribute('data-tag') || '';
-        if (t && !pc.draft.tags.includes(t)) pc.draft.tags.push(t);
-        uiCtx.renderPreviewModal();
-        return true;
-      }
-      if (action === 'char-det-del-tag') {
-        syncDetailDraftFromDom(pc, previewLayerEl);
-        const t = actionEl.getAttribute('data-tag') || '';
-        pc.draft.tags = (pc.draft.tags || []).filter((x) => x !== t);
         uiCtx.renderPreviewModal();
         return true;
       }

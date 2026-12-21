@@ -129,16 +129,45 @@ export function collectCharacters() {
   }).filter(Boolean);
 }
 
-export function getAllTagsSummary(items) {
+export function getAllTagsSummary(items, includeNative = true) {
   const map = new Map();
+  if (includeNative) {
+    const st = getST();
+    if (Array.isArray(st?.tags)) {
+      st.tags.forEach((t) => {
+        const name = String(t?.name || '').trim();
+        if (name && !map.has(name)) map.set(name, 0);
+      });
+    }
+  }
   (items || []).forEach((c) => {
     (c.tags || []).forEach((t) => {
-      map.set(t, (map.get(t) || 0) + 1);
+      const name = String(t || '').trim();
+      if (name) map.set(name, (map.get(name) || 0) + 1);
     });
   });
   return Array.from(map.entries())
     .map(([tag, count]) => ({ tag, count }))
     .sort((a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag, 'zh-CN'));
+}
+
+export function addNativeTag(rawName) {
+  const clean = String(rawName || '').trim();
+  if (!clean) return false;
+  const st = getST();
+  if (!st || !Array.isArray(st.tags)) return false;
+  if (st.tags.some((t) => String(t?.name || '').trim() === clean)) return false;
+  st.tags.push({
+    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    name: clean,
+    folder_type: 'NONE',
+    filter_state: 'UNDEFINED',
+    create_date: Date.now(),
+    color: '',
+    color2: '',
+  });
+  if (typeof st.saveSettingsDebounced === 'function') st.saveSettingsDebounced();
+  return true;
 }
 
 export async function mergeCharAttributes(payload) {
@@ -370,6 +399,17 @@ export async function renameTagAcrossAll(items, oldTag, newTag) {
     await saveCharacterTags(it.avatar, next);
     ok++;
   }
+  const st = getST();
+  if (st && Array.isArray(st.tags)) {
+    const oldObj = st.tags.find((t) => String(t?.name || '') === oldTag);
+    const hasNew = st.tags.some((t) => String(t?.name || '') === cleanNew);
+    if (oldObj && !hasNew) {
+      oldObj.name = cleanNew;
+    } else if (oldObj && hasNew) {
+      st.tags.splice(st.tags.indexOf(oldObj), 1);
+    }
+    if (typeof st.saveSettingsDebounced === 'function') st.saveSettingsDebounced();
+  }
   return ok;
 }
 
@@ -381,6 +421,21 @@ export async function deleteTagAcrossAll(items, tag) {
     const next = it.tags.filter((t) => t !== tag);
     await saveCharacterTags(it.avatar, next);
     ok++;
+  }
+  const st = getST();
+  if (st && Array.isArray(st.tags)) {
+    const idx = st.tags.findIndex((t) => String(t?.name || '') === tag);
+    if (idx >= 0) {
+      const removed = st.tags.splice(idx, 1)[0];
+      if (removed?.id && st.tagMap && typeof st.tagMap === 'object') {
+        Object.keys(st.tagMap).forEach((k) => {
+          if (Array.isArray(st.tagMap[k])) {
+            st.tagMap[k] = st.tagMap[k].filter((id) => String(id) !== String(removed.id));
+          }
+        });
+      }
+      if (typeof st.saveSettingsDebounced === 'function') st.saveSettingsDebounced();
+    }
   }
   return ok;
 }

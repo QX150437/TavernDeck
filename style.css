@@ -2221,6 +2221,39 @@
 .td-wb-chip-link:hover {
   text-decoration: underline;
 }
+
+/* 统一标签复选框多选网格 */
+.td-tag-check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.td-tag-check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 9px 4px 7px;
+  border-radius: 9px;
+  border: 1px solid var(--td-border-strong);
+  background: var(--td-bg-solid);
+  color: var(--td-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.td-tag-check-item.checked {
+  border-color: var(--td-accent);
+  background: var(--td-accent-soft);
+  color: var(--td-accent);
+}
+.td-tag-check-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
 #tavern-deck-root .td-cd-scroll .td-hl-wrap.td-editor-hl-wrap {
   flex: 0 0 auto;
   height: 220px;

@@ -1,3 +1,4 @@
+import { escapeHtml } from './utils.js';
 import { state } from './store.js';
 import { syncPresetMergeCustomDraft, syncWbMergeCustomDraft } from './merge-ui.js';
 
@@ -338,4 +339,90 @@ export function pushEditSnapshot(force) {
 export function scheduleEditSnapshot() {
   if (editHistory.timer) clearTimeout(editHistory.timer);
   editHistory.timer = setTimeout(() => pushEditSnapshot(false), 320);
+}
+
+export function renderTagCheckboxesHtml({
+  allTags = [],
+  selectedTags = [],
+  action,
+  addInputId = '',
+  addAction = '',
+  emptyHint = '暂无可选标签，可在下方新增',
+} = {}) {
+  const selSet = new Set(Array.isArray(selectedTags) ? selectedTags : []);
+  const mergedTags = Array.from(new Set([
+    ...(Array.isArray(allTags) ? allTags : []),
+    ...Array.from(selSet),
+  ].map((s) => String(s || '').trim()).filter(Boolean)));
+
+  const listHtml = mergedTags.length > 0
+    ? `<div class='td-tag-check-grid'>${mergedTags.map((tag) => {
+        const checked = selSet.has(tag);
+        return `
+          <span class='td-tag-check-item ${checked ? 'checked' : ''}'>
+            <input type='checkbox' class='td-checkbox sm' data-action='${escapeHtml(action)}' data-tag='${escapeHtml(tag)}' ${checked ? 'checked' : ''} />
+            <span class='td-tag-check-text' title='${escapeHtml(tag)}'>${escapeHtml(tag)}</span>
+          </span>`;
+      }).join('')}</div>`
+    : `<div style='font-size:11.5px;color:var(--td-text-dim);'>${escapeHtml(emptyHint)}</div>`;
+
+  const addBarHtml = addInputId && addAction
+    ? `<div style='display:flex;gap:6px;align-items:center;'>
+         <input class='td-input' id='${escapeHtml(addInputId)}' type='text' placeholder='新增标签（逗号可批量添加）...' style='flex:1;height:30px;font-size:12px;border-radius:8px;' />
+         <button type='button' class='td-btn sm primary' data-action='${escapeHtml(addAction)}' style='height:30px;flex-shrink:0;'>${ICONS.plus} 添加</button>
+       </div>`
+    : '';
+
+  return `<div class='td-cd-tags-box'>${listHtml}${addBarHtml}</div>`;
+}
+
+export function renderTagManagerPopupHtml({
+  title,
+  tags = [],
+  unitLabel = '条',
+  filterAction,
+  renameAction,
+  delAction,
+  addInputId = '',
+  addAction = '',
+  resetAction = '',
+  emptyHint = '当前没有任何标签，可在上方新增',
+} = {}) {
+  const rowsHtml = tags.length === 0
+    ? `<div class='td-group-empty'>${escapeHtml(emptyHint)}</div>`
+    : tags.map(({ tag, count }) => `
+        <div class='td-storage-row' style='padding:7px 10px;'>
+          <div style='display:flex;align-items:center;gap:6px;flex:1;min-width:0;'>
+            <span class='td-mode-tag multi'>${escapeHtml(tag)}</span>
+            <span class='td-src-badge'>${count} ${escapeHtml(unitLabel)}</span>
+          </div>
+          <div style='display:flex;gap:4px;flex-shrink:0;'>
+            <button type='button' class='td-btn xs' data-action='${escapeHtml(filterAction)}' data-tag='${escapeHtml(tag)}'>筛选</button>
+            <button type='button' class='td-btn xs' data-action='${escapeHtml(renameAction)}' data-tag='${escapeHtml(tag)}'>重命名</button>
+            <button type='button' class='td-btn xs danger' data-action='${escapeHtml(delAction)}' data-tag='${escapeHtml(tag)}'>删除</button>
+          </div>
+        </div>`).join('');
+
+  const addRowHtml = addInputId && addAction
+    ? `<div style='display:flex;gap:6px;align-items:center;flex-shrink:0;'>
+         <input class='td-input' id='${escapeHtml(addInputId)}' type='text' placeholder='新标签名称（回车添加）...' style='flex:1;height:32px;font-size:12.5px;border-radius:8px;' />
+         <button type='button' class='td-btn sm primary' data-action='${escapeHtml(addAction)}' style='height:32px;flex-shrink:0;'>${ICONS.plus} 新增</button>
+         ${resetAction ? `<button type='button' class='td-btn sm' data-action='${escapeHtml(resetAction)}' style='height:32px;flex-shrink:0;' title='恢复默认标签'>默认</button>` : ''}
+       </div>`
+    : '';
+
+  return `
+    <div class='td-modal td-modal-tall'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.sliders} ${escapeHtml(title)} (${tags.length})</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body td-picker-body' style='gap:8px;'>
+        ${addRowHtml}
+        <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+      </div>
+      <div class='td-modal-foot'>
+        <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+      </div>
+    </div>`;
 }

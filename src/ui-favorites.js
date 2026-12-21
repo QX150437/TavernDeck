@@ -6,7 +6,10 @@ import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile,
 } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
-import { ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
+import {
+  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading,
+  renderTagCheckboxesHtml, renderTagManagerPopupHtml,
+} from './ui-common.js';
 
 const FAV_FILE_NAME = 'taverndeck_favorites.json';
 const NOTE_FILE_NAME = 'taverndeck_notes.json';
@@ -117,6 +120,7 @@ const favStore = {
   metaTs: -1,
   items: [],
   folders: [],
+  tagList: [],
 };
 let favWriteChain = Promise.resolve();
 let favSearchTimer = null;
@@ -161,12 +165,16 @@ async function ensureFavoritesLoaded(force = false) {
     const doc = await readBackendJsonFile(FAV_FILE_NAME, meta?.fileName || '');
     favStore.items = Array.isArray(doc?.items) ? doc.items : [];
     favStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
+    favStore.tagList = Array.isArray(doc?.tagList)
+      ? Array.from(new Set(doc.tagList.map((s) => String(s || '').trim()).filter(Boolean)))
+      : [];
     favStore.loaded = true;
     favStore.metaTs = curMetaTs;
   } catch (e) {
     logWarn('读取后端收藏夹文件失败', e);
     favStore.items = [];
     favStore.folders = [];
+    favStore.tagList = [];
     favStore.loaded = true;
   } finally {
     favStore.loading = false;
@@ -179,6 +187,7 @@ function persistFavoritesToBackend() {
     app: 'TavernDeck',
     updatedAt: Date.now(),
     folders: JSON.parse(JSON.stringify(favStore.folders)),
+    tagList: favStore.tagList.slice(),
     items: JSON.parse(JSON.stringify(favStore.items)),
   };
   favWriteChain = favWriteChain.then(async () => {
@@ -1341,8 +1350,14 @@ function getActiveFolderId(m) {
   return (m?.folderFilter && m.folderFilter !== 'all' && m.folderFilter !== 'unfiled') ? m.folderFilter : '';
 }
 
-function getAllFavTagsSummary(items) {
+function getAllFavTagsSummary(items, includeDefined = true) {
   const map = new Map();
+  if (includeDefined) {
+    (favStore.tagList || []).forEach((t) => {
+      const clean = String(t || '').trim();
+      if (clean && !map.has(clean)) map.set(clean, 0);
+    });
+  }
   (items || []).forEach((it) => {
     (Array.isArray(it?.tags) ? it.tags : []).forEach((t) => {
       const clean = String(t || '').trim();
@@ -1353,6 +1368,19 @@ function getAllFavTagsSummary(items) {
   return Array.from(map.entries())
     .map(([tag, count]) => ({ tag, count }))
     .sort((a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag, 'zh-CN'));
+}
+
+function registerFavTags(tagsArr) {
+  const clean = (Array.isArray(tagsArr) ? tagsArr : []).map((s) => String(s || '').trim()).filter(Boolean);
+  if (clean.length === 0) return false;
+  let changed = false;
+  clean.forEach((t) => {
+    if (!favStore.tagList.includes(t)) {
+      favStore.tagList.push(t);
+      changed = true;
+    }
+  });
+  return changed;
 }
 
 function getFilteredFavorites(m, meta, foldersList = favStore.folders, itemsList = favStore.items) {
@@ -1607,34 +1635,18 @@ export const favoritesUiModule = {
     }
 
     if (sp.type === 'favTagManager') {
-      const tags = getAllFavTagsSummary(favStore.items);
-      const rowsHtml = tags.length === 0
-        ? "<div class='td-group-empty'>当前没有任何收藏标签</div>"
-        : tags.map(({ tag, count }) => `
-            <div class='td-storage-row' style='padding:7px 10px;'>
-              <div style='display:flex;align-items:center;gap:6px;flex:1;min-width:0;'>
-                <span class='td-mode-tag multi'>${escapeHtml(tag)}</span>
-                <span class='td-src-badge'>${count} 条</span>
-              </div>
-              <div style='display:flex;gap:4px;'>
-                <button type='button' class='td-btn xs' data-action='fav-tm-filter' data-tag='${escapeHtml(tag)}'>筛选</button>
-                <button type='button' class='td-btn xs' data-action='fav-tm-rename' data-tag='${escapeHtml(tag)}'>重命名</button>
-                <button type='button' class='td-btn xs danger' data-action='fav-tm-del' data-tag='${escapeHtml(tag)}'>移除</button>
-              </div>
-            </div>`).join('');
-      selectLayerEl.innerHTML = `
-        <div class='td-modal td-modal-tall'>
-          <div class='td-modal-head'>
-            <div class='td-modal-title'>${ICONS.sliders} 收藏夹标签管理 (${tags.length})</div>
-            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
-          </div>
-          <div class='td-modal-body td-picker-body'>
-            <div class='td-picker-list td-scroll'>${rowsHtml}</div>
-          </div>
-          <div class='td-modal-foot'>
-            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
-          </div>
-        </div>`;
+      const tags = getAllFavTagsSummary(favStore.items, true);
+      selectLayerEl.innerHTML = renderTagManagerPopupHtml({
+        title: '收藏夹标签管理',
+        tags,
+        unitLabel: '条',
+        filterAction: 'fav-tm-filter',
+        renameAction: 'fav-tm-rename',
+        delAction: 'fav-tm-del',
+        addInputId: 'td-fav-tag-new-input',
+        addAction: 'fav-tm-add',
+        emptyHint: '当前没有任何收藏标签，可在上方新增',
+      });
       uiCtx.syncOverlayBounds();
       return true;
     }
@@ -1643,6 +1655,8 @@ export const favoritesUiModule = {
       const fav = favStore.items.find((x) => x.id === sp.favId);
       if (!fav) return false;
       const folders = favStore.folders;
+      if (!Array.isArray(sp.tags)) sp.tags = Array.isArray(fav.tags) ? fav.tags.slice() : [];
+      const allTagNames = getAllFavTagsSummary(favStore.items, true).map((x) => x.tag);
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-sm'>
           <div class='td-modal-head'>
@@ -1662,8 +1676,14 @@ export const favoritesUiModule = {
               </select>
             </div>
             <div class='td-field'>
-              <label class='td-label'>标签（空格或逗号分隔）</label>
-              <input class='td-input' id='td-fav-qe-tags' type='text' value='${escapeHtml((fav.tags || []).join(' '))}' placeholder='例如：名场面 高甜' />
+              <label class='td-label'>标签（可多选）</label>
+              ${renderTagCheckboxesHtml({
+                allTags: allTagNames,
+                selectedTags: sp.tags,
+                action: 'fav-qe-toggle-tag',
+                addInputId: 'td-fav-qe-tag-add',
+                addAction: 'fav-qe-add-tag',
+              })}
             </div>
             <div class='td-field'>
               <label class='td-label'>收藏备注 / 批注</label>
@@ -1716,6 +1736,11 @@ export const favoritesUiModule = {
       const canJump = !!(meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number');
       const folders = favStore.folders;
       const fName = fav.folderId ? (folders.find((f) => f.id === fav.folderId)?.name || '') : '';
+      if (pc._draftFavId !== fav.id) {
+        pc._draftFavId = fav.id;
+        pc.draftTags = Array.isArray(fav.tags) ? fav.tags.slice() : [];
+      }
+      const allFavTagNames = getAllFavTagsSummary(favStore.items, true).map((x) => x.tag);
       const navIds = Array.isArray(pc.navIds) ? pc.navIds : [fav.id];
       const navIdx = navIds.indexOf(fav.id);
       const hasPrev = navIdx > 0;
@@ -1789,7 +1814,13 @@ export const favoritesUiModule = {
                     <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-fav-det-title' type='text' value='${escapeHtml(fav.title || '')}' style='height:32px;font-size:12.5px;' /></div>
                     <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-fav-det-folder' style='height:32px;font-size:12.5px;'><option value='' ${!fav.folderId ? 'selected' : ''}>未归类</option>${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${fav.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
                   </div>
-                  <div class='td-field'><label class='td-label'>标签（空格或逗号分隔）</label><input class='td-input' id='td-fav-det-tags' type='text' value='${escapeHtml((fav.tags || []).join(' '))}' style='height:32px;font-size:12.5px;' /></div>
+                  <div class='td-field'><label class='td-label'>标签（可多选）</label>${renderTagCheckboxesHtml({
+                    allTags: allFavTagNames,
+                    selectedTags: pc.draftTags || [],
+                    action: 'fav-det-toggle-tag',
+                    addInputId: 'td-fav-det-tag-add',
+                    addAction: 'fav-det-add-tag',
+                  })}</div>
                   <div class='td-field'><label class='td-label'>收藏备注 / 批注</label><textarea class='td-textarea td-scroll' id='td-fav-det-note' style='min-height:54px;height:62px;font-size:12.5px;font-family:inherit;'>${escapeHtml(fav.note || '')}</textarea></div>
                   <div style='display:flex;justify-content:flex-end;'><button type='button' class='td-btn sm primary' data-action='fav-detail-save-meta'>${ICONS.save} 保存信息</button></div>
                 </div>
@@ -1811,6 +1842,8 @@ export const favoritesUiModule = {
     if (pc.type === 'favManualAdd') {
       const folders = favStore.folders;
       const defFid = getActiveFolderId(state.modal);
+      if (!Array.isArray(pc.draftTags)) pc.draftTags = [];
+      const allFavTagNames = getAllFavTagsSummary(favStore.items, true).map((x) => x.tag);
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
@@ -1818,12 +1851,16 @@ export const favoritesUiModule = {
           <div class='td-modal-body' style='gap:8px;'>
             <div class='td-form-grid'>
               <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-fav-add-title' type='text' placeholder='例如：雨夜告白片段' /></div>
-              <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-fav-add-folder'><option value=''>未归类</option>${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${defFid === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
+              <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-fav-add-folder' style='flex:none;width:100%;height:36px;'><option value=''>未归类</option>${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${defFid === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
             </div>
-            <div class='td-form-grid'>
-              <div class='td-field'><label class='td-label'>类型</label><select class='td-select' id='td-fav-add-kind'><option value='highlight'>划线 / 金句片段</option><option value='message'>完整回复（含状态栏/小剧场）</option></select></div>
-              <div class='td-field'><label class='td-label'>标签（空格或逗号分隔）</label><input class='td-input' id='td-fav-add-tags' type='text' placeholder='例如：名场面 高甜' /></div>
-            </div>
+            <div class='td-field'><label class='td-label'>类型</label><select class='td-select' id='td-fav-add-kind' style='flex:none;width:100%;height:36px;'><option value='highlight'>划线 / 金句片段</option><option value='message'>完整回复（含状态栏/小剧场）</option></select></div>
+            <div class='td-field'><label class='td-label'>标签（可多选）</label>${renderTagCheckboxesHtml({
+              allTags: allFavTagNames,
+              selectedTags: pc.draftTags,
+              action: 'fav-add-toggle-tag',
+              addInputId: 'td-fav-add-tag-add',
+              addAction: 'fav-add-add-tag',
+            })}</div>
             <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:150px;'><label class='td-label'>收藏正文</label><textarea class='td-textarea td-scroll' id='td-fav-add-content' style='flex:1;min-height:150px;font-family:inherit;' placeholder='粘贴想收藏的词句或完整消息回复...'></textarea></div>
             <div class='td-field'><label class='td-label'>备注（可选）</label><input class='td-input' id='td-fav-add-note' type='text' placeholder='写下喜欢的原因...' /></div>
           </div>
@@ -1900,6 +1937,19 @@ export const favoritesUiModule = {
     }
 
     if (state.selectPopup?.type === 'favTagManager') {
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (action === 'fav-tm-add') {
+        const inp = selectLayerEl?.querySelector('#td-fav-tag-new-input');
+        const names = parseTagsInput(inp?.value || '');
+        if (names.length === 0) { notify('warning', '请输入标签名称'); inp?.focus(); return true; }
+        if (!registerFavTags(names)) { notify('info', '标签已存在'); return true; }
+        persistFavoritesToBackend();
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        selectLayerEl?.querySelector('#td-fav-tag-new-input')?.focus();
+        notify('success', `已新增标签「${names.join('、')}」`);
+        return true;
+      }
       if (action === 'fav-tm-filter') {
         if (state.modal?.type === 'favorites') {
           state.modal.tagFilter = actionEl.getAttribute('data-tag') || '';
@@ -1919,6 +1969,7 @@ export const favoritesUiModule = {
           onConfirm: (raw) => {
             const next = String(raw || '').trim();
             if (!next || next === oldTag) return;
+            favStore.tagList = Array.from(new Set(favStore.tagList.map((t) => (t === oldTag ? next : t))));
             favStore.items.forEach((it) => {
               if (!Array.isArray(it?.tags) || !it.tags.includes(oldTag)) return;
               it.tags = Array.from(new Set(it.tags.map((t) => (t === oldTag ? next : t))));
@@ -1937,11 +1988,12 @@ export const favoritesUiModule = {
       if (action === 'fav-tm-del') {
         const tag = actionEl.getAttribute('data-tag') || '';
         openConfirm({
-          title: `移除标签 · ${tag}`,
-          message: `确定要从所有收藏中移除标签「${tag}」吗？`,
-          confirmText: '确认移除',
+          title: `删除标签 · ${tag}`,
+          message: `确定要删除标签「${tag}」并从所有收藏中移除吗？`,
+          confirmText: '确认删除',
           confirmClass: 'danger',
           onConfirm: () => {
+            favStore.tagList = favStore.tagList.filter((t) => t !== tag);
             favStore.items.forEach((it) => {
               if (!Array.isArray(it?.tags) || !it.tags.includes(tag)) return;
               it.tags = it.tags.filter((t) => t !== tag);
@@ -1952,7 +2004,7 @@ export const favoritesUiModule = {
             persistFavoritesToBackend();
             uiCtx.renderSelectPopup();
             uiCtx.renderModal();
-            notify('info', `已移除标签「${tag}」`);
+            notify('info', `已删除标签「${tag}」`);
           },
         });
         return true;
@@ -1994,21 +2046,47 @@ export const favoritesUiModule = {
       }
     }
 
-    if (state.selectPopup?.type === 'favQuickEdit' && action === 'fav-qe-save') {
-      const fav = favStore.items.find((x) => x.id === state.selectPopup.favId);
+    if (state.selectPopup?.type === 'favQuickEdit') {
+      const sp = state.selectPopup;
       const selectLayerEl = uiCtx.getSelectLayer();
-      if (fav && selectLayerEl) {
-        fav.title = (selectLayerEl.querySelector('#td-fav-qe-title')?.value || '').trim();
-        fav.folderId = selectLayerEl.querySelector('#td-fav-qe-folder')?.value || '';
-        fav.tags = parseTagsInput(selectLayerEl.querySelector('#td-fav-qe-tags')?.value || '');
-        fav.note = (selectLayerEl.querySelector('#td-fav-qe-note')?.value || '').trim();
-        persistFavoritesToBackend();
-        notify('success', '已保存收藏信息');
+      if (action === 'fav-qe-toggle-tag') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        if (!tag) return true;
+        sp.tags = Array.isArray(sp.tags) ? sp.tags : [];
+        const idx = sp.tags.indexOf(tag);
+        if (idx >= 0) sp.tags.splice(idx, 1);
+        else sp.tags.push(tag);
+        actionEl.closest('.td-tag-check-item')?.classList.toggle('checked', idx < 0);
+        return true;
       }
-      state.selectPopup = null;
-      uiCtx.renderSelectPopup();
-      if (state.modal?.type === 'favorites') uiCtx.renderModal();
-      return true;
+      if (action === 'fav-qe-add-tag') {
+        const inp = selectLayerEl?.querySelector('#td-fav-qe-tag-add');
+        const names = parseTagsInput(inp?.value || '');
+        if (names.length === 0) return true;
+        registerFavTags(names);
+        sp.tags = Array.from(new Set([...(sp.tags || []), ...names]));
+        persistFavoritesToBackend();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-qe-save') {
+        const fav = favStore.items.find((x) => x.id === sp.favId);
+        if (fav && selectLayerEl) {
+          const pending = parseTagsInput(selectLayerEl.querySelector('#td-fav-qe-tag-add')?.value || '');
+          const finalTags = Array.from(new Set([...(sp.tags || []), ...pending]));
+          registerFavTags(finalTags);
+          fav.title = (selectLayerEl.querySelector('#td-fav-qe-title')?.value || '').trim();
+          fav.folderId = selectLayerEl.querySelector('#td-fav-qe-folder')?.value || '';
+          fav.tags = finalTags;
+          fav.note = (selectLayerEl.querySelector('#td-fav-qe-note')?.value || '').trim();
+          persistFavoritesToBackend();
+          notify('success', '已保存收藏信息');
+        }
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        if (state.modal?.type === 'favorites') uiCtx.renderModal();
+        return true;
+      }
     }
 
     if (state.selectPopup?.type === 'favMoveFolder' && action === 'fav-move-pick') {
@@ -2311,29 +2389,79 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-detail-toggle-meta') { pc.editMetaOpen = !pc.editMetaOpen; return true; }
       if (action === 'fav-detail-copy') { copyToClipboard(fav.content || '').then(() => notify('success', '已复制到剪贴板')).catch(() => notify('error', '复制失败')); return true; }
+      if (action === 'fav-det-toggle-tag') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        if (!tag) return true;
+        pc.draftTags = Array.isArray(pc.draftTags) ? pc.draftTags : [];
+        const idx = pc.draftTags.indexOf(tag);
+        if (idx >= 0) pc.draftTags.splice(idx, 1);
+        else pc.draftTags.push(tag);
+        actionEl.closest('.td-tag-check-item')?.classList.toggle('checked', idx < 0);
+        return true;
+      }
+      if (action === 'fav-det-add-tag') {
+        const inp = previewLayerEl?.querySelector('#td-fav-det-tag-add');
+        const names = parseTagsInput(inp?.value || '');
+        if (names.length === 0) return true;
+        registerFavTags(names);
+        pc.draftTags = Array.from(new Set([...(pc.draftTags || []), ...names]));
+        persistFavoritesToBackend();
+        uiCtx.renderPreviewModal();
+        return true;
+      }
       if (action === 'fav-detail-save-meta') {
+        const pending = parseTagsInput(previewLayerEl?.querySelector('#td-fav-det-tag-add')?.value || '');
+        const finalTags = Array.from(new Set([...(pc.draftTags || []), ...pending]));
+        registerFavTags(finalTags);
         fav.title = (previewLayerEl?.querySelector('#td-fav-det-title')?.value || '').trim();
         fav.folderId = previewLayerEl?.querySelector('#td-fav-det-folder')?.value || '';
-        fav.tags = parseTagsInput(previewLayerEl?.querySelector('#td-fav-det-tags')?.value || '');
+        fav.tags = finalTags;
         fav.note = (previewLayerEl?.querySelector('#td-fav-det-note')?.value || '').trim();
+        pc.draftTags = finalTags.slice();
         persistFavoritesToBackend(); uiCtx.renderModal(); notify('success', '已保存收藏信息');
         return true;
       }
     }
 
-    if (state.previewCtx?.type === 'favManualAdd' && action === 'fav-manual-save') {
-      const content = previewLayerEl?.querySelector('#td-fav-add-content')?.value || '';
-      if (!content.trim()) { notify('warning', '请输入收藏正文内容'); return true; }
-      addFavoriteItem({
-        kind: previewLayerEl?.querySelector('#td-fav-add-kind')?.value || 'highlight',
-        title: previewLayerEl?.querySelector('#td-fav-add-title')?.value || '',
-        folderId: previewLayerEl?.querySelector('#td-fav-add-folder')?.value || '',
-        text: content,
-        tags: parseTagsInput(previewLayerEl?.querySelector('#td-fav-add-tags')?.value || ''),
-        note: previewLayerEl?.querySelector('#td-fav-add-note')?.value || '',
-      });
-      state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal(); notify('success', '已添加到收藏夹');
-      return true;
+    if (state.previewCtx?.type === 'favManualAdd') {
+      const pc = state.previewCtx;
+      if (action === 'fav-add-toggle-tag') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        if (!tag) return true;
+        pc.draftTags = Array.isArray(pc.draftTags) ? pc.draftTags : [];
+        const idx = pc.draftTags.indexOf(tag);
+        if (idx >= 0) pc.draftTags.splice(idx, 1);
+        else pc.draftTags.push(tag);
+        actionEl.closest('.td-tag-check-item')?.classList.toggle('checked', idx < 0);
+        return true;
+      }
+      if (action === 'fav-add-add-tag') {
+        const inp = previewLayerEl?.querySelector('#td-fav-add-tag-add');
+        const names = parseTagsInput(inp?.value || '');
+        if (names.length === 0) return true;
+        registerFavTags(names);
+        pc.draftTags = Array.from(new Set([...(pc.draftTags || []), ...names]));
+        persistFavoritesToBackend();
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'fav-manual-save') {
+        const content = previewLayerEl?.querySelector('#td-fav-add-content')?.value || '';
+        if (!content.trim()) { notify('warning', '请输入收藏正文内容'); return true; }
+        const pending = parseTagsInput(previewLayerEl?.querySelector('#td-fav-add-tag-add')?.value || '');
+        const finalTags = Array.from(new Set([...(pc.draftTags || []), ...pending]));
+        registerFavTags(finalTags);
+        addFavoriteItem({
+          kind: previewLayerEl?.querySelector('#td-fav-add-kind')?.value || 'highlight',
+          title: previewLayerEl?.querySelector('#td-fav-add-title')?.value || '',
+          folderId: previewLayerEl?.querySelector('#td-fav-add-folder')?.value || '',
+          text: content,
+          tags: finalTags,
+          note: previewLayerEl?.querySelector('#td-fav-add-note')?.value || '',
+        });
+        state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal(); notify('success', '已添加到收藏夹');
+        return true;
+      }
     }
 
     if (state.previewCtx?.type === 'favPickMessages') {
