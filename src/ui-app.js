@@ -1137,10 +1137,10 @@ function handleRootKeydown(e) {
       selectLayerEl.querySelector("[data-action='char-tm-add']")?.click();
     }
     else if (e.target.id === 'td-note-folder-new-input') {
-      modalLayerEl.querySelector("[data-action='note-folder-add']")?.click();
+      selectLayerEl.querySelector("[data-action='note-fm-add']")?.click();
     }
     else if (e.target.id === 'td-fav-folder-new-input') {
-      modalLayerEl.querySelector("[data-action='fav-folder-add']")?.click();
+      selectLayerEl.querySelector("[data-action='fav-fm-add']")?.click();
     }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {

@@ -244,7 +244,10 @@ function exportNotesNotebook(items, format, titleLabel = '聊天笔记本') {
 }
 
 function renderNotesModal(m, modalLayerEl) {
-  const prevFolderScrollLeft = modalLayerEl.querySelector('.td-folder-bar')?.scrollLeft || 0;
+  const savedScrolls = {};
+  modalLayerEl.querySelectorAll('[data-scroll-bar]').forEach((el) => {
+    savedScrolls[el.getAttribute('data-scroll-bar')] = el.scrollLeft || 0;
+  });
   const meta = getCurrentChatMeta();
   const allNotes = noteStore.items;
   const folders = noteStore.folders;
@@ -254,7 +257,6 @@ function renderNotesModal(m, modalLayerEl) {
   const folderFilter = m.folderFilter || 'all';
   const tagFilter = m.tagFilter || 'all';
   const draftTags = Array.isArray(m.draftTags) ? m.draftTags : (m.draftTags = []);
-  const folderMgrOpen = !!m.folderMgrOpen;
   const batchMode = !!m.batchMode;
   const selectedSet = m.selectedIds instanceof Set ? m.selectedIds : (m.selectedIds = new Set());
 
@@ -274,33 +276,19 @@ function renderNotesModal(m, modalLayerEl) {
     </div>` : '';
 
   const folderChipsHtml = `
-    <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
-      <button type='button' class='td-chip sm ${folderFilter === 'all' ? 'active' : ''}' data-action='note-set-folder' data-folder='all'>全部 (${scopedNotes.length})</button>
-      <button type='button' class='td-chip sm ${folderFilter === 'unfiled' ? 'active' : ''}' data-action='note-set-folder' data-folder='unfiled'>未归类 (${unfiledCount})</button>
-      ${folders.map((f) => {
-        const cnt = scopedNotes.filter((it) => it.folderId === f.id).length;
-        return `<button type='button' class='td-chip sm ${folderFilter === f.id ? 'active' : ''}' data-action='note-set-folder' data-folder='${escapeHtml(f.id)}'>📁 ${escapeHtml(f.name)} (${cnt})</button>`;
-      }).join('')}
-      <button type='button' class='td-chip sm ${folderMgrOpen ? 'active' : ''}' data-action='note-toggle-folder-mgr' style='margin-left:auto;'>${ICONS.folderPlus} 文件夹</button>
+    <div class='td-chip-bar-wrap'>
+      <div class='td-filter-bar td-folder-bar' data-scroll-bar='note-folders' style='gap:4px;'>
+        <button type='button' class='td-chip sm ${folderFilter === 'all' ? 'active' : ''}' data-action='note-set-folder' data-folder='all'>全部 (${scopedNotes.length})</button>
+        <button type='button' class='td-chip sm ${folderFilter === 'unfiled' ? 'active' : ''}' data-action='note-set-folder' data-folder='unfiled'>未归类 (${unfiledCount})</button>
+        ${folders.map((f) => {
+          const cnt = scopedNotes.filter((it) => it.folderId === f.id).length;
+          return `<button type='button' class='td-chip sm ${folderFilter === f.id ? 'active' : ''}' data-action='note-set-folder' data-folder='${escapeHtml(f.id)}'>📁 ${escapeHtml(f.name)} (${cnt})</button>`;
+        }).join('')}
+      </div>
+      <button type='button' class='td-chip sm td-bar-fixed-btn' data-action='note-open-folder-mgr'>${ICONS.folderPlus} 管理文件夹</button>
     </div>`;
 
-  const folderMgrHtml = folderMgrOpen ? `
-    <div class='td-note-cat-mgr'>
-      <div style='display:flex;gap:6px;align-items:center;'>
-        <input class='td-input' id='td-note-folder-new-input' type='text' placeholder='新文件夹名称（回车创建）...' style='flex:1;height:28px;font-size:12px;border-radius:8px;' />
-        <button type='button' class='td-btn sm primary' data-action='note-folder-add' style='height:28px;'>${ICONS.plus} 新建</button>
-      </div>
-      <div class='td-note-cat-list'>
-        ${folders.length > 0
-          ? folders.map((f) => `
-              <span class='td-note-cat-chip'>
-                <span class='td-note-cat-name'>📁 ${escapeHtml(f.name)}</span>
-                <button type='button' class='td-note-cat-op' data-action='note-folder-rename' data-id='${escapeHtml(f.id)}' title='重命名'>${ICONS.edit}</button>
-                <button type='button' class='td-note-cat-op del' data-action='note-folder-del' data-id='${escapeHtml(f.id)}' title='删除文件夹'>×</button>
-              </span>`).join('')
-          : `<span style='font-size:11.5px;color:var(--td-text-dim);'>暂无文件夹，请在上方新建</span>`}
-      </div>
-    </div>` : '';
+  const folderMgrHtml = '';
 
   const noteTagSummary = getAllNoteTagsSummary(scopedNotes);
   const allNoteTagNames = noteTagSummary.map((x) => x.tag);
@@ -396,10 +384,12 @@ function renderNotesModal(m, modalLayerEl) {
           <button type='button' class='td-chip sm ${scope === 'char' ? 'active' : ''}' data-action='note-set-scope' data-scope='char'>当前角色</button>
           <button type='button' class='td-chip sm ${scope === 'all' ? 'active' : ''}' data-action='note-set-scope' data-scope='all'>全部</button>
         </div>
-        <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
-          <button type='button' class='td-chip sm ${tagFilter === 'all' ? 'active' : ''}' data-action='note-set-tag-filter' data-tag='all'>全部标签</button>
-          ${filterTagChips}
-          <button type='button' class='td-chip sm' data-action='note-open-tag-mgr' style='margin-left:auto;'>${ICONS.sliders} 管理标签</button>
+        <div class='td-chip-bar-wrap'>
+          <div class='td-filter-bar td-folder-bar' data-scroll-bar='note-tags' style='gap:4px;'>
+            <button type='button' class='td-chip sm ${tagFilter === 'all' ? 'active' : ''}' data-action='note-set-tag-filter' data-tag='all'>全部标签</button>
+            ${filterTagChips}
+          </div>
+          <button type='button' class='td-chip sm td-bar-fixed-btn' data-action='note-open-tag-mgr'>${ICONS.sliders} 管理标签</button>
         </div>
         ${batchBarHtml}
         <div class='td-picker-list td-scroll'>
@@ -411,13 +401,17 @@ function renderNotesModal(m, modalLayerEl) {
       </div>
     </div>`;
   uiCtx.syncOverlayBounds();
-  if (prevFolderScrollLeft > 0) {
-    const nextBar = modalLayerEl.querySelector('.td-folder-bar');
-    if (nextBar) {
-      nextBar.scrollLeft = prevFolderScrollLeft;
-      requestAnimationFrame(() => { nextBar.scrollLeft = prevFolderScrollLeft; });
-    }
-  }
+  const restoreBars = () => {
+    Object.keys(savedScrolls).forEach((key) => {
+      const left = savedScrolls[key];
+      if (left > 0) {
+        const el = modalLayerEl.querySelector(`[data-scroll-bar='${key}']`);
+        if (el) el.scrollLeft = left;
+      }
+    });
+  };
+  restoreBars();
+  requestAnimationFrame(restoreBars);
 }
 
 export const notesUiModule = {
@@ -452,6 +446,7 @@ export const notesUiModule = {
 
     if (sp.type === 'noteTagManager') {
       const tags = getAllNoteTagsSummary(noteStore.items);
+      if (!(sp.selected instanceof Set)) sp.selected = new Set();
       selectLayerEl.innerHTML = renderTagManagerPopupHtml({
         title: '笔记标签管理',
         tags,
@@ -462,7 +457,46 @@ export const notesUiModule = {
         addInputId: 'td-note-tag-new-input',
         addAction: 'note-tm-add',
         resetAction: 'note-tm-reset',
+        batchMode: !!sp.batchMode,
+        selectedSet: sp.selected,
+        batchToggleAction: 'note-tm-toggle-batch',
+        batchCheckAction: 'note-tm-batch-check',
+        batchAllAction: 'note-tm-batch-all',
+        batchNoneAction: 'note-tm-batch-none',
+        batchDelAction: 'note-tm-batch-del',
         emptyHint: '当前没有任何笔记标签，可在上方新增',
+      });
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'noteFolderManager') {
+      if (!(sp.selected instanceof Set)) sp.selected = new Set();
+      const items = noteStore.folders.map((f) => ({
+        value: f.id,
+        label: f.name,
+        count: noteStore.items.filter((x) => x && x.folderId === f.id).length,
+      }));
+      selectLayerEl.innerHTML = renderTagManagerPopupHtml({
+        title: '笔记文件夹管理',
+        tags: items,
+        unitLabel: '条',
+        itemAttr: 'data-id',
+        badgePrefix: '📁 ',
+        addPlaceholder: '新文件夹名称（回车创建）...',
+        filterAction: 'note-fm-filter',
+        renameAction: 'note-fm-rename',
+        delAction: 'note-fm-del',
+        addInputId: 'td-note-folder-new-input',
+        addAction: 'note-fm-add',
+        batchMode: !!sp.batchMode,
+        selectedSet: sp.selected,
+        batchToggleAction: 'note-fm-toggle-batch',
+        batchCheckAction: 'note-fm-batch-check',
+        batchAllAction: 'note-fm-batch-all',
+        batchNoneAction: 'note-fm-batch-none',
+        batchDelAction: 'note-fm-batch-del',
+        emptyHint: '当前没有任何文件夹，可在上方新建',
       });
       uiCtx.syncOverlayBounds();
       return true;
@@ -737,11 +771,179 @@ export const notesUiModule = {
         });
         return true;
       }
+      if (action === 'note-tm-toggle-batch') {
+        const sp = state.selectPopup;
+        sp.batchMode = !sp.batchMode;
+        if (!sp.batchMode) sp.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-tm-batch-check') {
+        const sp = state.selectPopup;
+        const t = actionEl.getAttribute('data-tag') || '';
+        if (!(sp.selected instanceof Set)) sp.selected = new Set();
+        if (sp.selected.has(t)) sp.selected.delete(t);
+        else sp.selected.add(t);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-tm-batch-all') {
+        state.selectPopup.selected = new Set(getAllNoteTagsSummary(noteStore.items).map((x) => x.tag));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-tm-batch-none') {
+        state.selectPopup.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-tm-batch-del') {
+        const sp = state.selectPopup;
+        const arr = Array.from(sp.selected instanceof Set ? sp.selected : []);
+        if (arr.length === 0) return true;
+        openConfirm({
+          title: `批量删除标签 (${arr.length} 个)`,
+          message: `确定要删除选中的 ${arr.length} 个标签并从所有笔记中移除吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const delSet = new Set(arr);
+            noteStore.items.forEach((n) => {
+              const t = getNoteTags(n);
+              if (t.some((x) => delSet.has(x))) setNoteTags(n, t.filter((x) => !delSet.has(x)));
+            });
+            saveNoteCategories(noteStore.categories.filter((c) => !delSet.has(c)));
+            if (state.modal?.type === 'notes') {
+              if (Array.isArray(state.modal.draftTags)) state.modal.draftTags = state.modal.draftTags.filter((x) => !delSet.has(x));
+              if (delSet.has(state.modal.tagFilter)) state.modal.tagFilter = 'all';
+              if (Array.isArray(state.modal.editTags)) state.modal.editTags = state.modal.editTags.filter((x) => !delSet.has(x));
+            }
+            sp.selected = new Set();
+            sp.batchMode = false;
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('info', `已批量删除 ${arr.length} 个标签`);
+          },
+        });
+        return true;
+      }
       if (action === 'note-tm-reset') {
         saveNoteCategories(DEFAULT_NOTE_TAGS.slice());
         uiCtx.renderSelectPopup();
         uiCtx.renderModal();
         notify('success', '已恢复默认笔记标签');
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'noteFolderManager') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (action === 'note-fm-add') {
+        const inp = selectLayerEl?.querySelector('#td-note-folder-new-input');
+        const name = (inp?.value || '').trim();
+        if (!name) { notify('warning', '请输入文件夹名称'); inp?.focus(); return true; }
+        if (noteStore.folders.some((f) => f.name === name)) { notify('info', `文件夹「${name}」已存在`); return true; }
+        noteStore.folders.push({ id: genId(), name, createdAt: Date.now() });
+        persistNotesToBackend();
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        selectLayerEl?.querySelector('#td-note-folder-new-input')?.focus();
+        notify('success', `已创建文件夹「${name}」`);
+        return true;
+      }
+      if (action === 'note-fm-filter') {
+        if (state.modal?.type === 'notes') state.modal.folderFilter = actionEl.getAttribute('data-id') || 'all';
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'note-fm-rename') {
+        const fid = actionEl.getAttribute('data-id') || '';
+        const folder = noteStore.folders.find((f) => f.id === fid);
+        if (!folder) return true;
+        openPrompt({
+          title: `重命名文件夹 · ${folder.name}`, placeholder: '请输入新文件夹名称', defaultValue: folder.name, confirmText: '保存',
+          onConfirm: (rawName) => {
+            const nextName = String(rawName || '').trim();
+            if (!nextName || nextName === folder.name) return;
+            folder.name = nextName;
+            persistNotesToBackend();
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('success', `已重命名为「${nextName}」`);
+          },
+        });
+        return true;
+      }
+      if (action === 'note-fm-del') {
+        const fid = actionEl.getAttribute('data-id') || '';
+        const folder = noteStore.folders.find((f) => f.id === fid);
+        if (!folder) return true;
+        const usedCnt = noteStore.items.filter((n) => n && n.folderId === fid).length;
+        openConfirm({
+          title: '删除文件夹确认',
+          message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条笔记将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            noteStore.folders = noteStore.folders.filter((f) => f.id !== fid);
+            if (usedCnt > 0) noteStore.items.forEach((n) => { if (n && n.folderId === fid) n.folderId = ''; });
+            if (state.modal?.type === 'notes' && state.modal.folderFilter === fid) state.modal.folderFilter = 'all';
+            persistNotesToBackend();
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('info', `已删除文件夹「${folder.name}」`);
+          },
+        });
+        return true;
+      }
+      if (action === 'note-fm-toggle-batch') {
+        sp.batchMode = !sp.batchMode;
+        if (!sp.batchMode) sp.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-fm-batch-check') {
+        const fid = actionEl.getAttribute('data-id') || '';
+        if (!(sp.selected instanceof Set)) sp.selected = new Set();
+        if (sp.selected.has(fid)) sp.selected.delete(fid);
+        else sp.selected.add(fid);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-fm-batch-all') {
+        sp.selected = new Set(noteStore.folders.map((f) => f.id));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-fm-batch-none') {
+        sp.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-fm-batch-del') {
+        const ids = Array.from(sp.selected instanceof Set ? sp.selected : []);
+        if (ids.length === 0) return true;
+        openConfirm({
+          title: `批量删除文件夹 (${ids.length} 个)`,
+          message: `确定要删除选中的 ${ids.length} 个文件夹吗？其中的笔记将移回「未归类」，内容不会丢失。`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const delSet = new Set(ids);
+            noteStore.folders = noteStore.folders.filter((f) => !delSet.has(f.id));
+            noteStore.items.forEach((n) => { if (n && delSet.has(n.folderId)) n.folderId = ''; });
+            if (state.modal?.type === 'notes' && delSet.has(state.modal.folderFilter)) state.modal.folderFilter = 'all';
+            sp.selected = new Set();
+            sp.batchMode = false;
+            persistNotesToBackend();
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('info', `已批量删除 ${ids.length} 个文件夹`);
+          },
+        });
         return true;
       }
     }
@@ -883,7 +1085,7 @@ export const notesUiModule = {
 
     if (action === 'note-open-export') { state.selectPopup = { type: 'noteExport', scope: 'visible' }; uiCtx.renderSelectPopup(); return true; }
     if (action === 'note-set-folder') { m.folderFilter = actionEl.getAttribute('data-folder') || 'all'; uiCtx.renderModal(); return true; }
-    if (action === 'note-toggle-folder-mgr') { m.folderMgrOpen = !m.folderMgrOpen; uiCtx.renderModal(); if (m.folderMgrOpen) modalLayerEl?.querySelector('#td-note-folder-new-input')?.focus(); return true; }
+    if (action === 'note-open-folder-mgr') { state.selectPopup = { type: 'noteFolderManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
     if (action === 'note-folder-add') {
       const inp = modalLayerEl?.querySelector('#td-note-folder-new-input');
       const name = (inp?.value || '').trim();
@@ -1017,7 +1219,7 @@ export const notesUiModule = {
     }
     if (action === 'note-set-scope') { m.scope = actionEl.getAttribute('data-scope') || 'all'; uiCtx.renderModal(); return true; }
     if (action === 'note-set-tag-filter') { m.tagFilter = actionEl.getAttribute('data-tag') || 'all'; uiCtx.renderModal(); return true; }
-    if (action === 'note-open-tag-mgr') { state.selectPopup = { type: 'noteTagManager' }; uiCtx.renderSelectPopup(); return true; }
+    if (action === 'note-open-tag-mgr') { state.selectPopup = { type: 'noteTagManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
     if (action === 'note-clear-search') { m.query = ''; uiCtx.renderModal(); return true; }
     if (action === 'note-start-edit') {
       const note = noteStore.items.find((x) => x.id === actionEl.getAttribute('data-id'));

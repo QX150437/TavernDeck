@@ -268,8 +268,11 @@ function renderGridItemHtml(c, batchMode, checked) {
 }
 
 function renderCharacterListModal(m, modalLayerEl) {
+  const savedScrolls = {};
+  modalLayerEl.querySelectorAll('[data-scroll-bar]').forEach((el) => {
+    savedScrolls[el.getAttribute('data-scroll-bar')] = el.scrollLeft || 0;
+  });
   const all = collectCharacters();
-  const prevTagScroll = modalLayerEl.querySelector('.td-folder-bar')?.scrollLeft || 0;
   const filter = m.filter || 'all';
   const tagFilter = m.tagFilter || '';
   const sortMode = m.sortMode || 'default';
@@ -289,12 +292,14 @@ function renderCharacterListModal(m, modalLayerEl) {
       : filtered.map((c) => renderListItemHtml(c, batchMode, selectedSet.has(c.avatar))).join(''));
 
   const tagBarHtml = `
-    <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
-      <button type='button' class='td-chip sm ${!tagFilter ? 'active' : ''}' data-action='char-set-tag' data-tag=''>全部标签</button>
-      ${tagSummary.slice(0, 24).map(({ tag, count }) => (
-        `<button type='button' class='td-chip sm ${tagFilter === tag ? 'active' : ''}' data-action='char-set-tag' data-tag='${escapeHtml(tag)}'>${escapeHtml(tag)} (${count})</button>`
-      )).join('')}
-      <button type='button' class='td-chip sm' data-action='char-open-tag-mgr' style='margin-left:auto;'>${ICONS.sliders} 管理标签</button>
+    <div class='td-chip-bar-wrap'>
+      <div class='td-filter-bar td-folder-bar' data-scroll-bar='char-tags' style='gap:4px;'>
+        <button type='button' class='td-chip sm ${!tagFilter ? 'active' : ''}' data-action='char-set-tag' data-tag=''>全部标签</button>
+        ${tagSummary.slice(0, 24).map(({ tag, count }) => (
+          `<button type='button' class='td-chip sm ${tagFilter === tag ? 'active' : ''}' data-action='char-set-tag' data-tag='${escapeHtml(tag)}'>${escapeHtml(tag)} (${count})</button>`
+        )).join('')}
+      </div>
+      <button type='button' class='td-chip sm td-bar-fixed-btn' data-action='char-open-tag-mgr'>${ICONS.sliders} 管理标签</button>
     </div>`;
 
   const batchBarHtml = batchMode ? `
@@ -357,10 +362,17 @@ function renderCharacterListModal(m, modalLayerEl) {
       </div>
     </div>`;
   uiCtx.syncOverlayBounds();
-  if (prevTagScroll > 0) {
-    const nb = modalLayerEl.querySelector('.td-folder-bar');
-    if (nb) nb.scrollLeft = prevTagScroll;
-  }
+  const restoreBars = () => {
+    Object.keys(savedScrolls).forEach((key) => {
+      const left = savedScrolls[key];
+      if (left > 0) {
+        const el = modalLayerEl.querySelector(`[data-scroll-bar='${key}']`);
+        if (el) el.scrollLeft = left;
+      }
+    });
+  };
+  restoreBars();
+  requestAnimationFrame(restoreBars);
 }
 
 function renderCharDetailPreview(pc, previewLayerEl) {
@@ -916,6 +928,7 @@ export const charactersUiModule = {
 
     if (sp.type === 'charTagManager') {
       const tags = getAllTagsSummary(collectCharacters());
+      if (!(sp.selected instanceof Set)) sp.selected = new Set();
       selectLayerEl.innerHTML = renderTagManagerPopupHtml({
         title: '角色卡标签管理',
         tags,
@@ -925,6 +938,13 @@ export const charactersUiModule = {
         delAction: 'char-tm-del',
         addInputId: 'td-char-tag-new-input',
         addAction: 'char-tm-add',
+        batchMode: !!sp.batchMode,
+        selectedSet: sp.selected,
+        batchToggleAction: 'char-tm-toggle-batch',
+        batchCheckAction: 'char-tm-batch-check',
+        batchAllAction: 'char-tm-batch-all',
+        batchNoneAction: 'char-tm-batch-none',
+        batchDelAction: 'char-tm-batch-del',
         emptyHint: '当前没有任何角色卡标签，可在上方新增',
       });
       uiCtx.syncOverlayBounds();
@@ -1180,12 +1200,63 @@ export const charactersUiModule = {
         });
         return true;
       }
+      if (action === 'char-tm-toggle-batch') {
+        const sp = state.selectPopup;
+        sp.batchMode = !sp.batchMode;
+        if (!sp.batchMode) sp.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'char-tm-batch-check') {
+        const sp = state.selectPopup;
+        const t = actionEl.getAttribute('data-tag') || '';
+        if (!(sp.selected instanceof Set)) sp.selected = new Set();
+        if (sp.selected.has(t)) sp.selected.delete(t);
+        else sp.selected.add(t);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'char-tm-batch-all') {
+        state.selectPopup.selected = new Set(getAllTagsSummary(collectCharacters()).map((x) => x.tag));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'char-tm-batch-none') {
+        state.selectPopup.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'char-tm-batch-del') {
+        const sp = state.selectPopup;
+        const arr = Array.from(sp.selected instanceof Set ? sp.selected : []);
+        if (arr.length === 0) return true;
+        openConfirm({
+          title: `批量删除标签 (${arr.length} 个)`,
+          message: `确定要删除选中的 ${arr.length} 个标签并从所有角色卡中移除吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            withBtnLoading(actionEl, async () => {
+              const allChars = collectCharacters();
+              for (const tag of arr) await deleteTagAcrossAll(allChars, tag);
+              await syncAllCharsAndCatalogs();
+              if (state.modal?.type === 'characterManager' && arr.includes(state.modal.tagFilter)) state.modal.tagFilter = '';
+              sp.selected = new Set();
+              sp.batchMode = false;
+              uiCtx.renderSelectPopup();
+              uiCtx.renderModal();
+              notify('info', `已批量删除 ${arr.length} 个标签`);
+            }, '删除中...').catch((err) => { logError('批量删除标签失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+        return true;
+      }
       if (action === 'char-tm-del') {
         const tag = actionEl.getAttribute('data-tag') || '';
         openConfirm({
-          title: `移除标签 · ${tag}`,
-          message: `确定要从所有角色卡中移除标签「${tag}」吗？`,
-          confirmText: '确认移除',
+          title: `删除标签 · ${tag}`,
+          message: `确定要删除标签「${tag}」并从所有角色卡中移除吗？`,
+          confirmText: '确认删除',
           confirmClass: 'danger',
           onConfirm: () => {
             deleteTagAcrossAll(collectCharacters(), tag)
@@ -1194,9 +1265,9 @@ export const charactersUiModule = {
                 if (state.modal?.type === 'characterManager' && state.modal.tagFilter === tag) state.modal.tagFilter = '';
                 uiCtx.renderSelectPopup();
                 uiCtx.renderModal();
-                notify('info', `已移除标签「${tag}」`);
+                notify('info', `已删除标签「${tag}」`);
               })
-              .catch((err) => { logError('移除标签失败', err); notify('error', err.message || String(err)); });
+              .catch((err) => { logError('删除标签失败', err); notify('error', err.message || String(err)); });
           },
         });
         return true;
@@ -1341,7 +1412,7 @@ export const charactersUiModule = {
       if (action === 'char-set-filter') { m.filter = actionEl.getAttribute('data-filter') || 'all'; uiCtx.renderModal(); return true; }
       if (action === 'char-set-tag') { m.tagFilter = actionEl.getAttribute('data-tag') || ''; uiCtx.renderModal(); return true; }
       if (action === 'char-toggle-view') { m.viewMode = m.viewMode === 'grid' ? 'list' : 'grid'; uiCtx.renderModal(); return true; }
-      if (action === 'char-open-tag-mgr') { state.selectPopup = { type: 'charTagManager' }; uiCtx.renderSelectPopup(); return true; }
+      if (action === 'char-open-tag-mgr') { state.selectPopup = { type: 'charTagManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
       if (action === 'char-open-create') { state.selectPopup = { type: 'charCreate' }; uiCtx.renderSelectPopup(); return true; }
       if (action === 'char-toggle-batch') {
         m.batchMode = !m.batchMode;

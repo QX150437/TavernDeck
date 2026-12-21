@@ -1811,6 +1811,23 @@
 .td-note-cat-op svg { width: 11px; height: 11px; }
 .td-note-cat-op:hover { background: var(--td-surface-hover); color: var(--td-accent); }
 .td-note-cat-op.del:hover { background: var(--td-danger-soft); color: var(--td-danger); }
+.td-chip-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+}
+.td-chip-bar-wrap > .td-folder-bar {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.td-bar-fixed-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .td-folder-bar {
   flex-wrap: nowrap;
   overflow-x: auto;

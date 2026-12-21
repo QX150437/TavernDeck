@@ -380,34 +380,66 @@ export function renderTagManagerPopupHtml({
   title,
   tags = [],
   unitLabel = '条',
+  itemAttr = 'data-tag',
+  badgePrefix = '',
+  addPlaceholder = '新标签名称（回车添加）...',
   filterAction,
   renameAction,
   delAction,
   addInputId = '',
   addAction = '',
   resetAction = '',
+  batchMode = false,
+  selectedSet = null,
+  batchToggleAction = '',
+  batchCheckAction = '',
+  batchAllAction = '',
+  batchNoneAction = '',
+  batchDelAction = '',
   emptyHint = '当前没有任何标签，可在上方新增',
 } = {}) {
+  const sel = selectedSet instanceof Set ? selectedSet : new Set();
+  const canBatch = !!(batchToggleAction && batchCheckAction && batchDelAction);
+
   const rowsHtml = tags.length === 0
     ? `<div class='td-group-empty'>${escapeHtml(emptyHint)}</div>`
-    : tags.map(({ tag, count }) => `
-        <div class='td-storage-row' style='padding:7px 10px;'>
-          <div style='display:flex;align-items:center;gap:6px;flex:1;min-width:0;'>
-            <span class='td-mode-tag multi'>${escapeHtml(tag)}</span>
-            <span class='td-src-badge'>${count} ${escapeHtml(unitLabel)}</span>
-          </div>
-          <div style='display:flex;gap:4px;flex-shrink:0;'>
-            <button type='button' class='td-btn xs' data-action='${escapeHtml(filterAction)}' data-tag='${escapeHtml(tag)}'>筛选</button>
-            <button type='button' class='td-btn xs' data-action='${escapeHtml(renameAction)}' data-tag='${escapeHtml(tag)}'>重命名</button>
-            <button type='button' class='td-btn xs danger' data-action='${escapeHtml(delAction)}' data-tag='${escapeHtml(tag)}'>删除</button>
-          </div>
-        </div>`).join('');
+    : tags.map((item) => {
+        const val = String(item.value ?? item.tag ?? '');
+        const label = String(item.label ?? item.tag ?? '');
+        const count = Number(item.count) || 0;
+        const checked = batchMode && sel.has(val);
+        return `
+          <div class='td-storage-row ${checked ? 'checked' : ''}' style='padding:7px 10px;'>
+            <div style='display:flex;align-items:center;gap:6px;flex:1;min-width:0;'>
+              ${batchMode && canBatch ? `<input type='checkbox' class='td-checkbox' data-action='${escapeHtml(batchCheckAction)}' ${itemAttr}='${escapeHtml(val)}' ${checked ? 'checked' : ''} />` : ''}
+              <span class='td-mode-tag multi' style='max-width:100%;overflow:hidden;text-overflow:ellipsis;'>${escapeHtml(badgePrefix + label)}</span>
+              <span class='td-src-badge'>${count} ${escapeHtml(unitLabel)}</span>
+            </div>
+            ${batchMode ? '' : `
+              <div style='display:flex;gap:4px;flex-shrink:0;'>
+                <button type='button' class='td-btn xs' data-action='${escapeHtml(filterAction)}' ${itemAttr}='${escapeHtml(val)}'>筛选</button>
+                <button type='button' class='td-btn xs' data-action='${escapeHtml(renameAction)}' ${itemAttr}='${escapeHtml(val)}'>重命名</button>
+                <button type='button' class='td-btn xs danger' data-action='${escapeHtml(delAction)}' ${itemAttr}='${escapeHtml(val)}'>删除</button>
+              </div>`}
+          </div>`;
+      }).join('');
 
   const addRowHtml = addInputId && addAction
     ? `<div style='display:flex;gap:6px;align-items:center;flex-shrink:0;'>
-         <input class='td-input' id='${escapeHtml(addInputId)}' type='text' placeholder='新标签名称（回车添加）...' style='flex:1;height:32px;font-size:12.5px;border-radius:8px;' />
+         <input class='td-input' id='${escapeHtml(addInputId)}' type='text' placeholder='${escapeHtml(addPlaceholder)}' style='flex:1;height:32px;font-size:12.5px;border-radius:8px;' />
          <button type='button' class='td-btn sm primary' data-action='${escapeHtml(addAction)}' style='height:32px;flex-shrink:0;'>${ICONS.plus} 新增</button>
-         ${resetAction ? `<button type='button' class='td-btn sm' data-action='${escapeHtml(resetAction)}' style='height:32px;flex-shrink:0;' title='恢复默认标签'>默认</button>` : ''}
+         ${resetAction ? `<button type='button' class='td-btn sm' data-action='${escapeHtml(resetAction)}' style='height:32px;flex-shrink:0;' title='恢复默认'>默认</button>` : ''}
+       </div>`
+    : '';
+
+  const batchBarHtml = batchMode && canBatch
+    ? `<div class='td-char-batch-bar'>
+         <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+           <span class='td-mode-tag multi'>已选 ${sel.size}</span>
+           <button type='button' class='td-chip sm' data-action='${escapeHtml(batchAllAction)}'>全选 (${tags.length})</button>
+           <button type='button' class='td-chip sm' data-action='${escapeHtml(batchNoneAction)}'>清空</button>
+           <button type='button' class='td-btn xs danger' data-action='${escapeHtml(batchDelAction)}' style='margin-left:auto;' ${sel.size === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
+         </div>
        </div>`
     : '';
 
@@ -415,10 +447,14 @@ export function renderTagManagerPopupHtml({
     <div class='td-modal td-modal-tall'>
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.sliders} ${escapeHtml(title)} (${tags.length})</div>
-        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        <div class='td-modal-head-actions'>
+          ${canBatch && tags.length > 0 ? `<button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='${escapeHtml(batchToggleAction)}'>${batchMode ? '退出' : '批量'}</button>` : ''}
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
       </div>
       <div class='td-modal-body td-picker-body' style='gap:8px;'>
         ${addRowHtml}
+        ${batchBarHtml}
         <div class='td-picker-list td-scroll'>${rowsHtml}</div>
       </div>
       <div class='td-modal-foot'>

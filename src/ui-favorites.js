@@ -1410,7 +1410,10 @@ function getFilteredFavorites(m, meta, foldersList = favStore.folders, itemsList
 }
 
 function renderFavoritesModal(m, modalLayerEl) {
-  const prevFolderScrollLeft = modalLayerEl.querySelector('.td-folder-bar')?.scrollLeft || 0;
+  const savedScrolls = {};
+  modalLayerEl.querySelectorAll('[data-scroll-bar]').forEach((el) => {
+    savedScrolls[el.getAttribute('data-scroll-bar')] = el.scrollLeft || 0;
+  });
   const meta = getCurrentChatMeta();
   const list = favStore.items;
   const folders = favStore.folders;
@@ -1418,7 +1421,6 @@ function renderFavoritesModal(m, modalLayerEl) {
   const scope = m.scope || (meta.chatId ? 'chat' : 'all');
   const folderFilter = m.folderFilter || 'all';
   const kindFilter = m.kindFilter || 'all';
-  const folderMgrOpen = !!m.folderMgrOpen;
   const batchMode = !!m.batchMode;
   const selectedSet = m.selectedIds instanceof Set ? m.selectedIds : (m.selectedIds = new Set());
 
@@ -1430,12 +1432,14 @@ function renderFavoritesModal(m, modalLayerEl) {
   m._lastVisibleIds = filtered.map((x) => x.id);
 
   const tagBarHtml = `
-    <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
-      <button type='button' class='td-chip sm ${!tagFilter ? 'active' : ''}' data-action='fav-set-tag' data-tag=''>全部标签</button>
-      ${favTagSummary.slice(0, 24).map(({ tag, count }) => (
-        `<button type='button' class='td-chip sm ${tagFilter === tag ? 'active' : ''}' data-action='fav-set-tag' data-tag='${escapeHtml(tag)}'>${escapeHtml(tag)} (${count})</button>`
-      )).join('')}
-      <button type='button' class='td-chip sm' data-action='fav-open-tag-mgr' style='margin-left:auto;'>${ICONS.sliders} 管理标签</button>
+    <div class='td-chip-bar-wrap'>
+      <div class='td-filter-bar td-folder-bar' data-scroll-bar='fav-tags' style='gap:4px;'>
+        <button type='button' class='td-chip sm ${!tagFilter ? 'active' : ''}' data-action='fav-set-tag' data-tag=''>全部标签</button>
+        ${favTagSummary.slice(0, 24).map(({ tag, count }) => (
+          `<button type='button' class='td-chip sm ${tagFilter === tag ? 'active' : ''}' data-action='fav-set-tag' data-tag='${escapeHtml(tag)}'>${escapeHtml(tag)} (${count})</button>`
+        )).join('')}
+      </div>
+      <button type='button' class='td-chip sm td-bar-fixed-btn' data-action='fav-open-tag-mgr'>${ICONS.sliders} 管理标签</button>
     </div>`;
 
   const batchBarHtml = batchMode ? `
@@ -1449,33 +1453,19 @@ function renderFavoritesModal(m, modalLayerEl) {
     </div>` : '';
 
   const folderChipsHtml = `
-    <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
-      <button type='button' class='td-chip sm ${folderFilter === 'all' ? 'active' : ''}' data-action='fav-set-folder' data-folder='all'>全部 (${scoped.length})</button>
-      <button type='button' class='td-chip sm ${folderFilter === 'unfiled' ? 'active' : ''}' data-action='fav-set-folder' data-folder='unfiled'>未归类 (${unfiledCount})</button>
-      ${folders.map((f) => {
-        const cnt = scoped.filter((it) => it.folderId === f.id).length;
-        return `<button type='button' class='td-chip sm ${folderFilter === f.id ? 'active' : ''}' data-action='fav-set-folder' data-folder='${escapeHtml(f.id)}'>📁 ${escapeHtml(f.name)} (${cnt})</button>`;
-      }).join('')}
-      <button type='button' class='td-chip sm ${folderMgrOpen ? 'active' : ''}' data-action='fav-toggle-folder-mgr' style='margin-left:auto;'>${ICONS.folderPlus} 文件夹</button>
+    <div class='td-chip-bar-wrap'>
+      <div class='td-filter-bar td-folder-bar' data-scroll-bar='fav-folders' style='gap:4px;'>
+        <button type='button' class='td-chip sm ${folderFilter === 'all' ? 'active' : ''}' data-action='fav-set-folder' data-folder='all'>全部 (${scoped.length})</button>
+        <button type='button' class='td-chip sm ${folderFilter === 'unfiled' ? 'active' : ''}' data-action='fav-set-folder' data-folder='unfiled'>未归类 (${unfiledCount})</button>
+        ${folders.map((f) => {
+          const cnt = scoped.filter((it) => it.folderId === f.id).length;
+          return `<button type='button' class='td-chip sm ${folderFilter === f.id ? 'active' : ''}' data-action='fav-set-folder' data-folder='${escapeHtml(f.id)}'>📁 ${escapeHtml(f.name)} (${cnt})</button>`;
+        }).join('')}
+      </div>
+      <button type='button' class='td-chip sm td-bar-fixed-btn' data-action='fav-open-folder-mgr'>${ICONS.folderPlus} 管理文件夹</button>
     </div>`;
 
-  const folderMgrHtml = folderMgrOpen ? `
-    <div class='td-note-cat-mgr'>
-      <div style='display:flex;gap:6px;align-items:center;'>
-        <input class='td-input' id='td-fav-folder-new-input' type='text' placeholder='新文件夹名称（回车创建）...' style='flex:1;height:28px;font-size:12px;border-radius:8px;' />
-        <button type='button' class='td-btn sm primary' data-action='fav-folder-add' style='height:28px;'>${ICONS.plus} 新建</button>
-      </div>
-      <div class='td-note-cat-list'>
-        ${folders.length > 0
-          ? folders.map((f) => `
-              <span class='td-note-cat-chip'>
-                <span class='td-note-cat-name'>📁 ${escapeHtml(f.name)}</span>
-                <button type='button' class='td-note-cat-op' data-action='fav-folder-rename' data-id='${escapeHtml(f.id)}' title='重命名'>${ICONS.edit}</button>
-                <button type='button' class='td-note-cat-op del' data-action='fav-folder-del' data-id='${escapeHtml(f.id)}' title='删除文件夹'>×</button>
-              </span>`).join('')
-          : `<span style='font-size:11.5px;color:var(--td-text-dim);'>暂无文件夹，请在上方新建</span>`}
-      </div>
-    </div>` : '';
+  const folderMgrHtml = '';
 
   const rowsHtml = favStore.loading
     ? `<div class='td-group-empty'>正在从酒馆后端读取收藏夹...</div>`
@@ -1562,13 +1552,17 @@ function renderFavoritesModal(m, modalLayerEl) {
       </div>
     </div>`;
   uiCtx.syncOverlayBounds();
-  if (prevFolderScrollLeft > 0) {
-    const nextBar = modalLayerEl.querySelector('.td-folder-bar');
-    if (nextBar) {
-      nextBar.scrollLeft = prevFolderScrollLeft;
-      requestAnimationFrame(() => { nextBar.scrollLeft = prevFolderScrollLeft; });
-    }
-  }
+  const restoreBars = () => {
+    Object.keys(savedScrolls).forEach((key) => {
+      const left = savedScrolls[key];
+      if (left > 0) {
+        const el = modalLayerEl.querySelector(`[data-scroll-bar='${key}']`);
+        if (el) el.scrollLeft = left;
+      }
+    });
+  };
+  restoreBars();
+  requestAnimationFrame(restoreBars);
 }
 
 export const favoritesUiModule = {
@@ -1636,6 +1630,7 @@ export const favoritesUiModule = {
 
     if (sp.type === 'favTagManager') {
       const tags = getAllFavTagsSummary(favStore.items, true);
+      if (!(sp.selected instanceof Set)) sp.selected = new Set();
       selectLayerEl.innerHTML = renderTagManagerPopupHtml({
         title: '收藏夹标签管理',
         tags,
@@ -1645,7 +1640,46 @@ export const favoritesUiModule = {
         delAction: 'fav-tm-del',
         addInputId: 'td-fav-tag-new-input',
         addAction: 'fav-tm-add',
+        batchMode: !!sp.batchMode,
+        selectedSet: sp.selected,
+        batchToggleAction: 'fav-tm-toggle-batch',
+        batchCheckAction: 'fav-tm-batch-check',
+        batchAllAction: 'fav-tm-batch-all',
+        batchNoneAction: 'fav-tm-batch-none',
+        batchDelAction: 'fav-tm-batch-del',
         emptyHint: '当前没有任何收藏标签，可在上方新增',
+      });
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'favFolderManager') {
+      if (!(sp.selected instanceof Set)) sp.selected = new Set();
+      const items = favStore.folders.map((f) => ({
+        value: f.id,
+        label: f.name,
+        count: favStore.items.filter((x) => x && x.folderId === f.id).length,
+      }));
+      selectLayerEl.innerHTML = renderTagManagerPopupHtml({
+        title: '收藏夹文件夹管理',
+        tags: items,
+        unitLabel: '条',
+        itemAttr: 'data-id',
+        badgePrefix: '📁 ',
+        addPlaceholder: '新文件夹名称（回车创建）...',
+        filterAction: 'fav-fm-filter',
+        renameAction: 'fav-fm-rename',
+        delAction: 'fav-fm-del',
+        addInputId: 'td-fav-folder-new-input',
+        addAction: 'fav-fm-add',
+        batchMode: !!sp.batchMode,
+        selectedSet: sp.selected,
+        batchToggleAction: 'fav-fm-toggle-batch',
+        batchCheckAction: 'fav-fm-batch-check',
+        batchAllAction: 'fav-fm-batch-all',
+        batchNoneAction: 'fav-fm-batch-none',
+        batchDelAction: 'fav-fm-batch-del',
+        emptyHint: '当前没有任何文件夹，可在上方新建',
       });
       uiCtx.syncOverlayBounds();
       return true;
@@ -1985,6 +2019,59 @@ export const favoritesUiModule = {
         });
         return true;
       }
+      if (action === 'fav-tm-toggle-batch') {
+        const sp = state.selectPopup;
+        sp.batchMode = !sp.batchMode;
+        if (!sp.batchMode) sp.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-tm-batch-check') {
+        const sp = state.selectPopup;
+        const t = actionEl.getAttribute('data-tag') || '';
+        if (!(sp.selected instanceof Set)) sp.selected = new Set();
+        if (sp.selected.has(t)) sp.selected.delete(t);
+        else sp.selected.add(t);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-tm-batch-all') {
+        const sp = state.selectPopup;
+        sp.selected = new Set(getAllFavTagsSummary(favStore.items, true).map((x) => x.tag));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-tm-batch-none') {
+        state.selectPopup.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-tm-batch-del') {
+        const sp = state.selectPopup;
+        const arr = Array.from(sp.selected instanceof Set ? sp.selected : []);
+        if (arr.length === 0) return true;
+        openConfirm({
+          title: `批量删除标签 (${arr.length} 个)`,
+          message: `确定要删除选中的 ${arr.length} 个标签并从所有收藏中移除吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const delSet = new Set(arr);
+            favStore.tagList = favStore.tagList.filter((t) => !delSet.has(t));
+            favStore.items.forEach((it) => {
+              if (Array.isArray(it?.tags)) it.tags = it.tags.filter((t) => !delSet.has(t));
+            });
+            if (state.modal?.type === 'favorites' && delSet.has(state.modal.tagFilter)) state.modal.tagFilter = '';
+            sp.selected = new Set();
+            sp.batchMode = false;
+            persistFavoritesToBackend();
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('info', `已批量删除 ${arr.length} 个标签`);
+          },
+        });
+        return true;
+      }
       if (action === 'fav-tm-del') {
         const tag = actionEl.getAttribute('data-tag') || '';
         openConfirm({
@@ -2005,6 +2092,121 @@ export const favoritesUiModule = {
             uiCtx.renderSelectPopup();
             uiCtx.renderModal();
             notify('info', `已删除标签「${tag}」`);
+          },
+        });
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'favFolderManager') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (action === 'fav-fm-add') {
+        const inp = selectLayerEl?.querySelector('#td-fav-folder-new-input');
+        const name = (inp?.value || '').trim();
+        if (!name) { notify('warning', '请输入文件夹名称'); inp?.focus(); return true; }
+        if (favStore.folders.some((f) => f.name === name)) { notify('info', `文件夹「${name}」已存在`); return true; }
+        favStore.folders.push({ id: genId(), name, createdAt: Date.now() });
+        persistFavoritesToBackend();
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        selectLayerEl?.querySelector('#td-fav-folder-new-input')?.focus();
+        notify('success', `已创建文件夹「${name}」`);
+        return true;
+      }
+      if (action === 'fav-fm-filter') {
+        if (state.modal?.type === 'favorites') state.modal.folderFilter = actionEl.getAttribute('data-id') || 'all';
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'fav-fm-rename') {
+        const fid = actionEl.getAttribute('data-id') || '';
+        const folder = favStore.folders.find((f) => f.id === fid);
+        if (!folder) return true;
+        openPrompt({
+          title: `重命名文件夹 · ${folder.name}`,
+          placeholder: '请输入新文件夹名称',
+          defaultValue: folder.name,
+          confirmText: '保存',
+          onConfirm: (rawName) => {
+            const nextName = String(rawName || '').trim();
+            if (!nextName || nextName === folder.name) return;
+            folder.name = nextName;
+            persistFavoritesToBackend();
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('success', `已重命名为「${nextName}」`);
+          },
+        });
+        return true;
+      }
+      if (action === 'fav-fm-del') {
+        const fid = actionEl.getAttribute('data-id') || '';
+        const folder = favStore.folders.find((f) => f.id === fid);
+        if (!folder) return true;
+        const usedCnt = favStore.items.filter((x) => x && x.folderId === fid).length;
+        openConfirm({
+          title: '删除文件夹确认',
+          message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条收藏将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            favStore.folders = favStore.folders.filter((f) => f.id !== fid);
+            if (usedCnt > 0) favStore.items.forEach((x) => { if (x && x.folderId === fid) x.folderId = ''; });
+            if (state.modal?.type === 'favorites' && state.modal.folderFilter === fid) state.modal.folderFilter = 'all';
+            persistFavoritesToBackend();
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('info', `已删除文件夹「${folder.name}」`);
+          },
+        });
+        return true;
+      }
+      if (action === 'fav-fm-toggle-batch') {
+        sp.batchMode = !sp.batchMode;
+        if (!sp.batchMode) sp.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-fm-batch-check') {
+        const fid = actionEl.getAttribute('data-id') || '';
+        if (!(sp.selected instanceof Set)) sp.selected = new Set();
+        if (sp.selected.has(fid)) sp.selected.delete(fid);
+        else sp.selected.add(fid);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-fm-batch-all') {
+        sp.selected = new Set(favStore.folders.map((f) => f.id));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-fm-batch-none') {
+        sp.selected = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-fm-batch-del') {
+        const ids = Array.from(sp.selected instanceof Set ? sp.selected : []);
+        if (ids.length === 0) return true;
+        openConfirm({
+          title: `批量删除文件夹 (${ids.length} 个)`,
+          message: `确定要删除选中的 ${ids.length} 个文件夹吗？其中的收藏将移回「未归类」，内容不会丢失。`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const delSet = new Set(ids);
+            favStore.folders = favStore.folders.filter((f) => !delSet.has(f.id));
+            favStore.items.forEach((x) => { if (x && delSet.has(x.folderId)) x.folderId = ''; });
+            if (state.modal?.type === 'favorites' && delSet.has(state.modal.folderFilter)) state.modal.folderFilter = 'all';
+            sp.selected = new Set();
+            sp.batchMode = false;
+            persistFavoritesToBackend();
+            uiCtx.renderSelectPopup();
+            uiCtx.renderModal();
+            notify('info', `已批量删除 ${ids.length} 个文件夹`);
           },
         });
         return true;
@@ -2119,7 +2321,7 @@ export const favoritesUiModule = {
       const m = state.modal;
       if (action === 'fav-open-export') { state.selectPopup = { type: 'favExport', scope: 'visible' }; uiCtx.renderSelectPopup(); return true; }
       if (action === 'fav-set-folder') { m.folderFilter = actionEl.getAttribute('data-folder') || 'all'; uiCtx.renderModal(); return true; }
-      if (action === 'fav-toggle-folder-mgr') { m.folderMgrOpen = !m.folderMgrOpen; uiCtx.renderModal(); if (m.folderMgrOpen) modalLayerEl?.querySelector('#td-fav-folder-new-input')?.focus(); return true; }
+      if (action === 'fav-open-folder-mgr') { state.selectPopup = { type: 'favFolderManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
       if (action === 'fav-folder-add') {
         const inp = modalLayerEl?.querySelector('#td-fav-folder-new-input');
         const name = (inp?.value || '').trim();
@@ -2227,7 +2429,7 @@ export const favoritesUiModule = {
       if (action === 'fav-set-scope') { m.scope = actionEl.getAttribute('data-scope') || 'all'; uiCtx.renderModal(); return true; }
       if (action === 'fav-set-kind') { m.kindFilter = actionEl.getAttribute('data-kind') || 'all'; uiCtx.renderModal(); return true; }
       if (action === 'fav-set-tag') { m.tagFilter = actionEl.getAttribute('data-tag') || ''; uiCtx.renderModal(); return true; }
-      if (action === 'fav-open-tag-mgr') { state.selectPopup = { type: 'favTagManager' }; uiCtx.renderSelectPopup(); return true; }
+      if (action === 'fav-open-tag-mgr') { state.selectPopup = { type: 'favTagManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
       if (action === 'fav-clear-search') { m.query = ''; uiCtx.renderModal(); return true; }
       if (action === 'fav-save-latest') {
         withBtnLoading(actionEl, () => {
