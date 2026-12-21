@@ -1,10 +1,5 @@
 # TavernDeck 更新日志
 
-- **v2.1.2** (2026-12-21)
-  - 新增「API 配置管理」模块（`src/api-manager.js` / `src/ui-api-manager.js`），完全复用酒馆原生 Connection Manager 与 Secrets 接口，支持连接配置切换/连通性测试、代理预设概览与原生密钥安全写入/删除，插件自身零明文存储。
-  - AI 智能编辑（预设/世界书/User 人设/MVU）共享 API 配置栏同步支持选择并持久化连接配置或代理预设引用（仅存引用 ID/名称），并支持按所选目标拉取模型列表与一键跳转 API 管理。
-  - 运行日志（`src/dev-tools.js`）新增密钥与 Token 正则脱敏，防止报错信息或堆栈泄露敏感凭据。
-
 - **v2.1.1** (2026-12-21)
   - 修复编辑非当前角色卡保存时报错 `目前不支持对非当前角色卡调用 bindCharWorldbooks` 的问题（仅对当前角色卡调用 `rebindCharWorldbooks`，非当前角色卡回退使用 `updateCharacterWith` 保存主世界书，且仅在绑定变更时触发）。
 

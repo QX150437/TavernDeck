@@ -8,7 +8,6 @@ import { buildDefaultWorldbookEntry } from './worldbook-manager.js';
 import {
   fetchModelsForApiTarget, runAiPresetEdit, runAiWorldbookEdit, stopAiGenerationRequest,
 } from './ai-preset-edit.js';
-import { getApiTargetLabel, buildApiTargetSelectOptionsHtml } from './api-manager.js';
 import { ICONS, uiCtx, openConfirm } from './ui-common.js';
 import {
   getAllSavedPresetNames, getAllWorldbookNames, getPresetRefItems, getWorldbookRefItemsSync,
@@ -456,16 +455,11 @@ function renderSharedAiApiFieldsHtml() {
     ...presetList.map((pn) => `<option value='${escapeHtml(pn)}' ${pn === cfg.jailbreakPreset ? 'selected' : ''}>${escapeHtml(pn)}</option>`),
   ].join('');
 
-  const targetOpts = buildApiTargetSelectOptionsHtml(cfg.proxyPreset);
-
   return `
     <div class='td-form-grid'>
       <div class='td-field'>
-        <span class='td-label' style='font-size:11.5px;'>API 连接（仅存引用）</span>
-        <div style='display:flex;gap:5px;align-items:center;'>
-          <select class='td-select' id='td-ai-api-target' style='flex:1;min-width:0;height:34px;font-size:12.5px;'>${targetOpts}</select>
-          <button type='button' class='td-btn sm' data-action='open-api-manager' style='height:34px;flex-shrink:0;' title='打开 API 配置管理'>管理</button>
-        </div>
+        <span class='td-label' style='font-size:11.5px;'>API 连接</span>
+        <div class='td-input' style='height:34px;display:flex;align-items:center;font-size:12.5px;color:var(--td-text-muted);'>跟随酒馆当前连接</div>
       </div>
       <div class='td-field'>
         <span class='td-label' style='font-size:11.5px;'>模型名</span>
@@ -483,8 +477,7 @@ function renderSharedAiApiFieldsHtml() {
 
 export function saveSharedAiApiFieldsFromPreview(previewLayerEl) {
   const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
-  const targetEl = previewLayerEl?.querySelector('#td-ai-api-target');
-  if (targetEl) cfg.proxyPreset = targetEl.value || '';
+  cfg.proxyPreset = '';
   const modelEl = previewLayerEl?.querySelector('#td-ai-model-select');
   if (modelEl) cfg.model = modelEl.value;
   const jbEl = previewLayerEl?.querySelector('#td-ai-jailbreak-preset');
@@ -528,14 +521,13 @@ export function syncAiPreviewDraftInputs(previewLayerEl) {
 
 function getSharedAiSummaryText() {
   const cfg = state.store.settings.aiEditConfig || { proxyPreset: '', jailbreakPreset: '', model: '' };
-  const targetLabel = getApiTargetLabel(cfg.proxyPreset);
   let modelLabel = String(cfg.model || '').trim();
   if (!modelLabel) {
     try { modelLabel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
   }
   if (!modelLabel) modelLabel = '当前模型';
   const jbName = String(cfg.jailbreakPreset || '').trim();
-  return jbName ? `${targetLabel} · ${modelLabel} · ${jbName}` : `${targetLabel} · ${modelLabel}`;
+  return jbName ? `跟随酒馆 · ${modelLabel} · ${jbName}` : `跟随酒馆 · ${modelLabel}`;
 }
 
 export function renderCollapsibleAiApiBoxHtml(ai) {
@@ -1166,12 +1158,12 @@ export const aiAssistantUiModule = {
       return true;
     }
     if (action === 'ai-fetch-models' && state.previewCtx) {
-      const cfg = saveSharedAiApiFieldsFromPreview(previewLayerEl);
+      saveSharedAiApiFieldsFromPreview(previewLayerEl);
       syncAiPreviewDraftInputs(previewLayerEl);
       if (state.aiFetchingModels) return true;
       state.aiFetchingModels = true;
       uiCtx.renderPreviewModal();
-      fetchModelsForApiTarget(cfg.proxyPreset || '')
+      fetchModelsForApiTarget('')
         .then(({ models, fetchedRemote }) => {
           state.aiFetchingModels = false;
           state.aiFetchedModels = Array.isArray(models) ? models : [];
@@ -1766,18 +1758,10 @@ export const aiAssistantUiModule = {
     if (handleAiRefChange(target, { syncDraftInputs: syncAiPreviewDraftInputs })) {
       return true;
     }
-    if (id === 'td-ai-api-target' || id === 'td-ai-jailbreak-preset' || id === 'td-ai-model-select') {
+    if (id === 'td-ai-jailbreak-preset' || id === 'td-ai-model-select') {
       const previewLayerEl = uiCtx.getPreviewLayer();
-      const prevTarget = state.store.settings.aiEditConfig?.proxyPreset || '';
-      const cfg = saveSharedAiApiFieldsFromPreview(previewLayerEl);
+      saveSharedAiApiFieldsFromPreview(previewLayerEl);
       syncAiPreviewDraftInputs(previewLayerEl);
-      if (id === 'td-ai-api-target' && cfg.proxyPreset !== prevTarget) {
-        state.aiFetchedModels = [];
-        cfg.model = '';
-        saveStore(state.store);
-        uiCtx.renderPreviewModal();
-        return true;
-      }
       const sumEl = previewLayerEl?.querySelector('.td-ai-compact-summary');
       if (sumEl) {
         const sumTxt = `API：${getSharedAiSummaryText()}`;

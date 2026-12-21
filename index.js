@@ -108,30 +108,6 @@ function bindTavernEvents() {
     et.MESSAGE_DELETED,
     'mag_variable_update_ended',
   ].filter(Boolean).forEach((evt) => es.on(evt, debouncedMvuRefresh));
-
-  const debouncedApiRefresh = (() => {
-    let t = null;
-    return () => {
-      if (!state.panelOpen || state.modal?.type !== 'apiManager') return;
-      if (t) clearTimeout(t);
-      t = setTimeout(() => {
-        if (state.panelOpen && state.modal?.type === 'apiManager') renderModal();
-      }, 120);
-    };
-  })();
-
-  [
-    et.CONNECTION_PROFILE_LOADED,
-    et.CONNECTION_PROFILE_CREATED,
-    et.CONNECTION_PROFILE_UPDATED,
-    et.CONNECTION_PROFILE_DELETED,
-    et.SECRET_WRITTEN,
-    et.SECRET_DELETED,
-    et.SECRET_ROTATED,
-    et.SECRET_EDITED,
-    et.CHATCOMPLETION_SOURCE_CHANGED,
-    et.CHATCOMPLETION_MODEL_CHANGED,
-  ].filter(Boolean).forEach((evt) => es.on(evt, debouncedApiRefresh));
 }
 
 function waitForTavernHelperAndSync(retries = 25) {

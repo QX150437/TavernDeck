@@ -27,7 +27,6 @@ const OWN_FILES = [
   'edit-draft.js', 'ui-personas.js', 'ui-ai-ref.js', 'ui-regex-test.js',
   'storage-backend.js', 'storage-diag.js', 'ui-favorites.js', 'ui-notes.js',
   'character-manager.js', 'ui-characters.js',
-  'api-manager.js', 'ui-api-manager.js',
 ];
 
 function isOwnSource(text) {
@@ -92,20 +91,8 @@ function extractStackFromArgs(args) {
   return frames.slice(0, 5).join('\n');
 }
 
-function redactSensitiveLogText(raw) {
-  const s = String(raw || '');
-  if (!s) return '';
-  return s
-    .replace(/\bsk-(?:proj-|ant-|or-v1-)?[A-Za-z0-9_-]{16,}\b/g, '[REDACTED_API_KEY]')
-    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[REDACTED_API_KEY]')
-    .replace(/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, '[REDACTED_TOKEN]')
-    .replace(/\b(?:xai|gsk|hf)_[A-Za-z0-9_-]{16,}\b/g, '[REDACTED_API_KEY]')
-    .replace(/\bBearer\s+[A-Za-z0-9._-]{16,}\b/gi, 'Bearer [REDACTED_TOKEN]')
-    .replace(/([?&](?:key|api_key|apikey|token)=)[^&\s"'<>]+/gi, '$1[REDACTED]');
-}
-
 function stripAppPrefix(txt) {
-  return redactSensitiveLogText(String(txt || '').replace(new RegExp(`^\\[${APP_NAME}\\]\\s*`), ''));
+  return String(txt || '').replace(new RegExp(`^\\[${APP_NAME}\\]\\s*`), '');
 }
 
 export function setDevUiContext(ctxLabel) {
@@ -155,11 +142,11 @@ export function pushDevLog(level, message, extra = {}) {
   if (lv === 'WARN' || lv === 'ERR') {
     const latest = opStepBuffer[0];
     entry.uiContext = extra.uiContext || currentUiContext || '未知界面';
-    entry.step = redactSensitiveLogText(extra.step || (latest ? `${latest.step}${latest.detail ? ` (${latest.detail})` : ''}` : '自动后台同步 / 初始化'));
-    entry.trail = redactSensitiveLogText(extra.trail || opStepBuffer.slice(0, 5)
+    entry.step = extra.step || (latest ? `${latest.step}${latest.detail ? ` (${latest.detail})` : ''}` : '自动后台同步 / 初始化');
+    entry.trail = extra.trail || opStepBuffer.slice(0, 5)
       .map((s) => `[${s.time}] ${s.ui ? `${s.ui} -> ` : ''}${s.step}${s.detail ? ` (${s.detail})` : ''}`)
-      .join('\n'));
-    entry.stack = redactSensitiveLogText(extra.stack || '');
+      .join('\n');
+    entry.stack = extra.stack || '';
     if (persistLogHandler && !extra.skipPersist) {
       try { persistLogHandler(Object.assign({}, entry)); } catch (e) {}
     }
