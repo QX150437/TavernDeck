@@ -1,3 +1,4 @@
+import { escapeHtml } from './utils.js';
 import { state } from './store.js';
 import { syncPresetMergeCustomDraft, syncWbMergeCustomDraft } from './merge-ui.js';
 
@@ -46,6 +47,8 @@ export const ICONS = {
   fileText: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/><polyline points='14 2 14 8 20 8'/><line x1='16' y1='13' x2='8' y2='13'/><line x1='16' y1='17' x2='8' y2='17'/><line x1='10' y1='9' x2='8' y2='9'/></svg>",
   minusCircle: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><line x1='8' y1='12' x2='16' y2='12'/></svg>",
   user: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2'/><circle cx='12' cy='7' r='4'/></svg>",
+  idCard: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='2' y='5' width='20' height='14' rx='2'/><circle cx='8.5' cy='11' r='2'/><path d='M5.5 16c.6-1.4 1.7-2 3-2s2.4.6 3 2'/><line x1='14' y1='10' x2='19' y2='10'/><line x1='14' y1='14' x2='18' y2='14'/></svg>",
+  messageSquare: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/></svg>",
   bookmark: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z'/></svg>",
   note: "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/><polyline points='14 2 14 8 20 8'/><line x1='8' y1='13' x2='16' y2='13'/><line x1='8' y1='17' x2='13' y2='17'/></svg>",
 };
@@ -336,4 +339,126 @@ export function pushEditSnapshot(force) {
 export function scheduleEditSnapshot() {
   if (editHistory.timer) clearTimeout(editHistory.timer);
   editHistory.timer = setTimeout(() => pushEditSnapshot(false), 320);
+}
+
+export function renderTagCheckboxesHtml({
+  allTags = [],
+  selectedTags = [],
+  action,
+  addInputId = '',
+  addAction = '',
+  emptyHint = '暂无可选标签，可在下方新增',
+} = {}) {
+  const selSet = new Set(Array.isArray(selectedTags) ? selectedTags : []);
+  const mergedTags = Array.from(new Set([
+    ...(Array.isArray(allTags) ? allTags : []),
+    ...Array.from(selSet),
+  ].map((s) => String(s || '').trim()).filter(Boolean)));
+
+  const listHtml = mergedTags.length > 0
+    ? `<div class='td-tag-check-grid'>${mergedTags.map((tag) => {
+        const checked = selSet.has(tag);
+        return `
+          <span class='td-tag-check-item ${checked ? 'checked' : ''}'>
+            <input type='checkbox' class='td-checkbox sm' data-action='${escapeHtml(action)}' data-tag='${escapeHtml(tag)}' ${checked ? 'checked' : ''} />
+            <span class='td-tag-check-text' title='${escapeHtml(tag)}'>${escapeHtml(tag)}</span>
+          </span>`;
+      }).join('')}</div>`
+    : `<div style='font-size:11.5px;color:var(--td-text-dim);'>${escapeHtml(emptyHint)}</div>`;
+
+  const addBarHtml = addInputId && addAction
+    ? `<div style='display:flex;gap:6px;align-items:center;'>
+         <input class='td-input' id='${escapeHtml(addInputId)}' type='text' placeholder='新增标签（逗号可批量添加）...' style='flex:1;height:30px;font-size:12px;border-radius:8px;' />
+         <button type='button' class='td-btn sm primary' data-action='${escapeHtml(addAction)}' style='height:30px;flex-shrink:0;'>${ICONS.plus} 添加</button>
+       </div>`
+    : '';
+
+  return `<div class='td-cd-tags-box'>${listHtml}${addBarHtml}</div>`;
+}
+
+export function renderTagManagerPopupHtml({
+  title,
+  tags = [],
+  unitLabel = '条',
+  itemAttr = 'data-tag',
+  badgePrefix = '',
+  addPlaceholder = '新标签名称（回车添加）...',
+  filterAction,
+  renameAction,
+  delAction,
+  addInputId = '',
+  addAction = '',
+  resetAction = '',
+  batchMode = false,
+  selectedSet = null,
+  batchToggleAction = '',
+  batchCheckAction = '',
+  batchAllAction = '',
+  batchNoneAction = '',
+  batchDelAction = '',
+  emptyHint = '当前没有任何标签，可在上方新增',
+} = {}) {
+  const sel = selectedSet instanceof Set ? selectedSet : new Set();
+  const canBatch = !!(batchToggleAction && batchCheckAction && batchDelAction);
+
+  const rowsHtml = tags.length === 0
+    ? `<div class='td-group-empty'>${escapeHtml(emptyHint)}</div>`
+    : tags.map((item) => {
+        const val = String(item.value ?? item.tag ?? '');
+        const label = String(item.label ?? item.tag ?? '');
+        const count = Number(item.count) || 0;
+        const checked = batchMode && sel.has(val);
+        return `
+          <div class='td-storage-row ${checked ? 'checked' : ''}' style='padding:7px 10px;'>
+            <div style='display:flex;align-items:center;gap:6px;flex:1;min-width:0;'>
+              ${batchMode && canBatch ? `<input type='checkbox' class='td-checkbox' data-action='${escapeHtml(batchCheckAction)}' ${itemAttr}='${escapeHtml(val)}' ${checked ? 'checked' : ''} />` : ''}
+              <span class='td-mode-tag multi' style='max-width:100%;overflow:hidden;text-overflow:ellipsis;'>${escapeHtml(badgePrefix + label)}</span>
+              <span class='td-src-badge'>${count} ${escapeHtml(unitLabel)}</span>
+            </div>
+            ${batchMode ? '' : `
+              <div style='display:flex;gap:4px;flex-shrink:0;'>
+                <button type='button' class='td-btn xs' data-action='${escapeHtml(filterAction)}' ${itemAttr}='${escapeHtml(val)}'>筛选</button>
+                <button type='button' class='td-btn xs' data-action='${escapeHtml(renameAction)}' ${itemAttr}='${escapeHtml(val)}'>重命名</button>
+                <button type='button' class='td-btn xs danger' data-action='${escapeHtml(delAction)}' ${itemAttr}='${escapeHtml(val)}'>删除</button>
+              </div>`}
+          </div>`;
+      }).join('');
+
+  const addRowHtml = addInputId && addAction
+    ? `<div style='display:flex;gap:6px;align-items:center;flex-shrink:0;'>
+         <input class='td-input' id='${escapeHtml(addInputId)}' type='text' placeholder='${escapeHtml(addPlaceholder)}' style='flex:1;height:32px;font-size:12.5px;border-radius:8px;' />
+         <button type='button' class='td-btn sm primary' data-action='${escapeHtml(addAction)}' style='height:32px;flex-shrink:0;'>${ICONS.plus} 新增</button>
+         ${resetAction ? `<button type='button' class='td-btn sm' data-action='${escapeHtml(resetAction)}' style='height:32px;flex-shrink:0;' title='恢复默认'>默认</button>` : ''}
+       </div>`
+    : '';
+
+  const batchBarHtml = batchMode && canBatch
+    ? `<div class='td-char-batch-bar'>
+         <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+           <span class='td-mode-tag multi'>已选 ${sel.size}</span>
+           <button type='button' class='td-chip sm' data-action='${escapeHtml(batchAllAction)}'>全选 (${tags.length})</button>
+           <button type='button' class='td-chip sm' data-action='${escapeHtml(batchNoneAction)}'>清空</button>
+           <button type='button' class='td-btn xs danger' data-action='${escapeHtml(batchDelAction)}' style='margin-left:auto;' ${sel.size === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
+         </div>
+       </div>`
+    : '';
+
+  return `
+    <div class='td-modal td-modal-tall'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.sliders} ${escapeHtml(title)} (${tags.length})</div>
+        <div class='td-modal-head-actions'>
+          ${canBatch && tags.length > 0 ? `<button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='${escapeHtml(batchToggleAction)}'>${batchMode ? '退出' : '批量'}</button>` : ''}
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
+      </div>
+      <div class='td-modal-body td-picker-body' style='gap:8px;'>
+        ${addRowHtml}
+        ${batchBarHtml}
+        <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+      </div>
+      <div class='td-modal-foot'>
+        <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+      </div>
+    </div>`;
 }

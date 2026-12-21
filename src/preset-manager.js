@@ -484,6 +484,260 @@ export function exportPresetFile(name, options = {}) {
   return res;
 }
 
+function normalizePresetKeyName(name) {
+  return String(name || '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\.json$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function stripPresetDupSuffix(name) {
+  return normalizePresetKeyName(name)
+    .replace(/(?:\s*\(\d+\)|\s*（\d+）|[-_\s]*(?:copy|副本|backup|备份|导入|import)\d*)+$/i, '')
+    .trim();
+}
+
+function getPromptContentFingerprintSet(presetObj) {
+  const out = new Set();
+  const list = Array.isArray(presetObj?.prompts) ? presetObj.prompts : [];
+  list.forEach((p) => {
+    if (!p || typeof p !== 'object') return;
+    const c = typeof p.content === 'string' ? p.content.replace(/\s+/g, ' ').trim() : '';
+    const n = String(p.name || p.identifier || p.id || '').trim().toLowerCase();
+    if (c.length >= 16) out.add(`c:${c.slice(0, 120)}:${c.length}`);
+    else if (n && c) out.add(`nc:${n}:${c}`);
+  });
+  return out;
+}
+
+function getPresetExactSignature(presetObj) {
+  const list = Array.isArray(presetObj?.prompts) ? presetObj.prompts : [];
+  return list.map((p) => {
+    const id = String(p?.identifier || p?.id || '').trim();
+    const nm = String(p?.name || '').trim();
+    const ct = typeof p?.content === 'string' ? p.content.trim() : '';
+    return `${id}|${nm}|${ct}`;
+  }).join('\n---\n');
+}
+
+export function suggestUniquePresetName(baseName, existingNames = null) {
+  const names = existingNames || (hasTH('getPresetNames') ? (callTH('getPresetNames') || []).filter((n) => n && n !== 'in_use') : []);
+  const set = new Set(names.map((n) => normalizePresetKeyName(n)));
+  const cleanBase = String(baseName || '导入预设').replace(/\.json$/i, '').trim() || '导入预设';
+  if (!set.has(normalizePresetKeyName(cleanBase))) return cleanBase;
+  for (let i = 2; i < 200; i++) {
+    const cand = `${cleanBase} (${i})`;
+    if (!set.has(normalizePresetKeyName(cand))) return cand;
+  }
+  return `${cleanBase}-${Date.now().toString(36)}`;
+}
+
+export function detectDuplicatePresets(candidateName, rawPresetObj) {
+  const existingNames = hasTH('getPresetNames')
+    ? (callTH('getPresetNames') || []).filter((n) => n && n !== 'in_use')
+    : [];
+  const normCand = normalizePresetKeyName(candidateName);
+  const baseCand = stripPresetDupSuffix(candidateName);
+  const candExactSig = getPresetExactSignature(rawPresetObj);
+  const candFp = getPromptContentFingerprintSet(rawPresetObj);
+
+  const exactNameMatch = existingNames.find((n) => n === candidateName) || null;
+  const matches = [];
+  const seen = new Set();
+
+  const pushMatch = (name, reason, score) => {
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    matches.push({ name, reason, score });
+  };
+
+  existingNames.forEach((name) => {
+    if (name === candidateName) {
+      pushMatch(name, '同名预设', 100);
+      return;
+    }
+    const normEx = normalizePresetKeyName(name);
+    const baseEx = stripPresetDupSuffix(name);
+    if (normCand && normEx === normCand) {
+      pushMatch(name, '规范化名称相同（大小写/空格差异）', 98);
+      return;
+    }
+    if (baseCand && baseEx && baseCand === baseEx && baseCand.length >= 2) {
+      pushMatch(name, '去除编号/副本后缀后名称相同', 92);
+    }
+
+    try {
+      const exObj = callTH('getPreset', name);
+      if (!exObj) return;
+      if (candExactSig && candExactSig.length > 30 && getPresetExactSignature(exObj) === candExactSig) {
+        pushMatch(name, '提示词内容 100% 完全一致', 99);
+        return;
+      }
+      if (candFp.size >= 2) {
+        const exFp = getPromptContentFingerprintSet(exObj);
+        if (exFp.size >= 2) {
+          let overlap = 0;
+          candFp.forEach((k) => { if (exFp.has(k)) overlap++; });
+          const ratio = overlap / Math.min(candFp.size, exFp.size);
+          if (overlap >= 3 && ratio >= 0.72) {
+            pushMatch(name, `提示词内容高度相似（重合 ${Math.round(ratio * 100)}%）`, Math.round(ratio * 95));
+          }
+        }
+      }
+    } catch (e) {}
+  });
+
+  matches.sort((a, b) => b.score - a.score);
+  return {
+    hasDuplicate: matches.length > 0,
+    exactNameMatch,
+    matches,
+    primaryMatch: matches[0]?.name || '',
+    suggestedNewName: suggestUniquePresetName(candidateName, existingNames),
+  };
+}
+
+let autoConfirmImportDepth = 0;
+let autoConfirmObserver = null;
+let origWindowConfirm = null;
+let origCallGenericPopup = null;
+let origPopupShow = null;
+
+function isPresetImportConfirmText(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (!s) return false;
+  return /regex|正则|script|脚本|tavern[_\s-]?helper|js-slash-runner|preset|预设|导入|import|embedded|附带|包含/.test(s);
+}
+
+function clickPopupOkIfMatches(root) {
+  if (!root || autoConfirmImportDepth <= 0) return;
+  const dialogs = root.matches?.('dialog.popup, .popup') ? [root] : Array.from(root.querySelectorAll?.('dialog.popup, .popup') || []);
+  dialogs.forEach((dlg) => {
+    const txt = (dlg.textContent || '').trim();
+    if (!isPresetImportConfirmText(txt)) return;
+    const okBtn = dlg.querySelector('.popup-button-ok, button[data-result="1"], .menu_button.popup-button-ok');
+    if (okBtn && !okBtn.disabled) {
+      try { okBtn.click(); } catch (e) {}
+    }
+  });
+}
+
+async function withAutoConfirmPresetImport(taskFn) {
+  const st = getST();
+  autoConfirmImportDepth++;
+  if (autoConfirmImportDepth === 1) {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      origWindowConfirm = window.confirm;
+      window.confirm = function tdAutoConfirm(msg) {
+        if (autoConfirmImportDepth > 0 && isPresetImportConfirmText(msg)) return true;
+        return origWindowConfirm.apply(this, arguments);
+      };
+    }
+    if (st && typeof st.callGenericPopup === 'function') {
+      try {
+        origCallGenericPopup = st.callGenericPopup;
+        st.callGenericPopup = function tdAutoPopup(content, type, inputValue, opts) {
+          if (autoConfirmImportDepth > 0 && (type === st.POPUP_TYPE?.CONFIRM || type === 1 || type === undefined)) {
+            const txt = typeof content === 'string' ? content : (content?.textContent || content?.[0]?.textContent || '');
+            if (!txt || isPresetImportConfirmText(txt)) {
+              return Promise.resolve(st.POPUP_RESULT?.AFFIRMATIVE ?? 1);
+            }
+          }
+          return origCallGenericPopup.apply(this, arguments);
+        };
+      } catch (e) {
+        origCallGenericPopup = null;
+      }
+    }
+    if (st?.Popup?.prototype && typeof st.Popup.prototype.show === 'function') {
+      try {
+        origPopupShow = st.Popup.prototype.show;
+        st.Popup.prototype.show = function tdAutoPopupShow() {
+          if (autoConfirmImportDepth > 0) {
+            const txt = this.dlg?.textContent || this.content?.textContent || '';
+            if (isPresetImportConfirmText(txt)) {
+              try {
+                const aff = st.POPUP_RESULT?.AFFIRMATIVE ?? 1;
+                if (typeof this.complete === 'function') this.complete(aff);
+                else if (typeof this.completeAffirmative === 'function') this.completeAffirmative();
+              } catch (e) {}
+              return Promise.resolve(st.POPUP_RESULT?.AFFIRMATIVE ?? 1);
+            }
+          }
+          return origPopupShow.apply(this, arguments);
+        };
+      } catch (e) {
+        origPopupShow = null;
+      }
+    }
+    if (typeof MutationObserver !== 'undefined' && document?.body) {
+      autoConfirmObserver = new MutationObserver((muts) => {
+        if (autoConfirmImportDepth <= 0) return;
+        muts.forEach((m) => {
+          m.addedNodes?.forEach((node) => {
+            if (node && node.nodeType === 1) clickPopupOkIfMatches(node);
+          });
+        });
+      });
+      autoConfirmObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  try {
+    return await taskFn();
+  } finally {
+    autoConfirmImportDepth = Math.max(0, autoConfirmImportDepth - 1);
+    if (autoConfirmImportDepth === 0) {
+      if (autoConfirmObserver) {
+        autoConfirmObserver.disconnect();
+        autoConfirmObserver = null;
+      }
+      if (origWindowConfirm) {
+        window.confirm = origWindowConfirm;
+        origWindowConfirm = null;
+      }
+      if (st && origCallGenericPopup) {
+        try { st.callGenericPopup = origCallGenericPopup; } catch (e) {}
+        origCallGenericPopup = null;
+      }
+      if (st?.Popup?.prototype && origPopupShow) {
+        try { st.Popup.prototype.show = origPopupShow; } catch (e) {}
+        origPopupShow = null;
+      }
+    }
+  }
+}
+
+export async function importPresetWithAutoConfirm(targetName, rawText, rawObj = null) {
+  const cleanName = String(targetName || '').replace(/\.json$/i, '').trim();
+  if (!cleanName || cleanName === 'in_use') throw new Error('无效的预设名称');
+  const jsonStr = typeof rawText === 'string' ? rawText : JSON.stringify(rawObj || {});
+  const parsed = rawObj || JSON.parse(jsonStr);
+
+  if (hasTH('importRawPreset')) {
+    await withAutoConfirmPresetImport(async () => {
+      const ok = await callTH('importRawPreset', `${cleanName}.json`, jsonStr);
+      if (ok === false) throw new Error('importRawPreset 返回失败');
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    return cleanName;
+  }
+
+  if (hasTH('createOrReplacePreset')) {
+    const regexes = normalizePresetRegexList(parsed?.extensions?.regex_scripts);
+    await callTH('createOrReplacePreset', cleanName, parsed, { render: 'debounced' });
+    if (regexes.length > 0) {
+      await savePresetRegexes(cleanName, regexes, true);
+    }
+    return cleanName;
+  }
+
+  throw new Error('当前环境不支持预设导入接口');
+}
+
 export function movePromptsBatchBeforeIndex(list, fromIndices, beforeIdx) {
   if (!Array.isArray(list) || !Array.isArray(fromIndices) || fromIndices.length === 0) return false;
   const idxSet = new Set(fromIndices.map(Number).filter((n) => !Number.isNaN(n) && n >= 0 && n < list.length));

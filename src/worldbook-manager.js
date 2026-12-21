@@ -226,6 +226,72 @@ export async function exportWorldbookFile(name) {
   notify('success', `已导出世界书「${name}」`);
 }
 
+function normalizeWbNameKey(name) {
+  return String(name || '')
+    .normalize('NFKC')
+    .replace(/\.json$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function suggestUniqueWorldbookName(baseName, existingNames = null) {
+  const list = existingNames || (hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : []);
+  const set = new Set(list.map(normalizeWbNameKey));
+  const clean = String(baseName || '导入世界书').replace(/\.json$/i, '').trim() || '导入世界书';
+  if (!set.has(normalizeWbNameKey(clean))) return clean;
+  for (let i = 2; i < 200; i++) {
+    const cand = `${clean} (${i})`;
+    if (!set.has(normalizeWbNameKey(cand))) return cand;
+  }
+  return `${clean}-${Date.now().toString(36)}`;
+}
+
+export function detectDuplicateWorldbooks(candidateName) {
+  const existingNames = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
+  const normCand = normalizeWbNameKey(candidateName);
+  const matches = [];
+  existingNames.forEach((n) => {
+    if (n === candidateName) matches.push({ name: n, reason: '同名世界书', score: 100 });
+    else if (normCand && normalizeWbNameKey(n) === normCand) matches.push({ name: n, reason: '规范化名称相同（大小写/空格差异）', score: 95 });
+  });
+  matches.sort((a, b) => b.score - a.score);
+  return {
+    hasDuplicate: matches.length > 0,
+    exactNameMatch: existingNames.find((n) => n === candidateName) || null,
+    primaryMatch: matches[0]?.name || '',
+    matches,
+    suggestedNewName: suggestUniqueWorldbookName(candidateName, existingNames),
+  };
+}
+
+export async function importWorldbookDataSafe(targetName, rawText, parsedObj = null) {
+  const cleanName = String(targetName || '').replace(/\.json$/i, '').trim();
+  if (!cleanName) throw new Error('无效的世界书名称');
+  const parsed = parsedObj || JSON.parse(rawText);
+  const st = getST();
+
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.entries && typeof parsed.entries === 'object') {
+    if (typeof st?.saveWorldInfo === 'function') {
+      await st.saveWorldInfo(cleanName, parsed, true);
+      if (typeof st?.updateWorldInfoList === 'function') await st.updateWorldInfoList();
+      return cleanName;
+    }
+    if (hasTH('importRawWorldbook')) {
+      const jsonStr = typeof rawText === 'string' ? rawText : JSON.stringify(parsed);
+      await callTH('importRawWorldbook', `${cleanName}.json`, jsonStr);
+      return cleanName;
+    }
+  }
+
+  if (Array.isArray(parsed) && hasTH('createOrReplaceWorldbook')) {
+    await callTH('createOrReplaceWorldbook', cleanName, parsed, { render: 'debounced' });
+    return cleanName;
+  }
+
+  throw new Error('不支持的世界书文件格式（需要 SillyTavern 世界书 JSON 或条目数组）');
+}
+
 export function moveWorldbookEntriesBatchBeforeIndex(list, fromIndices, beforeIdx) {
   if (!Array.isArray(list) || !Array.isArray(fromIndices) || fromIndices.length === 0) return false;
   const idxSet = new Set(fromIndices.map(Number).filter((n) => !Number.isNaN(n) && n >= 0 && n < list.length));
