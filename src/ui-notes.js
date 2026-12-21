@@ -120,6 +120,12 @@ function matchScope(item, scope, meta) {
   return true;
 }
 
+function parseNoteTagsInput(raw) {
+  return Array.from(new Set(
+    String(raw || '').split(/[\n,，、\s]+/).map((s) => s.trim()).filter(Boolean).slice(0, 8),
+  ));
+}
+
 function getFilteredNotes(m, meta) {
   const scope = m.scope || (meta.chatId ? 'chat' : 'all');
   const folderFilter = m.folderFilter || 'all';
@@ -136,7 +142,10 @@ function getFilteredNotes(m, meta) {
       if (tagFilter !== 'all' && it.tag !== tagFilter) return false;
       if (!q) return true;
       return (it.content || '').toLowerCase().includes(q)
+        || (it.title || '').toLowerCase().includes(q)
+        || (it.note || '').toLowerCase().includes(q)
         || (it.tag || '').toLowerCase().includes(q)
+        || (it.tags || []).some((t) => String(t).toLowerCase().includes(q))
         || (it.charName || '').toLowerCase().includes(q);
     })
     .slice()
@@ -175,8 +184,9 @@ function exportNotesNotebook(items, format, titleLabel = '聊天笔记本') {
   if (format === 'txt') {
     const body = items.map((it, i) => {
       const fName = it.folderId ? (folderById.get(it.folderId) || '') : '';
-      const meta = [fName, it.tag, it.charName, formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
-      return `[${i + 1}] ${meta}\n${it.content || ''}`;
+      const head = it.title ? `[${i + 1}] ${it.title}` : `[${i + 1}]`;
+      const meta = [fName, it.tag, (it.tags || []).join('、'), it.charName, formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
+      return `${head}${meta ? `\n来源：${meta}` : ''}\n${it.content || ''}${it.note ? `\n\n备注：${it.note}` : ''}`;
     }).join('\n\n' + '-'.repeat(32) + '\n\n');
     downloadTextFile(`${titleLabel}（共 ${items.length} 条）\n导出时间：${dateStr}\n\n${body}\n`, `${safeBase}-${dateStr}.txt`);
     notify('success', `已导出 TXT 笔记本（${items.length} 条）`);
@@ -188,8 +198,9 @@ function exportNotesNotebook(items, format, titleLabel = '聊天笔记本') {
     '',
     ...items.map((it) => {
       const fName = it.folderId ? (folderById.get(it.folderId) || '') : '';
-      const tags = [fName ? `📁 ${fName}` : '', it.tag ? `\`${it.tag}\`` : '', it.charName || '', formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
-      return `### ${tags || '笔记'}\n\n${it.content || ''}`;
+      const extraTags = (it.tags || []).map((t) => `\`${t}\``).join(' ');
+      const tags = [fName ? `📁 ${fName}` : '', it.tag ? `\`${it.tag}\`` : '', extraTags, it.charName || '', formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
+      return `### ${it.title ? `${it.title}\n` : ''}${tags || '笔记'}\n\n${it.content || ''}${it.note ? `\n\n> **备注**：${it.note}` : ''}`;
     }),
   ].join('\n\n---\n\n');
   downloadTextFile(md, `${safeBase}-${dateStr}.md`, 'text/markdown;charset=utf-8');
@@ -209,11 +220,23 @@ function renderNotesModal(m, modalLayerEl) {
   const draftTag = m.draftTag || '';
   const catMgrOpen = !!m.catMgrOpen;
   const folderMgrOpen = !!m.folderMgrOpen;
+  const batchMode = !!m.batchMode;
+  const selectedSet = m.selectedIds instanceof Set ? m.selectedIds : (m.selectedIds = new Set());
 
   const scopedNotes = allNotes.filter((it) => matchScope(it, scope, meta));
   const unfiledCount = scopedNotes.filter((it) => !it.folderId || !folderById.has(it.folderId)).length;
   const filtered = getFilteredNotes(m, meta);
   m._lastVisibleIds = filtered.map((x) => x.id);
+
+  const batchBarHtml = batchMode ? `
+    <div class='td-char-batch-bar'>
+      <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+        <span class='td-mode-tag multi' data-role='note-batch-count'>已选 ${selectedSet.size}</span>
+        <button type='button' class='td-chip sm' data-action='note-batch-all'>全选可见 (${filtered.length})</button>
+        <button type='button' class='td-chip sm' data-action='note-batch-none'>清空</button>
+        <button type='button' class='td-btn xs danger' data-action='note-batch-del' style='margin-left:auto;' ${selectedSet.size === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
+      </div>
+    </div>` : '';
 
   const folderChipsHtml = `
     <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
@@ -291,25 +314,32 @@ function renderNotesModal(m, modalLayerEl) {
             </div>
           </div>`;
       }
+      const checked = batchMode && selectedSet.has(it.id);
       return `
-        <div class='td-mgr-row ${it.pinned ? 'is-active' : ''}'>
+        <div class='td-mgr-row ${it.pinned || checked ? 'is-active' : ''}'>
           <div class='td-mgr-row-head is-wrap-head'>
             <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;align-items:center;'>
+              ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='note-batch-check' data-id='${escapeHtml(it.id)}' ${checked ? 'checked' : ''} />` : ''}
               ${it.pinned ? "<span class='td-mode-tag ok'>置顶</span>" : ''}
               ${fName ? `<span class='td-src-badge'>📁 ${escapeHtml(fName)}</span>` : ''}
               ${it.tag ? `<span class='td-mode-tag multi'>${escapeHtml(it.tag)}</span>` : ''}
-              <span class='td-src-badge'>${escapeHtml(metaText)}</span>
+              ${(it.tags || []).map((t) => `<span class='td-src-badge'>${escapeHtml(t)}</span>`).join('')}
+              ${it.title ? `<span class='td-mgr-row-title is-wrap' style='flex:1 1 110px;'>${escapeHtml(it.title)}</span>` : ''}
             </div>
+            <span class='td-src-badge' style='flex-shrink:0;'>${escapeHtml(metaText)}</span>
           </div>
           <div class='td-jrn-note-body'>${escapeHtml(it.content)}</div>
-          <div class='td-mgr-row-actions'>
-            <button type='button' class='td-btn sm primary' data-action='note-open-detail' data-id='${escapeHtml(it.id)}'>${ICONS.eye} 预览</button>
-            <button type='button' class='td-btn sm' data-action='note-start-edit' data-id='${escapeHtml(it.id)}'>${ICONS.edit} 编辑</button>
-            <button type='button' class='td-btn sm icon-only' data-action='note-move-folder' data-id='${escapeHtml(it.id)}' title='移动到文件夹'>${ICONS.folderPlus}</button>
-            <button type='button' class='td-btn sm icon-only ${it.pinned ? 'primary' : ''}' data-action='note-pin' data-id='${escapeHtml(it.id)}' title='${it.pinned ? '取消置顶' : '置顶'}'>${ICONS.pin}</button>
-            <button type='button' class='td-btn sm icon-only' data-action='note-copy' data-id='${escapeHtml(it.id)}' title='复制笔记'>${ICONS.copy}</button>
-            <button type='button' class='td-btn sm icon-only danger' data-action='note-del' data-id='${escapeHtml(it.id)}' title='删除笔记'>${ICONS.trash}</button>
-          </div>
+          ${it.note ? `<div class='td-jrn-note-line'>备注：${escapeHtml(it.note)}</div>` : ''}
+          ${batchMode ? '' : `
+            <div class='td-mgr-row-actions'>
+              <button type='button' class='td-btn sm primary' data-action='note-open-detail' data-id='${escapeHtml(it.id)}'>${ICONS.eye} 预览</button>
+              <button type='button' class='td-btn sm' data-action='note-start-edit' data-id='${escapeHtml(it.id)}'>${ICONS.edit} 编辑</button>
+              <button type='button' class='td-btn sm icon-only' data-action='note-quick-edit' data-id='${escapeHtml(it.id)}' title='编辑标题、文件夹、分类、标签与备注'>${ICONS.sliders}</button>
+              <button type='button' class='td-btn sm icon-only' data-action='note-move-folder' data-id='${escapeHtml(it.id)}' title='移动到文件夹'>${ICONS.folderPlus}</button>
+              <button type='button' class='td-btn sm icon-only ${it.pinned ? 'primary' : ''}' data-action='note-pin' data-id='${escapeHtml(it.id)}' title='${it.pinned ? '取消置顶' : '置顶'}'>${ICONS.pin}</button>
+              <button type='button' class='td-btn sm icon-only' data-action='note-copy' data-id='${escapeHtml(it.id)}' title='复制笔记'>${ICONS.copy}</button>
+              <button type='button' class='td-btn sm icon-only danger' data-action='note-del' data-id='${escapeHtml(it.id)}' title='删除笔记'>${ICONS.trash}</button>
+            </div>`}
         </div>`;
     }).join('');
 
@@ -318,6 +348,8 @@ function renderNotesModal(m, modalLayerEl) {
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.note} 聊天笔记${meta.charName ? ` · ${escapeHtml(meta.charName)}` : ''} (${allNotes.length})</div>
         <div class='td-modal-head-actions'>
+          <button type='button' class='td-btn sm' data-action='open-favorites' title='跳转到收藏夹'>${ICONS.bookmark} 收藏</button>
+          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='note-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
           <button type='button' class='td-icon-btn' data-action='note-open-export' title='导出笔记本'>${ICONS.download}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='notes' title='功能说明'>${ICONS.help}</button>
           <button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
@@ -347,6 +379,7 @@ function renderNotesModal(m, modalLayerEl) {
           <button type='button' class='td-chip sm ${catMgrOpen ? 'active' : ''}' data-action='note-toggle-cat-mgr' style='margin-left:auto;'>${ICONS.sliders} 分类</button>
         </div>
         ${catMgrHtml}
+        ${batchBarHtml}
         <div class='td-picker-list td-scroll'>
           ${rowsHtml || "<div class='td-group-empty'>暂无笔记，在上方输入即可快速记录</div>"}
         </div>
@@ -389,6 +422,57 @@ export const notesUiModule = {
                 <button type='button' class='td-btn sm' data-action='note-exp-do' data-fmt='txt'>纯文本 (.txt)</button>
               </div>
             </div>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'noteQuickEdit') {
+      const note = noteStore.items.find((x) => x.id === sp.noteId);
+      if (!note) return false;
+      const folders = noteStore.folders;
+      const categories = noteStore.categories;
+      const catOpts = [
+        `<option value='' ${!note.tag ? 'selected' : ''}>未分类</option>`,
+        ...categories.map((t) => `<option value='${escapeHtml(t)}' ${note.tag === t ? 'selected' : ''}>${escapeHtml(t)}</option>`),
+      ].join('');
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.sliders} 编辑笔记信息</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:8px;'>
+            <div class='td-field'>
+              <label class='td-label'>标题（可选）</label>
+              <input class='td-input' id='td-note-qe-title' type='text' value='${escapeHtml(note.title || '')}' placeholder='输入笔记标题...' />
+            </div>
+            <div class='td-form-grid'>
+              <div class='td-field'>
+                <label class='td-label'>所属文件夹</label>
+                <select class='td-select' id='td-note-qe-folder' style='flex:none;width:100%;height:36px;'>
+                  <option value='' ${!note.folderId ? 'selected' : ''}>未归类</option>
+                  ${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${note.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
+                </select>
+              </div>
+              <div class='td-field'>
+                <label class='td-label'>分类</label>
+                <select class='td-select' id='td-note-qe-tag' style='flex:none;width:100%;height:36px;'>${catOpts}</select>
+              </div>
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>标签（空格或逗号分隔）</label>
+              <input class='td-input' id='td-note-qe-tags' type='text' value='${escapeHtml((note.tags || []).join(' '))}' placeholder='例如：线索 伏笔 重要' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>备注 / 批注</label>
+              <textarea class='td-textarea td-scroll' id='td-note-qe-note' style='min-height:66px;height:78px;font-family:inherit;font-size:13px;'>${escapeHtml(note.note || '')}</textarea>
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='note-qe-save'>${ICONS.save} 保存信息</button>
           </div>
         </div>`;
       uiCtx.syncOverlayBounds();
@@ -452,7 +536,7 @@ export const notesUiModule = {
       : `
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'>
-            <div class='td-modal-title'>${ICONS.note} 笔记预览${fName ? ` · ${escapeHtml(fName)}` : ''}</div>
+            <div class='td-modal-title'>${ICONS.note} ${escapeHtml(note.title || (fName ? `笔记预览 · ${fName}` : '笔记预览'))}</div>
             <div class='td-modal-head-actions'>
               <button type='button' class='td-icon-btn' data-action='note-detail-copy' title='复制笔记'>${ICONS.copy}</button>
               <button type='button' class='td-icon-btn' data-action='note-detail-fullscreen' title='内容全屏'>${ICONS.maximize}</button>
@@ -465,6 +549,7 @@ export const notesUiModule = {
                 ${note.pinned ? "<span class='td-meta-tag'>置顶</span>" : ''}
                 ${fName ? `<span class='td-meta-tag'>📁 ${escapeHtml(fName)}</span>` : "<span class='td-meta-tag'>未归类</span>"}
                 ${note.tag ? `<span class='td-meta-tag'>${escapeHtml(note.tag)}</span>` : ''}
+                ${(note.tags || []).map((t) => `<span class='td-meta-tag'>${escapeHtml(t)}</span>`).join('')}
                 ${note.charName ? `<span class='td-meta-tag'>${escapeHtml(note.charName)}</span>` : ''}
                 <span class='td-meta-tag'>${escapeHtml(formatTime(note.updatedAt || note.createdAt))}</span>
               </div>
@@ -475,6 +560,21 @@ export const notesUiModule = {
               </div>
             </div>
             <div class='td-jrn-note-detail-box td-scroll' style='font-size:${fontSize}px;'>${escapeHtml(note.content)}</div>
+            <details class='td-attr-diff-box' ${pc.editMetaOpen ? 'open' : ''}>
+              <summary class='td-attr-diff-head' data-action='note-detail-toggle-meta'><span>编辑标题、文件夹、分类、标签与备注</span></summary>
+              <div style='padding:8px 10px;display:flex;flex-direction:column;gap:7px;border-top:1px solid var(--td-border);'>
+                <div class='td-form-grid'>
+                  <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-note-det-title' type='text' value='${escapeHtml(note.title || '')}' style='height:32px;font-size:12.5px;' /></div>
+                  <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-note-det-folder' style='flex:none;width:100%;height:32px;font-size:12.5px;'><option value='' ${!note.folderId ? 'selected' : ''}>未归类</option>${noteStore.folders.map((f) => `<option value='${escapeHtml(f.id)}' ${note.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
+                </div>
+                <div class='td-form-grid'>
+                  <div class='td-field'><label class='td-label'>分类</label><select class='td-select' id='td-note-det-tag' style='flex:none;width:100%;height:32px;font-size:12.5px;'><option value='' ${!note.tag ? 'selected' : ''}>未分类</option>${noteStore.categories.map((t) => `<option value='${escapeHtml(t)}' ${note.tag === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></div>
+                  <div class='td-field'><label class='td-label'>标签（空格或逗号分隔）</label><input class='td-input' id='td-note-det-tags' type='text' value='${escapeHtml((note.tags || []).join(' '))}' style='height:32px;font-size:12.5px;' /></div>
+                </div>
+                <div class='td-field'><label class='td-label'>笔记备注 / 批注</label><textarea class='td-textarea td-scroll' id='td-note-det-note' style='min-height:54px;height:62px;font-size:12.5px;font-family:inherit;'>${escapeHtml(note.note || '')}</textarea></div>
+                <div style='display:flex;justify-content:flex-end;'><button type='button' class='td-btn sm primary' data-action='note-detail-save-meta'>${ICONS.save} 保存信息</button></div>
+              </div>
+            </details>
           </div>
           <div class='td-modal-foot' style='justify-content:space-between;'>
             <div class='td-jrn-nav-bar'>
@@ -519,6 +619,25 @@ export const notesUiModule = {
       }
     }
 
+    if (state.selectPopup?.type === 'noteQuickEdit' && action === 'note-qe-save') {
+      const note = noteStore.items.find((x) => x.id === state.selectPopup.noteId);
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (note && selectLayerEl) {
+        note.title = (selectLayerEl.querySelector('#td-note-qe-title')?.value || '').trim();
+        note.folderId = selectLayerEl.querySelector('#td-note-qe-folder')?.value || '';
+        note.tag = selectLayerEl.querySelector('#td-note-qe-tag')?.value || '';
+        note.tags = parseNoteTagsInput(selectLayerEl.querySelector('#td-note-qe-tags')?.value || '');
+        note.note = (selectLayerEl.querySelector('#td-note-qe-note')?.value || '').trim();
+        note.updatedAt = Date.now();
+        persistNotesToBackend();
+        notify('success', '已保存笔记信息');
+      }
+      state.selectPopup = null;
+      uiCtx.renderSelectPopup();
+      if (state.modal?.type === 'notes') uiCtx.renderModal();
+      return true;
+    }
+
     if (state.selectPopup?.type === 'noteMoveFolder' && action === 'note-move-pick') {
       const note = noteStore.items.find((x) => x.id === state.selectPopup.noteId);
       const nextFid = actionEl.getAttribute('data-folder-id') || '';
@@ -555,6 +674,27 @@ export const notesUiModule = {
         const navIds = Array.isArray(pc.navIds) ? pc.navIds : [];
         const nextIdx = navIds.indexOf(pc.noteId) + dir;
         if (nextIdx >= 0 && nextIdx < navIds.length) { pc.noteId = navIds[nextIdx]; uiCtx.renderPreviewModal(); }
+        return true;
+      }
+      if (action === 'note-detail-toggle-meta') {
+        pc.editMetaOpen = !pc.editMetaOpen;
+        return true;
+      }
+      if (action === 'note-detail-save-meta') {
+        const note = noteStore.items.find((x) => x.id === pc.noteId);
+        const pl = uiCtx.getPreviewLayer();
+        if (note && pl) {
+          note.title = (pl.querySelector('#td-note-det-title')?.value || '').trim();
+          note.folderId = pl.querySelector('#td-note-det-folder')?.value || '';
+          note.tag = pl.querySelector('#td-note-det-tag')?.value || '';
+          note.tags = parseNoteTagsInput(pl.querySelector('#td-note-det-tags')?.value || '');
+          note.note = (pl.querySelector('#td-note-det-note')?.value || '').trim();
+          note.updatedAt = Date.now();
+          persistNotesToBackend();
+          uiCtx.renderPreviewModal();
+          if (state.modal?.type === 'notes') uiCtx.renderModal();
+          notify('success', '已保存笔记信息');
+        }
         return true;
       }
       if (action === 'note-detail-copy') {
@@ -617,6 +757,58 @@ export const notesUiModule = {
           notify('info', `已删除文件夹「${folder.name}」`);
         },
       });
+      return true;
+    }
+    if (action === 'note-toggle-batch') {
+      m.batchMode = !m.batchMode;
+      if (!m.batchMode) m.selectedIds = new Set();
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'note-batch-check') {
+      const id = actionEl.getAttribute('data-id') || '';
+      if (!id) return true;
+      if (!(m.selectedIds instanceof Set)) m.selectedIds = new Set();
+      if (m.selectedIds.has(id)) m.selectedIds.delete(id);
+      else m.selectedIds.add(id);
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'note-batch-all') {
+      if (!(m.selectedIds instanceof Set)) m.selectedIds = new Set();
+      (m._lastVisibleIds || []).forEach((id) => m.selectedIds.add(id));
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'note-batch-none') {
+      m.selectedIds = new Set();
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'note-batch-del') {
+      const ids = Array.from(m.selectedIds instanceof Set ? m.selectedIds : []);
+      if (ids.length === 0) return true;
+      openConfirm({
+        title: `批量删除笔记 (${ids.length} 条)`,
+        message: `确定要永久删除选中的 ${ids.length} 条笔记吗？此操作不可撤销。`,
+        confirmText: '确认删除',
+        confirmClass: 'danger',
+        onConfirm: () => {
+          const delSet = new Set(ids);
+          noteStore.items = noteStore.items.filter((x) => !delSet.has(x.id));
+          if (m.editingId && delSet.has(m.editingId)) m.editingId = null;
+          m.selectedIds = new Set();
+          m.batchMode = false;
+          persistNotesToBackend();
+          uiCtx.renderModal();
+          notify('info', `已批量删除 ${ids.length} 条笔记`);
+        },
+      });
+      return true;
+    }
+    if (action === 'note-quick-edit') {
+      state.selectPopup = { type: 'noteQuickEdit', noteId: actionEl.getAttribute('data-id') || '' };
+      uiCtx.renderSelectPopup();
       return true;
     }
     if (action === 'note-move-folder') { state.selectPopup = { type: 'noteMoveFolder', noteId: actionEl.getAttribute('data-id') || '' }; uiCtx.renderSelectPopup(); return true; }

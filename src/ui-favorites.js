@@ -733,18 +733,76 @@ function applyTavernBeautifyForPreview(rawText, fav = null) {
   return { html, embeds: extracted.embeds, mvuData };
 }
 
+function parseMergedFavSegments(fav) {
+  if (!fav) return null;
+  if (Array.isArray(fav.segments) && fav.segments.length >= 2) {
+    return fav.segments;
+  }
+  const raw = String(fav.content || '');
+  const headerRe = /(?:^|\n)---\s*#(\d+)\s+([^\n]*?)\s*---\n/g;
+  const headers = [];
+  let m;
+  while ((m = headerRe.exec(raw)) !== null) {
+    headers.push({
+      start: m.index,
+      bodyStart: m.index + m[0].length,
+      floorId: Number(m[1]),
+      speaker: String(m[2] || '').trim(),
+    });
+  }
+  if (headers.length < 2) return null;
+  return headers.map((h, i) => {
+    const end = i + 1 < headers.length ? headers[i + 1].start : raw.length;
+    return {
+      floorId: Number.isNaN(h.floorId) ? null : h.floorId,
+      speaker: h.speaker,
+      role: 'assistant',
+      content: raw.slice(h.bodyStart, end).replace(/\n+$/, ''),
+      mvuSnapshot: null,
+      renderedCache: '',
+    };
+  });
+}
+
 function buildPreviewSrcdoc(rawText, fav = null) {
-  const { html, embeds, mvuData } = applyTavernBeautifyForPreview(rawText, fav);
   const highlights = getNormalizedHighlights(fav);
   const fontSize = getPreviewFontSize();
   let userName = fav?.userName || '';
   if (!userName) { try { userName = String(getST()?.name1 || '').trim(); } catch (e) {} }
-  const embedMeta = { userName, speaker: fav?.speaker || '', role: fav?.role || 'assistant', message: String(rawText || '') };
-  const safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights, embedMeta, fontSize);
   const theme = state.store?.settings?.theme || 'dark';
   const isLight = theme === 'light' || theme === 'parchment';
   const fg = isLight ? '#0f172a' : '#f1f5f9';
   const bg = theme === 'parchment' ? '#ede0c2' : (theme === 'light' ? '#f8fafc' : '#0b0d14');
+
+  const segments = parseMergedFavSegments(fav);
+  let safeBody = '';
+  if (segments && segments.length >= 2) {
+    safeBody = segments.map((seg, idx) => {
+      const segContent = String(seg.content || '');
+      const segFav = {
+        kind: 'message',
+        content: segContent,
+        role: seg.role === 'user' ? 'user' : 'assistant',
+        speaker: seg.speaker || '',
+        charName: fav?.charName || '',
+        charId: fav?.charId || '',
+        chatId: fav?.chatId || '',
+        floorId: typeof seg.floorId === 'number' ? seg.floorId : null,
+        mvuSnapshot: seg.mvuSnapshot || null,
+        renderedCache: seg.renderedCache || '',
+      };
+      const { html, embeds, mvuData } = applyTavernBeautifyForPreview(segContent, segFav);
+      const embedMeta = { userName, speaker: segFav.speaker, role: segFav.role, message: segContent };
+      const segSafe = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, segFav.floorId, highlights, embedMeta, fontSize);
+      const label = [typeof seg.floorId === 'number' ? `#${seg.floorId}` : `#${idx + 1}`, seg.speaker || ''].filter(Boolean).join(' · ');
+      return `<section class='td-fav-merge-seg'><header class='td-fav-merge-seg-head'>${escapeHtml(label)}</header><div class='td-fav-merge-seg-body'>${segSafe}</div></section>`;
+    }).join('');
+  } else {
+    const { html, embeds, mvuData } = applyTavernBeautifyForPreview(rawText, fav);
+    const embedMeta = { userName, speaker: fav?.speaker || '', role: fav?.role || 'assistant', message: String(rawText || '') };
+    safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights, embedMeta, fontSize);
+  }
+
   return `<!DOCTYPE html><html><head><meta charset='utf-8'><style>
 *{box-sizing:border-box;}
 html,body{margin:0;padding:10px 12px;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:${fontSize}px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
@@ -755,6 +813,10 @@ details{border:1px solid rgba(128,128,128,0.32);border-radius:8px;padding:6px 10
 summary{cursor:pointer;font-weight:700;}hr{border:none;border-top:1px solid rgba(128,128,128,0.3);margin:8px 0;}
 blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,0.55);opacity:0.9;}
 .td-fav-embed-frame{display:block;width:100%;min-height:360px;border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:8px 0;background:transparent;}
+.td-fav-merge-seg{border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:0 0 12px;overflow:hidden;}
+.td-fav-merge-seg:last-child{margin-bottom:0;}
+.td-fav-merge-seg-head{padding:5px 10px;font-size:0.86em;font-weight:700;background:rgba(99,102,241,0.14);border-bottom:1px solid rgba(128,128,128,0.22);opacity:0.92;}
+.td-fav-merge-seg-body{padding:10px 11px;}
 </style>${buildFavBridgeScript(highlights, fontSize)}</head><body>${safeBody}</body></html>`;
 }
 
@@ -770,14 +832,15 @@ function getAllChatMessagesSafe() {
   }
 }
 
-function addFavoriteItem({ kind, text, title = '', floorId = null, role = '', speaker = '', note = '', tags = [], folderId = '', meta = null }) {
+function addFavoriteItem({ kind, text, title = '', floorId = null, role = '', speaker = '', note = '', tags = [], folderId = '', meta = null, segments = null }) {
   const cleanText = String(text || '').trim();
   if (!cleanText) return null;
   const ctxMeta = meta || getCurrentChatMeta();
   const resolvedFloorId = (typeof floorId === 'number' && !Number.isNaN(floorId)) ? floorId : null;
   const isMsg = kind === 'message';
-  const mvuSnapshot = (isMsg && resolvedFloorId !== null) ? captureFloorMvuSnapshot(resolvedFloorId) : null;
-  const renderedCache = isMsg ? captureRenderedCache(cleanText, role, ctxMeta.charName || '', mvuSnapshot) : '';
+  const hasSegs = Array.isArray(segments) && segments.length >= 2;
+  const mvuSnapshot = (isMsg && !hasSegs && resolvedFloorId !== null) ? captureFloorMvuSnapshot(resolvedFloorId) : null;
+  const renderedCache = (isMsg && !hasSegs) ? captureRenderedCache(cleanText, role, ctxMeta.charName || '', mvuSnapshot) : '';
   let userName = '';
   try { userName = String(getST()?.name1 || '').trim(); } catch (e) {}
   const fav = {
@@ -786,6 +849,7 @@ function addFavoriteItem({ kind, text, title = '', floorId = null, role = '', sp
     title: String(title || '').trim(),
     content: cleanText,
     folderId: String(folderId || ''),
+    ...(hasSegs ? { segments } : {}),
     ...(mvuSnapshot ? { mvuSnapshot } : {}),
     ...(renderedCache ? { renderedCache } : {}),
     highlights: [],
@@ -1032,7 +1096,6 @@ function handleChatSelectionChange() {
       </div>
       <div class='td-sel-qb-row'>
         <button type='button' class='td-sel-qb-btn' data-sel-act='jumpFloor'>${ICONS.move} 楼层跳转</button>
-        <button type='button' class='td-sel-qb-btn' data-sel-act='scrollTop'>↑ 回顶</button>
         <button type='button' class='td-sel-qb-btn' data-sel-act='scrollBottom'>↓ 回底</button>
       </div>`;
     const stopEv = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
@@ -1132,12 +1195,6 @@ function handleChatSelectionChange() {
             jumpToChatFloor(target, '');
           },
         });
-      } else if (act === 'scrollTop') {
-        const scrollEl = getChatScrollContainerForQuickBar();
-        if (scrollEl) {
-          if (typeof scrollEl.scrollTo === 'function') scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
-          else scrollEl.scrollTop = 0;
-        }
       } else if (act === 'scrollBottom') {
         const scrollEl = getChatScrollContainerForQuickBar();
         if (scrollEl) {
@@ -1153,19 +1210,29 @@ function handleChatSelectionChange() {
   }
   if (selQuickBarEl) {
     const vp = uiCtx.getViewportRect();
-    if (isMobileSelectionViewport()) {
-      selQuickBarEl.classList.add('is-docked-bottom');
-      selQuickBarEl.style.left = `${Math.round(vp.x + vp.w / 2)}px`;
-      selQuickBarEl.style.top = `${Math.round(vp.y + vp.h - 92)}px`;
-    } else {
-      selQuickBarEl.classList.remove('is-docked-bottom');
-      const barW = 368;
-      const barH = 74;
-      selQuickBarEl.style.left = `${Math.max(vp.x + 8, Math.min(vp.x + vp.w - barW - 8, Math.round(rect.left + rect.width / 2 - barW / 2)))}px`;
-      const topAbove = rect.top - barH - 8;
-      selQuickBarEl.style.top = `${topAbove >= vp.y + 8 ? Math.round(topAbove) : Math.min(vp.y + vp.h - barH - 8, Math.round(rect.bottom + 8))}px`;
-    }
+    const isMob = isMobileSelectionViewport();
+    selQuickBarEl.classList.toggle('is-docked-bottom', isMob);
+    selQuickBarEl.style.left = '8px';
+    selQuickBarEl.style.top = '8px';
     selQuickBarEl.classList.add('is-open');
+
+    const measured = selQuickBarEl.getBoundingClientRect();
+    const realW = Math.min(measured.width || 300, vp.w - 16);
+    const realH = measured.height || 72;
+    const minX = vp.x + 8;
+    const maxX = Math.max(minX, vp.x + vp.w - realW - 8);
+    const minY = vp.y + 8;
+    const maxY = Math.max(minY, vp.y + vp.h - realH - 12);
+
+    if (isMob) {
+      selQuickBarEl.style.left = `${Math.max(minX, Math.min(maxX, Math.round(vp.x + (vp.w - realW) / 2)))}px`;
+      selQuickBarEl.style.top = `${maxY}px`;
+    } else {
+      const desiredX = Math.round(rect.left + rect.width / 2 - realW / 2);
+      selQuickBarEl.style.left = `${Math.max(minX, Math.min(maxX, desiredX))}px`;
+      const topAbove = Math.round(rect.top - realH - 8);
+      selQuickBarEl.style.top = `${topAbove >= minY ? topAbove : Math.max(minY, Math.min(maxY, Math.round(rect.bottom + 8)))}px`;
+    }
   }
 }
 
@@ -1308,11 +1375,23 @@ function renderFavoritesModal(m, modalLayerEl) {
   const folderFilter = m.folderFilter || 'all';
   const kindFilter = m.kindFilter || 'all';
   const folderMgrOpen = !!m.folderMgrOpen;
+  const batchMode = !!m.batchMode;
+  const selectedSet = m.selectedIds instanceof Set ? m.selectedIds : (m.selectedIds = new Set());
 
   const scoped = list.filter((it) => matchScope(it, scope, meta));
   const unfiledCount = scoped.filter((it) => !it.folderId || !folderById.has(it.folderId)).length;
   const filtered = getFilteredFavorites(m, meta, folders, list);
   m._lastVisibleIds = filtered.map((x) => x.id);
+
+  const batchBarHtml = batchMode ? `
+    <div class='td-char-batch-bar'>
+      <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+        <span class='td-mode-tag multi' data-role='fav-batch-count'>已选 ${selectedSet.size}</span>
+        <button type='button' class='td-chip sm' data-action='fav-batch-all'>全选可见 (${filtered.length})</button>
+        <button type='button' class='td-chip sm' data-action='fav-batch-none'>清空</button>
+        <button type='button' class='td-btn xs danger' data-action='fav-batch-del' style='margin-left:auto;' ${selectedSet.size === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
+      </div>
+    </div>` : '';
 
   const folderChipsHtml = `
     <div class='td-filter-bar td-folder-bar' style='gap:4px;'>
@@ -1354,10 +1433,12 @@ function renderFavoritesModal(m, modalLayerEl) {
       const titleText = it.title || (isMsg ? (it.speaker ? `${it.speaker} 的回复` : '消息回复') : '划线高亮');
       const metaTags = [it.charName || '', typeof it.floorId === 'number' ? `#${it.floorId}` : '', formatTime(it.createdAt)].filter(Boolean).join(' · ');
 
+      const checked = batchMode && selectedSet.has(it.id);
       return `
-        <div class='td-mgr-row ${it.pinned ? 'is-active' : ''}'>
+        <div class='td-mgr-row ${it.pinned || checked ? 'is-active' : ''}'>
           <div class='td-mgr-row-head is-wrap-head'>
-            <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;'>
+            <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;align-items:center;'>
+              ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='fav-batch-check' data-id='${escapeHtml(it.id)}' ${checked ? 'checked' : ''} />` : ''}
               <span class='td-mode-tag ${isMsg ? 'multi' : 'single'}'>${isMsg ? '回复' : '划线'}</span>
               ${fName ? `<span class='td-src-badge'>📁 ${escapeHtml(fName)}</span>` : ''}
               ${hasExtra ? "<span class='td-src-badge'>含附加块</span>" : ''}
@@ -1368,14 +1449,16 @@ function renderFavoritesModal(m, modalLayerEl) {
           </div>
           <div class='td-jrn-excerpt'>${escapeHtml(previewText.slice(0, 220))}${previewText.length > 220 ? '…' : ''}</div>
           ${it.note ? `<div class='td-jrn-note-line'>备注：${escapeHtml(it.note)}</div>` : ''}
-          <div class='td-mgr-row-actions'>
-            <button type='button' class='td-btn sm primary' data-action='fav-open-detail' data-id='${escapeHtml(it.id)}'>${ICONS.eye} 查看</button>
-            ${isSameChat ? `<button type='button' class='td-btn sm' data-action='fav-jump' data-floor='${it.floorId}' data-id='${escapeHtml(it.id)}'>定位</button>` : ''}
-            <button type='button' class='td-btn sm icon-only' data-action='fav-move-folder' data-id='${escapeHtml(it.id)}' title='移动到文件夹'>${ICONS.folderPlus}</button>
-            <button type='button' class='td-btn sm icon-only ${it.pinned ? 'primary' : ''}' data-action='fav-pin' data-id='${escapeHtml(it.id)}' title='${it.pinned ? '取消置顶' : '置顶'}'>${ICONS.pin}</button>
-            <button type='button' class='td-btn sm icon-only' data-action='fav-copy' data-id='${escapeHtml(it.id)}' title='复制原文'>${ICONS.copy}</button>
-            <button type='button' class='td-btn sm icon-only danger' data-action='fav-del' data-id='${escapeHtml(it.id)}' title='删除收藏'>${ICONS.trash}</button>
-          </div>
+          ${batchMode ? '' : `
+            <div class='td-mgr-row-actions'>
+              <button type='button' class='td-btn sm primary' data-action='fav-open-detail' data-id='${escapeHtml(it.id)}'>${ICONS.eye} 查看</button>
+              ${isSameChat ? `<button type='button' class='td-btn sm' data-action='fav-jump' data-floor='${it.floorId}' data-id='${escapeHtml(it.id)}'>定位</button>` : ''}
+              <button type='button' class='td-btn sm icon-only' data-action='fav-quick-edit' data-id='${escapeHtml(it.id)}' title='编辑标题、文件夹、标签与备注'>${ICONS.edit}</button>
+              <button type='button' class='td-btn sm icon-only' data-action='fav-move-folder' data-id='${escapeHtml(it.id)}' title='移动到文件夹'>${ICONS.folderPlus}</button>
+              <button type='button' class='td-btn sm icon-only ${it.pinned ? 'primary' : ''}' data-action='fav-pin' data-id='${escapeHtml(it.id)}' title='${it.pinned ? '取消置顶' : '置顶'}'>${ICONS.pin}</button>
+              <button type='button' class='td-btn sm icon-only' data-action='fav-copy' data-id='${escapeHtml(it.id)}' title='复制原文'>${ICONS.copy}</button>
+              <button type='button' class='td-btn sm icon-only danger' data-action='fav-del' data-id='${escapeHtml(it.id)}' title='删除收藏'>${ICONS.trash}</button>
+            </div>`}
         </div>`;
     }).join('');
 
@@ -1384,6 +1467,8 @@ function renderFavoritesModal(m, modalLayerEl) {
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.bookmark} 收藏夹 (${list.length})</div>
         <div class='td-modal-head-actions'>
+          <button type='button' class='td-btn sm' data-action='open-notes' title='跳转到聊天笔记'>${ICONS.note} 笔记</button>
+          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
           <button type='button' class='td-icon-btn' data-action='fav-open-export' title='导出故事档案'>${ICONS.download}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='favorites' title='功能说明'>${ICONS.help}</button>
           <button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
@@ -1410,6 +1495,7 @@ function renderFavoritesModal(m, modalLayerEl) {
           <button type='button' class='td-chip sm ${kindFilter === 'highlight' ? 'active' : ''}' data-action='fav-set-kind' data-kind='highlight'>划线</button>
           <button type='button' class='td-chip sm ${kindFilter === 'message' ? 'active' : ''}' data-action='fav-set-kind' data-kind='message'>回复</button>
         </div>
+        ${batchBarHtml}
         <div class='td-picker-list td-scroll'>
           ${rowsHtml || `<div class='td-group-empty'>${meta.inChat ? '暂无收藏。选中聊天文本可一键划线收藏，或点击上方收藏楼层回复' : '暂无收藏记录'}</div>`}
         </div>
@@ -1486,6 +1572,46 @@ export const favoritesUiModule = {
           <div class='td-modal-foot'>
             <button type='button' class='td-btn ${isSelected ? 'warn' : ''}' style='margin-right:auto;' data-action='fav-pick-preview-toggle' data-floor='${msg.message_id}'>${isSelected ? '取消勾选此楼层' : '勾选此楼层'}</button>
             <button type='button' class='td-btn primary' data-action='close-select-popup'>关闭</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'favQuickEdit') {
+      const fav = favStore.items.find((x) => x.id === sp.favId);
+      if (!fav) return false;
+      const folders = favStore.folders;
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.edit} 编辑收藏信息</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:8px;'>
+            <div class='td-field'>
+              <label class='td-label'>标题（可选）</label>
+              <input class='td-input' id='td-fav-qe-title' type='text' value='${escapeHtml(fav.title || '')}' placeholder='输入收藏标题...' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>所属文件夹</label>
+              <select class='td-select' id='td-fav-qe-folder' style='flex:none;width:100%;height:36px;'>
+                <option value='' ${!fav.folderId ? 'selected' : ''}>未归类</option>
+                ${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${fav.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>标签（空格或逗号分隔）</label>
+              <input class='td-input' id='td-fav-qe-tags' type='text' value='${escapeHtml((fav.tags || []).join(' '))}' placeholder='例如：名场面 高甜' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>收藏备注 / 批注</label>
+              <textarea class='td-textarea td-scroll' id='td-fav-qe-note' style='min-height:70px;height:82px;font-family:inherit;font-size:13px;'>${escapeHtml(fav.note || '')}</textarea>
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='fav-qe-save'>${ICONS.save} 保存信息</button>
           </div>
         </div>`;
       uiCtx.syncOverlayBounds();
@@ -1753,6 +1879,23 @@ export const favoritesUiModule = {
       }
     }
 
+    if (state.selectPopup?.type === 'favQuickEdit' && action === 'fav-qe-save') {
+      const fav = favStore.items.find((x) => x.id === state.selectPopup.favId);
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (fav && selectLayerEl) {
+        fav.title = (selectLayerEl.querySelector('#td-fav-qe-title')?.value || '').trim();
+        fav.folderId = selectLayerEl.querySelector('#td-fav-qe-folder')?.value || '';
+        fav.tags = parseTagsInput(selectLayerEl.querySelector('#td-fav-qe-tags')?.value || '');
+        fav.note = (selectLayerEl.querySelector('#td-fav-qe-note')?.value || '').trim();
+        persistFavoritesToBackend();
+        notify('success', '已保存收藏信息');
+      }
+      state.selectPopup = null;
+      uiCtx.renderSelectPopup();
+      if (state.modal?.type === 'favorites') uiCtx.renderModal();
+      return true;
+    }
+
     if (state.selectPopup?.type === 'favMoveFolder' && action === 'fav-move-pick') {
       const fav = favStore.items.find((x) => x.id === state.selectPopup.favId);
       const nextFid = actionEl.getAttribute('data-folder-id') || '';
@@ -1834,6 +1977,57 @@ export const favoritesUiModule = {
             notify('info', `已删除文件夹「${folder.name}」`);
           },
         });
+        return true;
+      }
+      if (action === 'fav-toggle-batch') {
+        m.batchMode = !m.batchMode;
+        if (!m.batchMode) m.selectedIds = new Set();
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'fav-batch-check') {
+        const id = actionEl.getAttribute('data-id') || '';
+        if (!id) return true;
+        if (!(m.selectedIds instanceof Set)) m.selectedIds = new Set();
+        if (m.selectedIds.has(id)) m.selectedIds.delete(id);
+        else m.selectedIds.add(id);
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'fav-batch-all') {
+        if (!(m.selectedIds instanceof Set)) m.selectedIds = new Set();
+        (m._lastVisibleIds || []).forEach((id) => m.selectedIds.add(id));
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'fav-batch-none') {
+        m.selectedIds = new Set();
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'fav-batch-del') {
+        const ids = Array.from(m.selectedIds instanceof Set ? m.selectedIds : []);
+        if (ids.length === 0) return true;
+        openConfirm({
+          title: `批量删除收藏 (${ids.length} 条)`,
+          message: `确定要永久删除选中的 ${ids.length} 条收藏吗？此操作不可撤销。`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const delSet = new Set(ids);
+            favStore.items = favStore.items.filter((x) => !delSet.has(x.id));
+            m.selectedIds = new Set();
+            m.batchMode = false;
+            persistFavoritesToBackend();
+            uiCtx.renderModal();
+            notify('info', `已批量删除 ${ids.length} 条收藏`);
+          },
+        });
+        return true;
+      }
+      if (action === 'fav-quick-edit') {
+        state.selectPopup = { type: 'favQuickEdit', favId: actionEl.getAttribute('data-id') || '' };
+        uiCtx.renderSelectPopup();
         return true;
       }
       if (action === 'fav-move-folder') { state.selectPopup = { type: 'favMoveFolder', favId: actionEl.getAttribute('data-id') || '' }; uiCtx.renderSelectPopup(); return true; }
@@ -2064,7 +2258,29 @@ export const favoritesUiModule = {
         if (!chosen.length) return true;
         const folderId = getActiveFolderId(state.modal);
         if (mode === 'merge' && chosen.length >= 2) {
-          addFavoriteItem({ kind: 'message', folderId, title: `#${chosen[0].message_id}–#${chosen[chosen.length - 1].message_id} 合集 (${chosen.length}条)`, text: chosen.map((msg) => `--- #${msg.message_id} ${msg.name || (msg.role === 'user' ? '用户' : 'AI')} ---\n${msg.message}`).join('\n\n'), floorId: chosen[0].message_id, role: 'mixed', speaker: `${chosen.length}条回复` });
+          const curMeta = getCurrentChatMeta();
+          const segments = chosen.map((msg) => {
+            const mvuSnap = captureFloorMvuSnapshot(msg.message_id);
+            return {
+              floorId: msg.message_id,
+              role: msg.role || 'assistant',
+              speaker: msg.name || '',
+              content: msg.message || '',
+              ...(mvuSnap ? { mvuSnapshot: mvuSnap } : {}),
+              renderedCache: captureRenderedCache(msg.message || '', msg.role, curMeta.charName || '', mvuSnap),
+            };
+          });
+          addFavoriteItem({
+            kind: 'message',
+            folderId,
+            title: `#${chosen[0].message_id}–#${chosen[chosen.length - 1].message_id} 合集 (${chosen.length}条)`,
+            text: chosen.map((msg) => `--- #${msg.message_id} ${msg.name || (msg.role === 'user' ? '用户' : 'AI')} ---\n${msg.message}`).join('\n\n'),
+            floorId: chosen[0].message_id,
+            role: 'mixed',
+            speaker: `${chosen.length}条回复`,
+            meta: curMeta,
+            segments,
+          });
           notify('success', `已将 ${chosen.length} 条回复合并收藏`);
         } else {
           chosen.slice().reverse().forEach((msg) => {

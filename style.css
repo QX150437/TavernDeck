@@ -1726,11 +1726,13 @@
   background: var(--td-bg); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--td-border-strong); box-shadow: var(--td-shadow);
   pointer-events: auto; user-select: none;
-  max-width: calc(100vw - 16px);
+  width: max-content; max-width: calc(100vw - 16px);
+  box-sizing: border-box;
 }
 .td-sel-quickbar.is-open { display: inline-flex; }
 .td-sel-qb-row {
-  display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: nowrap;
+  display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap;
+  max-width: 100%;
 }
 .td-sel-qb-btn {
   display: inline-flex; align-items: center; gap: 4px;
@@ -1749,15 +1751,15 @@
 }
 .td-sel-qb-close:hover { background: var(--td-surface-hover); color: var(--td-text); }
 .td-sel-quickbar.is-docked-bottom {
-  transform: translateX(-50%);
-  max-width: calc(100vw - 16px);
-  padding: 5px 6px;
-  gap: 4px;
+  width: calc(100vw - 16px);
+  max-width: 420px;
+  padding: 6px;
+  gap: 5px;
 }
 .td-sel-quickbar.is-docked-bottom .td-sel-qb-btn {
-  height: 32px;
-  padding: 0 9px;
-  font-size: 12px;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 11.5px;
 }
 .td-sel-quickbar.is-docked-bottom .td-sel-qb-close {
   width: 26px;
