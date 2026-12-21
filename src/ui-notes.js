@@ -120,12 +120,6 @@ function matchScope(item, scope, meta) {
   return true;
 }
 
-function parseNoteTagsInput(raw) {
-  return Array.from(new Set(
-    String(raw || '').split(/[\n,，、\s]+/).map((s) => s.trim()).filter(Boolean).slice(0, 8),
-  ));
-}
-
 function getFilteredNotes(m, meta) {
   const scope = m.scope || (meta.chatId ? 'chat' : 'all');
   const folderFilter = m.folderFilter || 'all';
@@ -145,7 +139,6 @@ function getFilteredNotes(m, meta) {
         || (it.title || '').toLowerCase().includes(q)
         || (it.note || '').toLowerCase().includes(q)
         || (it.tag || '').toLowerCase().includes(q)
-        || (it.tags || []).some((t) => String(t).toLowerCase().includes(q))
         || (it.charName || '').toLowerCase().includes(q);
     })
     .slice()
@@ -185,7 +178,7 @@ function exportNotesNotebook(items, format, titleLabel = '聊天笔记本') {
     const body = items.map((it, i) => {
       const fName = it.folderId ? (folderById.get(it.folderId) || '') : '';
       const head = it.title ? `[${i + 1}] ${it.title}` : `[${i + 1}]`;
-      const meta = [fName, it.tag, (it.tags || []).join('、'), it.charName, formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
+      const meta = [fName, it.tag, it.charName, formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
       return `${head}${meta ? `\n来源：${meta}` : ''}\n${it.content || ''}${it.note ? `\n\n备注：${it.note}` : ''}`;
     }).join('\n\n' + '-'.repeat(32) + '\n\n');
     downloadTextFile(`${titleLabel}（共 ${items.length} 条）\n导出时间：${dateStr}\n\n${body}\n`, `${safeBase}-${dateStr}.txt`);
@@ -198,8 +191,7 @@ function exportNotesNotebook(items, format, titleLabel = '聊天笔记本') {
     '',
     ...items.map((it) => {
       const fName = it.folderId ? (folderById.get(it.folderId) || '') : '';
-      const extraTags = (it.tags || []).map((t) => `\`${t}\``).join(' ');
-      const tags = [fName ? `📁 ${fName}` : '', it.tag ? `\`${it.tag}\`` : '', extraTags, it.charName || '', formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
+      const tags = [fName ? `📁 ${fName}` : '', it.tag ? `\`${it.tag}\`` : '', it.charName || '', formatTime(it.updatedAt || it.createdAt)].filter(Boolean).join(' · ');
       return `### ${it.title ? `${it.title}\n` : ''}${tags || '笔记'}\n\n${it.content || ''}${it.note ? `\n\n> **备注**：${it.note}` : ''}`;
     }),
   ].join('\n\n---\n\n');
@@ -323,7 +315,6 @@ function renderNotesModal(m, modalLayerEl) {
               ${it.pinned ? "<span class='td-mode-tag ok'>置顶</span>" : ''}
               ${fName ? `<span class='td-src-badge'>📁 ${escapeHtml(fName)}</span>` : ''}
               ${it.tag ? `<span class='td-mode-tag multi'>${escapeHtml(it.tag)}</span>` : ''}
-              ${(it.tags || []).map((t) => `<span class='td-src-badge'>${escapeHtml(t)}</span>`).join('')}
               ${it.title ? `<span class='td-mgr-row-title is-wrap' style='flex:1 1 110px;'>${escapeHtml(it.title)}</span>` : ''}
             </div>
             <span class='td-src-badge' style='flex-shrink:0;'>${escapeHtml(metaText)}</span>
@@ -334,7 +325,7 @@ function renderNotesModal(m, modalLayerEl) {
             <div class='td-mgr-row-actions'>
               <button type='button' class='td-btn sm primary' data-action='note-open-detail' data-id='${escapeHtml(it.id)}'>${ICONS.eye} 预览</button>
               <button type='button' class='td-btn sm' data-action='note-start-edit' data-id='${escapeHtml(it.id)}'>${ICONS.edit} 编辑</button>
-              <button type='button' class='td-btn sm icon-only' data-action='note-quick-edit' data-id='${escapeHtml(it.id)}' title='编辑标题、文件夹、分类、标签与备注'>${ICONS.sliders}</button>
+              <button type='button' class='td-btn sm icon-only' data-action='note-quick-edit' data-id='${escapeHtml(it.id)}' title='编辑标题、文件夹、分类与备注'>${ICONS.sliders}</button>
               <button type='button' class='td-btn sm icon-only' data-action='note-move-folder' data-id='${escapeHtml(it.id)}' title='移动到文件夹'>${ICONS.folderPlus}</button>
               <button type='button' class='td-btn sm icon-only ${it.pinned ? 'primary' : ''}' data-action='note-pin' data-id='${escapeHtml(it.id)}' title='${it.pinned ? '取消置顶' : '置顶'}'>${ICONS.pin}</button>
               <button type='button' class='td-btn sm icon-only' data-action='note-copy' data-id='${escapeHtml(it.id)}' title='复制笔记'>${ICONS.copy}</button>
@@ -366,7 +357,7 @@ function renderNotesModal(m, modalLayerEl) {
           <div class='td-filter-bar' style='gap:4px;'>${draftTagChips}</div>
         </div>
         <div class='td-search-input-wrap'>
-          <input class='td-input' id='td-note-search' type='text' placeholder='搜索笔记内容或标签...' value='${escapeHtml(m.query || '')}' style='height:30px;font-size:12.5px;border-radius:8px;padding:0 ${m.query ? '26px' : '10px'} 0 10px;' />
+          <input class='td-input' id='td-note-search' type='text' placeholder='搜索笔记内容、标题、备注或分类...' value='${escapeHtml(m.query || '')}' style='height:30px;font-size:12.5px;border-radius:8px;padding:0 ${m.query ? '26px' : '10px'} 0 10px;' />
           ${m.query ? `<button type='button' class='td-search-clear' data-action='note-clear-search' title='清空'>${ICONS.close}</button>` : ''}
         </div>
         <div class='td-filter-bar' style='gap:4px;'>
@@ -374,7 +365,7 @@ function renderNotesModal(m, modalLayerEl) {
           <button type='button' class='td-chip sm ${scope === 'char' ? 'active' : ''}' data-action='note-set-scope' data-scope='char'>当前角色</button>
           <button type='button' class='td-chip sm ${scope === 'all' ? 'active' : ''}' data-action='note-set-scope' data-scope='all'>全部</button>
           <span style='opacity:0.35;'>|</span>
-          <button type='button' class='td-chip sm ${tagFilter === 'all' ? 'active' : ''}' data-action='note-set-tag-filter' data-tag='all'>全部标签</button>
+          <button type='button' class='td-chip sm ${tagFilter === 'all' ? 'active' : ''}' data-action='note-set-tag-filter' data-tag='all'>全部分类</button>
           ${filterTagChips}
           <button type='button' class='td-chip sm ${catMgrOpen ? 'active' : ''}' data-action='note-toggle-cat-mgr' style='margin-left:auto;'>${ICONS.sliders} 分类</button>
         </div>
@@ -462,10 +453,6 @@ export const notesUiModule = {
               </div>
             </div>
             <div class='td-field'>
-              <label class='td-label'>标签（空格或逗号分隔）</label>
-              <input class='td-input' id='td-note-qe-tags' type='text' value='${escapeHtml((note.tags || []).join(' '))}' placeholder='例如：线索 伏笔 重要' />
-            </div>
-            <div class='td-field'>
               <label class='td-label'>备注 / 批注</label>
               <textarea class='td-textarea td-scroll' id='td-note-qe-note' style='min-height:66px;height:78px;font-family:inherit;font-size:13px;'>${escapeHtml(note.note || '')}</textarea>
             </div>
@@ -549,7 +536,6 @@ export const notesUiModule = {
                 ${note.pinned ? "<span class='td-meta-tag'>置顶</span>" : ''}
                 ${fName ? `<span class='td-meta-tag'>📁 ${escapeHtml(fName)}</span>` : "<span class='td-meta-tag'>未归类</span>"}
                 ${note.tag ? `<span class='td-meta-tag'>${escapeHtml(note.tag)}</span>` : ''}
-                ${(note.tags || []).map((t) => `<span class='td-meta-tag'>${escapeHtml(t)}</span>`).join('')}
                 ${note.charName ? `<span class='td-meta-tag'>${escapeHtml(note.charName)}</span>` : ''}
                 <span class='td-meta-tag'>${escapeHtml(formatTime(note.updatedAt || note.createdAt))}</span>
               </div>
@@ -561,16 +547,13 @@ export const notesUiModule = {
             </div>
             <div class='td-jrn-note-detail-box td-scroll' style='font-size:${fontSize}px;'>${escapeHtml(note.content)}</div>
             <details class='td-attr-diff-box' ${pc.editMetaOpen ? 'open' : ''}>
-              <summary class='td-attr-diff-head' data-action='note-detail-toggle-meta'><span>编辑标题、文件夹、分类、标签与备注</span></summary>
+              <summary class='td-attr-diff-head' data-action='note-detail-toggle-meta'><span>编辑标题、文件夹、分类与备注</span></summary>
               <div style='padding:8px 10px;display:flex;flex-direction:column;gap:7px;border-top:1px solid var(--td-border);'>
                 <div class='td-form-grid'>
                   <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-note-det-title' type='text' value='${escapeHtml(note.title || '')}' style='height:32px;font-size:12.5px;' /></div>
                   <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-note-det-folder' style='flex:none;width:100%;height:32px;font-size:12.5px;'><option value='' ${!note.folderId ? 'selected' : ''}>未归类</option>${noteStore.folders.map((f) => `<option value='${escapeHtml(f.id)}' ${note.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
                 </div>
-                <div class='td-form-grid'>
-                  <div class='td-field'><label class='td-label'>分类</label><select class='td-select' id='td-note-det-tag' style='flex:none;width:100%;height:32px;font-size:12.5px;'><option value='' ${!note.tag ? 'selected' : ''}>未分类</option>${noteStore.categories.map((t) => `<option value='${escapeHtml(t)}' ${note.tag === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></div>
-                  <div class='td-field'><label class='td-label'>标签（空格或逗号分隔）</label><input class='td-input' id='td-note-det-tags' type='text' value='${escapeHtml((note.tags || []).join(' '))}' style='height:32px;font-size:12.5px;' /></div>
-                </div>
+                <div class='td-field'><label class='td-label'>分类</label><select class='td-select' id='td-note-det-tag' style='flex:none;width:100%;height:32px;font-size:12.5px;'><option value='' ${!note.tag ? 'selected' : ''}>未分类</option>${noteStore.categories.map((t) => `<option value='${escapeHtml(t)}' ${note.tag === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></div>
                 <div class='td-field'><label class='td-label'>笔记备注 / 批注</label><textarea class='td-textarea td-scroll' id='td-note-det-note' style='min-height:54px;height:62px;font-size:12.5px;font-family:inherit;'>${escapeHtml(note.note || '')}</textarea></div>
                 <div style='display:flex;justify-content:flex-end;'><button type='button' class='td-btn sm primary' data-action='note-detail-save-meta'>${ICONS.save} 保存信息</button></div>
               </div>
@@ -626,7 +609,6 @@ export const notesUiModule = {
         note.title = (selectLayerEl.querySelector('#td-note-qe-title')?.value || '').trim();
         note.folderId = selectLayerEl.querySelector('#td-note-qe-folder')?.value || '';
         note.tag = selectLayerEl.querySelector('#td-note-qe-tag')?.value || '';
-        note.tags = parseNoteTagsInput(selectLayerEl.querySelector('#td-note-qe-tags')?.value || '');
         note.note = (selectLayerEl.querySelector('#td-note-qe-note')?.value || '').trim();
         note.updatedAt = Date.now();
         persistNotesToBackend();
@@ -687,7 +669,6 @@ export const notesUiModule = {
           note.title = (pl.querySelector('#td-note-det-title')?.value || '').trim();
           note.folderId = pl.querySelector('#td-note-det-folder')?.value || '';
           note.tag = pl.querySelector('#td-note-det-tag')?.value || '';
-          note.tags = parseNoteTagsInput(pl.querySelector('#td-note-det-tags')?.value || '');
           note.note = (pl.querySelector('#td-note-det-note')?.value || '').trim();
           note.updatedAt = Date.now();
           persistNotesToBackend();

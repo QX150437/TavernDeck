@@ -458,7 +458,7 @@ function renderCharDetailPreview(pc, previewLayerEl) {
       </div>
 
       <div class='td-field'>
-        <label class='td-label'>绑定附加知识书（可多选 · ${(d.additionalWorldbooks || []).length}）</label>
+        <label class='td-label'>绑定附加世界书（可多选 · ${(d.additionalWorldbooks || []).length}）</label>
         <div class='td-cd-tags-box'>
           ${(d.additionalWorldbooks || []).length > 0
             ? `<div class='td-cd-tags-list'>${(d.additionalWorldbooks || []).map((b) => (
@@ -467,10 +467,10 @@ function renderCharDetailPreview(pc, previewLayerEl) {
                    <button type='button' class='td-note-cat-op del' data-action='char-det-del-add-wb' data-book='${escapeHtml(b)}' title='移除'>×</button>
                  </span>`
               )).join('')}</div>`
-            : `<div style='font-size:11.5px;color:var(--td-text-dim);'>暂未绑定附加知识书</div>`}
+            : `<div style='font-size:11.5px;color:var(--td-text-dim);'>暂未绑定附加世界书</div>`}
           <div class='td-cd-wb-row'>
             <select class='td-select' id='td-cd-add-wb-sel'>
-              <option value=''>（选择要添加的附加知识书）</option>
+              <option value=''>（选择要添加的附加世界书）</option>
               ${books.filter((b) => b !== d.worldbook && !(d.additionalWorldbooks || []).includes(b)).map((b) => `<option value='${escapeHtml(b)}'>${escapeHtml(b)}</option>`).join('')}
             </select>
             <button type='button' class='td-btn sm primary' data-action='char-det-add-add-wb'>${ICONS.plus} 添加</button>
@@ -479,16 +479,16 @@ function renderCharDetailPreview(pc, previewLayerEl) {
       </div>
 
       <div class='td-field'>
-        <label class='td-label'>绑定聊天知识书（仅当前聊天）</label>
+        <label class='td-label'>绑定聊天世界书（仅当前聊天）</label>
         ${pc.isCurrentInChat
           ? `<div class='td-cd-wb-row'>
                <select class='td-select' id='td-cd-chat-wb'>
-                 <option value=''>（不绑定聊天知识书）</option>
+                 <option value=''>（不绑定聊天世界书）</option>
                  ${books.map((b) => `<option value='${escapeHtml(b)}' ${b === (d.chatWorldbook || '') ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('')}
                </select>
-               ${d.chatWorldbook ? `<button type='button' class='td-btn sm' data-action='char-open-worldbook' data-book='${escapeHtml(d.chatWorldbook)}' data-from-detail='1' title='跳转到聊天知识书条目管理'>${ICONS.list} 管理</button>` : ''}
+               ${d.chatWorldbook ? `<button type='button' class='td-btn sm' data-action='char-open-worldbook' data-book='${escapeHtml(d.chatWorldbook)}' data-from-detail='1' title='跳转到聊天世界书条目管理'>${ICONS.list} 管理</button>` : ''}
              </div>`
-          : `<div style='font-size:11.5px;color:var(--td-text-dim);padding:6px 9px;border-radius:9px;border:1px dashed var(--td-border-strong);background:var(--td-surface);'>仅在打开该角色卡并进入有效聊天后，可在此绑定聊天知识书。</div>`}
+          : `<div style='font-size:11.5px;color:var(--td-text-dim);padding:6px 9px;border-radius:9px;border:1px dashed var(--td-border-strong);background:var(--td-surface);'>仅在打开该角色卡并进入有效聊天后，可在此绑定聊天世界书。</div>`}
       </div>
 
       <div class='td-field'>
@@ -799,17 +799,17 @@ export const charactersUiModule = {
               <select class='td-select' id='td-wbb-primary' style='flex:none;width:100%;height:36px;'>${priOpts}</select>
             </div>
             <div class='td-field' style='flex:1;min-height:140px;display:flex;flex-direction:column;gap:5px;'>
-              <label class='td-label'>2. 附加知识书（已选 ${addList.length}）</label>
+              <label class='td-label'>2. 附加世界书（已选 ${addList.length}）</label>
               <div class='td-picker-list td-scroll' style='max-height:240px;border:1px solid var(--td-border);border-radius:10px;padding:5px;'>${addChecks}</div>
             </div>
             <div class='td-field'>
-              <label class='td-label'>3. 聊天知识书（仅当前聊天）</label>
+              <label class='td-label'>3. 聊天世界书（仅当前聊天）</label>
               ${sp.isCurrentInChat
                 ? `<select class='td-select' id='td-wbb-chat' style='flex:none;width:100%;height:36px;'>
-                     <option value=''>（不绑定聊天知识书）</option>
+                     <option value=''>（不绑定聊天世界书）</option>
                      ${books.map((b) => `<option value='${escapeHtml(b)}' ${b === (sp.chatWb || '') ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('')}
                    </select>`
-                : `<div style='font-size:11.5px;color:var(--td-text-dim);padding:6px 9px;border-radius:9px;border:1px dashed var(--td-border-strong);background:var(--td-surface);'>切换并打开该角色卡的聊天后，可在此绑定聊天知识书。</div>`}
+                : `<div style='font-size:11.5px;color:var(--td-text-dim);padding:6px 9px;border-radius:9px;border:1px dashed var(--td-border-strong);background:var(--td-surface);'>切换并打开该角色卡的聊天后，可在此绑定聊天世界书。</div>`}
             </div>
           </div>
           <div class='td-modal-foot'>
