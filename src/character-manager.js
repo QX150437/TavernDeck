@@ -649,20 +649,41 @@ export async function rebindCharWorldbooksSafe(avatar, { primary = null, additio
       .map((n) => String(n || '').trim())
       .filter((n) => n && n !== cleanPrimary),
   ));
-  if (hasTH('rebindCharWorldbooks')) {
-    await callTH('rebindCharWorldbooks', avatar, { primary: cleanPrimary, additional: cleanAdd });
-    return { primary: cleanPrimary || '', additional: cleanAdd };
+  const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
+  const isCurrent = avatar === 'current' || (!!curAvatar && avatar === curAvatar);
+
+  if (isCurrent && hasTH('rebindCharWorldbooks')) {
+    await callTH('rebindCharWorldbooks', 'current', { primary: cleanPrimary, additional: cleanAdd });
+    return { primary: cleanPrimary || '', additional: cleanAdd, isCurrent: true, additionalWarning: '' };
   }
+
   if (hasTH('updateCharacterWith')) {
     await callTH('updateCharacterWith', avatar, (ch) => {
       ch.worldbook = cleanPrimary;
-      ch.extensions = ch.extensions || {};
-      ch.extensions.extra_worlds = cleanAdd;
       return ch;
     });
-    return { primary: cleanPrimary || '', additional: cleanAdd };
+    return {
+      primary: cleanPrimary || '',
+      additional: cleanAdd,
+      isCurrent,
+      additionalWarning: !isCurrent
+        ? '已保存主世界书；非当前角色卡暂不支持通过酒馆助手直接更新附加世界书，请切换至该角色后再绑定'
+        : '',
+    };
   }
-  throw new Error('当前环境不支持 rebindCharWorldbooks 接口');
+
+  await mergeCharAttributes({
+    avatar,
+    data: { extensions: { world: cleanPrimary || '' } },
+  });
+  return {
+    primary: cleanPrimary || '',
+    additional: cleanAdd,
+    isCurrent,
+    additionalWarning: !isCurrent
+      ? '已保存主世界书；非当前角色卡暂不支持直接更新附加世界书，请切换至该角色后再绑定'
+      : '',
+  };
 }
 
 export async function loadCharacterExtensionOverview(avatar) {

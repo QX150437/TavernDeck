@@ -1330,7 +1330,7 @@ export const charactersUiModule = {
         const nextPri = selectLayerEl?.querySelector('#td-wbb-primary')?.value || '';
         const nextChat = selectLayerEl?.querySelector('#td-wbb-chat')?.value;
         withBtnLoading(actionEl, async () => {
-          await rebindCharWorldbooksSafe(sp.avatar, { primary: nextPri || null, additional: sp.additional || [] });
+          const wbRes = await rebindCharWorldbooksSafe(sp.avatar, { primary: nextPri || null, additional: sp.additional || [] });
           if (sp.isCurrentInChat && nextChat !== undefined && (nextChat || '') !== (sp.origChatWb || '')) {
             await bindChatWorldbookSafe(nextChat || '');
           }
@@ -1338,7 +1338,11 @@ export const charactersUiModule = {
           state.selectPopup = null;
           uiCtx.renderSelectPopup();
           if (state.modal?.type === 'characterManager') uiCtx.renderModal();
-          notify('success', `已更新「${sp.name}」的世界书绑定`);
+          if (wbRes?.additionalWarning && Array.isArray(sp.additional) && sp.additional.length > 0) {
+            notify('warning', wbRes.additionalWarning);
+          } else {
+            notify('success', `已更新「${sp.name}」的世界书绑定`);
+          }
         }, '保存中...').catch((err) => { logError('保存世界书绑定失败', err); notify('error', err.message || String(err)); });
         return true;
       }
@@ -1575,7 +1579,9 @@ export const charactersUiModule = {
               creator: thChar?.creator ?? item.creator,
               version: thChar?.version ?? item.version,
               worldbook: wbBindings.primary || thChar?.worldbook || item.worldbook || '',
+              origWorldbook: wbBindings.primary || thChar?.worldbook || item.worldbook || '',
               additionalWorldbooks: wbBindings.additional.slice(),
+              origAdditionalWorldbooks: wbBindings.additional.slice(),
               chatWorldbook,
               origChatWorldbook: chatWorldbook,
               tags: item.tags.slice(),
@@ -2013,10 +2019,23 @@ export const charactersUiModule = {
               },
             },
           });
-          await rebindCharWorldbooksSafe(pc.avatar, {
-            primary: d.worldbook || null,
-            additional: Array.isArray(d.additionalWorldbooks) ? d.additionalWorldbooks : [],
-          });
+          const nextPri = d.worldbook || '';
+          const nextAdd = Array.isArray(d.additionalWorldbooks) ? d.additionalWorldbooks : [];
+          const origPri = d.origWorldbook || '';
+          const origAdd = Array.isArray(d.origAdditionalWorldbooks) ? d.origAdditionalWorldbooks : [];
+          const wbChanged = nextPri !== origPri;
+          const addWbChanged = JSON.stringify(nextAdd.slice().sort()) !== JSON.stringify(origAdd.slice().sort());
+          if (wbChanged || addWbChanged) {
+            const wbRes = await rebindCharWorldbooksSafe(pc.avatar, {
+              primary: nextPri || null,
+              additional: nextAdd,
+            });
+            d.origWorldbook = nextPri;
+            d.origAdditionalWorldbooks = nextAdd.slice();
+            if (addWbChanged && wbRes?.additionalWarning) {
+              notify('warning', wbRes.additionalWarning);
+            }
+          }
           if (pc.isCurrentInChat && (d.chatWorldbook || '') !== (d.origChatWorldbook || '')) {
             await bindChatWorldbookSafe(d.chatWorldbook || '');
             d.origChatWorldbook = d.chatWorldbook || '';
