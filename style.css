@@ -2155,6 +2155,12 @@
   display: flex;
   gap: 3px;
   flex-wrap: wrap;
+  z-index: 2;
+}
+.td-char-tile-badges .td-char-wb-link {
+  padding: 2px 5px;
+  background: var(--td-bg-solid);
+  border-color: rgba(99, 102, 241, 0.55);
 }
 .td-char-tile-fav {
   position: absolute;

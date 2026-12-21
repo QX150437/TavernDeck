@@ -245,7 +245,7 @@ function renderGridItemHtml(c, batchMode, checked) {
         ${coverHtml}
         <div class='td-char-tile-badges'>
           ${c.isCurrent ? "<span class='td-mode-tag ok'>使用中</span>" : ''}
-          ${c.worldbook ? "<span class='td-src-badge'>📖</span>" : ''}
+          ${c.worldbook ? `<button type='button' class='td-src-badge td-char-wb-link' data-action='char-open-worldbook' data-book='${escapeHtml(c.worldbook)}' title='点击管理世界书「${escapeHtml(c.worldbook)}」'>📖</button>` : ''}
         </div>
         ${batchMode
           ? `<input type='checkbox' class='td-checkbox td-char-tile-chk' data-action='char-batch-check' data-avatar='${escapeHtml(c.avatar)}' ${checked ? 'checked' : ''} />`

@@ -17,6 +17,39 @@ import {
 
 let cropDrag = null;
 
+function getBrowserFullscreenEl() {
+  if (typeof document === 'undefined') return null;
+  return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+}
+
+function isBrowserFullscreenSupported() {
+  if (typeof document === 'undefined') return false;
+  const root = document.documentElement;
+  return !!(
+    document.fullscreenEnabled
+    || document.webkitFullscreenEnabled
+    || root?.requestFullscreen
+    || root?.webkitRequestFullscreen
+    || root?.msRequestFullscreen
+  );
+}
+
+async function toggleBrowserFullscreen() {
+  const fsEl = getBrowserFullscreenEl();
+  if (fsEl) {
+    if (typeof document.exitFullscreen === 'function') await document.exitFullscreen();
+    else if (typeof document.webkitExitFullscreen === 'function') await document.webkitExitFullscreen();
+    else if (typeof document.msExitFullscreen === 'function') await document.msExitFullscreen();
+    return false;
+  }
+  const el = document.documentElement;
+  if (typeof el.requestFullscreen === 'function') await el.requestFullscreen();
+  else if (typeof el.webkitRequestFullscreen === 'function') await el.webkitRequestFullscreen();
+  else if (typeof el.msRequestFullscreen === 'function') await el.msRequestFullscreen();
+  else throw new Error('当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”使用）');
+  return true;
+}
+
 function drawOrbCropCanvas() {
   const previewLayerEl = uiCtx.getPreviewLayer();
   if (!previewLayerEl || state.previewCtx?.type !== 'orbCrop') return;
@@ -480,6 +513,7 @@ export const settingsUiModule = {
 
     const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
+    const isBrowserFs = !!getBrowserFullscreenEl();
 
     modalLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
@@ -553,6 +587,13 @@ export const settingsUiModule = {
               <span class='td-src-badge' data-role='settings-native-badge'>已开 ${nativeCount}/6</span>
             </summary>
             <div class='td-storage-module-body'>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>浏览器网页全屏</div>
+                  <div class='td-setting-desc'>隐藏浏览器地址栏与标签页（部分移动端浏览器如 iOS Safari 可能不支持）</div>
+                </div>
+                <button type='button' class='td-btn sm ${isBrowserFs ? 'primary' : ''}' data-action='toggle-browser-fullscreen' data-role='browser-fs-btn'>${isBrowserFs ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`}</button>
+              </div>
               <div class='td-setting-row'>
                 <div>
                   <div class='td-setting-title'>折叠酒馆原生预设设定区域</div>
@@ -845,6 +886,27 @@ export const settingsUiModule = {
     }
     if (action === 'preview-td-toast') {
       notify('success', '这是一条 TavernDeck 插件通知预览', { forceShow: true });
+      return true;
+    }
+    if (action === 'toggle-browser-fullscreen') {
+      if (!isBrowserFullscreenSupported()) {
+        notify('warning', '当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”获得全屏体验）');
+        return true;
+      }
+      toggleBrowserFullscreen()
+        .then((entered) => {
+          const btn = modalLayerEl?.querySelector("[data-role='browser-fs-btn']");
+          if (btn) {
+            btn.classList.toggle('primary', entered);
+            btn.innerHTML = entered ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`;
+          }
+          setTimeout(() => uiCtx.repositionUI(), 80);
+          notify('success', entered ? '已进入浏览器全屏模式' : '已退出浏览器全屏模式');
+        })
+        .catch((err) => {
+          logWarn('切换浏览器全屏失败', err);
+          notify('warning', `切换全屏失败: ${err?.message || err}`);
+        });
       return true;
     }
     if (action === 'toggle-native-preset-collapse') {
