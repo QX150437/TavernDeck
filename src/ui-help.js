@@ -430,6 +430,24 @@ const HELP_TOPICS = {
       },
     ],
   },
+  apiManager: {
+    title: 'API 配置与原生密钥管理说明',
+    sections: [
+      {
+        heading: '零明文引用托管',
+        items: [
+          '本模块完全复用酒馆原生 Connection Manager 与 Secrets 接口，插件本身绝不保存任何 API Key 或代理密码。',
+          '「设为 AI 默认」仅保存连接配置 ID 或代理预设名称的引用，预设/世界书/User 人设/MVU 的 AI 编辑会同步生效。',
+        ],
+      },
+      {
+        heading: '原生密钥写入',
+        items: [
+          '在「原生密钥 (Secrets)」页签输入的 API Key 会直接提交至酒馆后端 /api/secrets/write，提交后输入框立即清空，不会写入全局变量、localStorage 或日志。',
+        ],
+      },
+    ],
+  },
   settings: {
     title: '控制台设置说明',
     sections: [

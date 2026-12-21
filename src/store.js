@@ -248,7 +248,7 @@ export function clearAllMergeDrafts() {
 export const DEFAULT_TOOLS_LAYOUT = {
   common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
   tools: ['snapshots', 'presetMerge', 'wbMerge'],
-  system: ['storageManager', 'logs'],
+  system: ['apiManager', 'storageManager', 'logs'],
 };
 
 const TOOLS_ZONE_KEYS = ['common', 'tools', 'system'];
@@ -442,8 +442,10 @@ export function loadStore() {
       (raw.settings && raw.settings.collapsedEntryItems) || {},
     );
     const oldAi = (raw.settings && raw.settings.aiEditConfig) || {};
+    const rawTarget = typeof oldAi.proxyPreset === 'string' ? oldAi.proxyPreset.trim() : '';
+    const safeTarget = (rawTarget.startsWith('profile:') || rawTarget.startsWith('proxy:')) ? rawTarget : '';
     settings.aiEditConfig = {
-      proxyPreset: '',
+      proxyPreset: safeTarget,
       jailbreakPreset: typeof oldAi.jailbreakPreset === 'string' ? oldAi.jailbreakPreset : '',
       model: typeof oldAi.model === 'string' ? oldAi.model : '',
     };
