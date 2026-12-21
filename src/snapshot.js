@@ -197,30 +197,41 @@ function summarizeChatMessages(messages) {
   };
 }
 
-export async function captureChatSnapshotData(name, opts = {}) {
-  const { st, charName, charId, chatId, userName } = getChatSnapshotLiveMeta();
-  if (!chatId) throw new Error('当前未进入任何聊天记录，请先打开角色卡聊天');
-  const messages = readLiveChatMessages();
-  if (!Array.isArray(messages)) throw new Error('未能读取当前聊天记录');
+export async function captureHistoryChatSnapshotData(meta, rawMessages, name, opts = {}) {
+  const { charId = '', charName = '', userName = '', chatId = '', chatMetadata = null } = meta || {};
+  const cleanChatId = String(chatId || '').trim().replace(/\.jsonl$/i, '');
+  if (!cleanChatId) throw new Error('缺少对话标识');
+  const messages = Array.isArray(rawMessages) ? JSON.parse(JSON.stringify(rawMessages)) : [];
+  let resolvedMeta = chatMetadata;
+  let resolvedUser = String(userName || '').trim();
+  let resolvedCharName = String(charName || '').trim();
+
+  if (messages.length > 0 && messages[0] && typeof messages[0] === 'object'
+    && !('mes' in messages[0]) && !('is_user' in messages[0])
+    && (messages[0].user_name !== undefined || messages[0].character_name !== undefined || messages[0].chat_metadata !== undefined)) {
+    const hdr = messages.shift();
+    if (!resolvedMeta && hdr?.chat_metadata && typeof hdr.chat_metadata === 'object') {
+      resolvedMeta = hdr.chat_metadata;
+    }
+    if (!resolvedUser && hdr?.user_name) resolvedUser = String(hdr.user_name);
+    if (!resolvedCharName && hdr?.character_name) resolvedCharName = String(hdr.character_name);
+  }
 
   const stats = summarizeChatMessages(messages);
   const snapId = opts.id || genId();
-  const displayTarget = charName ? `${charName}` : chatId;
-  let chatMetadata = null;
-  try {
-    if (st?.chatMetadata && typeof st.chatMetadata === 'object') {
-      chatMetadata = JSON.parse(JSON.stringify(st.chatMetadata));
-    }
-  } catch (e) {}
+  const displayTarget = resolvedCharName || cleanChatId;
+  if (!resolvedUser) {
+    try { resolvedUser = String(getST()?.name1 || 'User').trim(); } catch (e) { resolvedUser = 'User'; }
+  }
 
   const fullChatData = {
-    charId,
-    charName,
-    userName,
-    chatId,
+    charId: String(charId || ''),
+    charName: resolvedCharName || displayTarget,
+    userName: resolvedUser || 'User',
+    chatId: cleanChatId,
     savedAt: Date.now(),
     messages,
-    ...(chatMetadata ? { chatMetadata } : {}),
+    ...(resolvedMeta ? { chatMetadata: resolvedMeta } : {}),
   };
 
   const saved = await setSnapshotPayload(snapId, { fullChatData }, { prevFileName: opts.prevFileName });
@@ -232,11 +243,11 @@ export async function captureChatSnapshotData(name, opts = {}) {
     note: typeof opts.note === 'string' ? opts.note.trim() : '',
     pinned: !!opts.pinned,
     auto: !!opts.auto,
-    targetName: chatId,
+    targetName: cleanChatId,
     presetName: displayTarget,
-    charId,
-    charName,
-    chatId,
+    charId: String(charId || ''),
+    charName: resolvedCharName || displayTarget,
+    chatId: cleanChatId,
     mode: 'full',
     createdAt: opts.createdAt || Date.now(),
     updatedAt: Date.now(),
@@ -244,6 +255,27 @@ export async function captureChatSnapshotData(name, opts = {}) {
     ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
     stats,
   };
+}
+
+export async function captureChatSnapshotData(name, opts = {}) {
+  const { st, charName, charId, chatId, userName } = getChatSnapshotLiveMeta();
+  if (!chatId) throw new Error('当前未进入任何聊天记录，请先打开角色卡聊天');
+  const messages = readLiveChatMessages();
+  if (!Array.isArray(messages)) throw new Error('未能读取当前聊天记录');
+
+  let chatMetadata = null;
+  try {
+    if (st?.chatMetadata && typeof st.chatMetadata === 'object') {
+      chatMetadata = JSON.parse(JSON.stringify(st.chatMetadata));
+    }
+  } catch (e) {}
+
+  return captureHistoryChatSnapshotData(
+    { charId, charName, userName, chatId, chatMetadata },
+    messages,
+    name,
+    opts,
+  );
 }
 
 export async function createAutoBackupSnapshot(kind, targetName, reason = '操作前备份') {

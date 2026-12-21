@@ -385,6 +385,56 @@ export async function deleteTagAcrossAll(items, tag) {
   return ok;
 }
 
+export async function loadCharacterChatMessages(avatar, chatEntry, charName = '') {
+  const fileName = String(chatEntry?.file_name || chatEntry?.name || '').trim();
+  if (!fileName) throw new Error('缺少对话文件名');
+  const chatBase = fileName.replace(/\.jsonl$/i, '');
+  const st = getST();
+  const curAvatar = hasTH('getCurrentCharacterId') ? (callTH('getCurrentCharacterId') || '') : '';
+  const curChatId = String(st?.getCurrentChatId?.() || st?.chatId || '').trim().replace(/\.jsonl$/i, '');
+
+  if (curAvatar && curAvatar === avatar && curChatId && curChatId === chatBase && Array.isArray(st?.chat)) {
+    return {
+      isCurrent: true,
+      chatId: curChatId,
+      messages: JSON.parse(JSON.stringify(st.chat)),
+      chatMetadata: st?.chatMetadata ? JSON.parse(JSON.stringify(st.chatMetadata)) : null,
+    };
+  }
+
+  if (hasTH('getChatHistoryDetail') && chatEntry && typeof chatEntry === 'object') {
+    try {
+      const dict = await callTH('getChatHistoryDetail', [chatEntry], false);
+      const arr = dict?.[fileName] || dict?.[`${chatBase}.jsonl`] || dict?.[chatBase];
+      if (Array.isArray(arr) && arr.length > 0) {
+        return { isCurrent: false, chatId: chatBase, messages: arr, chatMetadata: null };
+      }
+    } catch (e) {
+      logWarn('通过 getChatHistoryDetail 读取历史对话失败，尝试原生接口', e);
+    }
+  }
+
+  const headers = typeof st?.getRequestHeaders === 'function'
+    ? st.getRequestHeaders()
+    : { 'Content-Type': 'application/json' };
+  const res = await fetch('/api/chats/get', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      ch_name: charName || avatar.replace(/\.png$/i, ''),
+      file_name: chatBase,
+      avatar_url: avatar,
+    }),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(txt || `HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  if (!Array.isArray(data)) throw new Error('读取到的对话数据格式无效');
+  return { isCurrent: false, chatId: chatBase, messages: data, chatMetadata: null };
+}
+
 export async function deleteCharacterChat(avatar, fileName) {
   if (!avatar || !fileName) throw new Error('缺少角色或对话文件名');
   const st = getST();

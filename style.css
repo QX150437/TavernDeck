@@ -1721,13 +1721,17 @@
 }
 .td-sel-quickbar {
   position: fixed; z-index: 100002;
-  display: none; align-items: center; gap: 4px;
-  padding: 4px 5px; border-radius: 999px;
+  display: none; flex-direction: column; align-items: stretch; gap: 4px;
+  padding: 5px 6px; border-radius: 14px;
   background: var(--td-bg); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--td-border-strong); box-shadow: var(--td-shadow);
   pointer-events: auto; user-select: none;
+  max-width: calc(100vw - 16px);
 }
 .td-sel-quickbar.is-open { display: inline-flex; }
+.td-sel-qb-row {
+  display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: nowrap;
+}
 .td-sel-qb-btn {
   display: inline-flex; align-items: center; gap: 4px;
   height: 26px; padding: 0 9px; border: none; border-radius: 999px;

@@ -2,15 +2,16 @@ import {
   escapeHtml, cloneWorldbookEntry, getST, hasTH, callTH, notify,
   copyToClipboard, logWarn, logError,
 } from './utils.js';
-import { state, serializeRegExpDeep } from './store.js';
+import { state, saveStore, serializeRegExpDeep } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
 import { isInActiveChat, bindChatWorldbookSafe } from './worldbook-manager.js';
+import { captureHistoryChatSnapshotData } from './snapshot.js';
 import {
   collectCharacters, getAllTagsSummary, getAvatarFullUrl, parseTagsStr,
   estimateTokens, mergeCharAttributes, setCharacterFav, saveCharacterTags,
   syncCharacterMetaLocal, syncNativeWorldInfoUi,
   getCharWorldbookBindings, rebindCharWorldbooksSafe,
-  deleteCharacterChat, refreshHostCharacters, openCharByAvatar,
+  loadCharacterChatMessages, deleteCharacterChat, refreshHostCharacters, openCharByAvatar,
   exportSingleCharacter, exportCharactersBundle, batchToggleFav, batchUpdateTags,
   renameTagAcrossAll, deleteTagAcrossAll, batchBindWorldbook, importCharacterFile,
   loadCharacterExtensionOverview,
@@ -703,16 +704,23 @@ function renderCharChatsPreview(pc, previewLayerEl) {
           const count = c.chat_items ?? c.message_count ?? '?';
           const lastMes = String(c.mes || c.preview || '').replace(/\s+/g, ' ').trim();
           const lastDate = c.last_mes || c.date || '';
+          const snapCount = (state.store?.snapshots || []).filter((s) => (
+            s && s.kind === 'chat' && String(s.chatId || s.targetName || '').replace(/\.jsonl$/i, '') === label
+          )).length;
           return `
             <div class='td-mgr-row'>
               <div class='td-mgr-row-head is-wrap-head'>
                 <span class='td-mgr-row-title is-wrap'>${escapeHtml(label)}</span>
-                <span class='td-src-badge'>${escapeHtml(String(count))} 条</span>
+                <div style='display:flex;align-items:center;gap:4px;flex-shrink:0;'>
+                  ${snapCount > 0 ? `<span class='td-mode-tag multi'>快照 ${snapCount}</span>` : ''}
+                  <span class='td-src-badge'>${escapeHtml(String(count))} 条</span>
+                </div>
               </div>
               ${lastDate ? `<div style='font-size:11px;color:var(--td-text-dim);'>${escapeHtml(String(lastDate))}</div>` : ''}
               ${lastMes ? `<div class='td-jrn-excerpt'>${escapeHtml(lastMes.slice(0, 140))}</div>` : ''}
               <div class='td-mgr-row-actions'>
                 <button type='button' class='td-btn sm primary' data-action='char-switch-chat' data-avatar='${escapeHtml(pc.avatar)}' data-file='${escapeHtml(fname)}'>${ICONS.play} 打开对话</button>
+                <button type='button' class='td-btn sm' data-action='char-snap-chat' data-avatar='${escapeHtml(pc.avatar)}' data-file='${escapeHtml(fname)}' title='为该对话创建快照'>${ICONS.camera} 快照</button>
                 <button type='button' class='td-btn sm icon-only danger' data-action='char-del-chat' data-avatar='${escapeHtml(pc.avatar)}' data-file='${escapeHtml(fname)}' title='删除此对话'>${ICONS.trash}</button>
               </div>
             </div>`;
@@ -723,7 +731,10 @@ function renderCharChatsPreview(pc, previewLayerEl) {
     <div class='td-modal td-modal-tall'>
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.messageSquare} 历史对话 · ${escapeHtml(pc.name)} (${chats.length})</div>
-        <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
+        <div class='td-modal-head-actions'>
+          <button type='button' class='td-btn sm' data-action='char-open-chat-snapshots' title='查看聊天快照中心'>${ICONS.camera} 快照中心</button>
+          <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
+        </div>
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
         ${chats.length > 0 ? `<input class='td-input' id='td-char-chat-search' type='text' placeholder='搜索对话名称或最新内容...' value='${escapeHtml(pc.query || '')}' style='height:32px;font-size:12.5px;' />` : ''}
@@ -1607,6 +1618,66 @@ export const charactersUiModule = {
           uiCtx.setPanelOpen(false, true);
           notify('success', `已打开对话：${chatName}`);
         }, '打开中...').catch((err) => { logError('打开历史对话失败', err); notify('error', err.message || String(err)); });
+        return true;
+      }
+      if (action === 'char-open-chat-snapshots') {
+        state.previewCtx = null;
+        state.modal = {
+          type: 'snapshots',
+          kind: 'chat',
+          targetBook: '',
+          createMode: 'full',
+          filter: 'all',
+          search: pc.name || '',
+          draftName: '',
+          draftNote: '',
+          createOpen: false,
+          expandedCardId: null,
+          compareBaseId: null,
+        };
+        uiCtx.renderPreviewModal();
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'char-snap-chat') {
+        const avatar = actionEl.getAttribute('data-avatar') || pc.avatar || '';
+        const fname = actionEl.getAttribute('data-file') || '';
+        if (!fname) return true;
+        const label = fname.replace(/\.jsonl$/i, '');
+        const chatEntry = (pc.chats || []).find((c) => String(c.file_name || c.name || '') === fname) || { file_name: fname };
+        openPrompt({
+          title: '创建聊天记录快照',
+          message: `为对话「${label}」创建完整快照（留空自动命名）：`,
+          placeholder: `${pc.name} · ${label}`,
+          defaultValue: '',
+          confirmText: '保存快照',
+          confirmClass: 'primary',
+          onConfirm: (rawName) => {
+            const customName = String(rawName || '').trim();
+            withBtnLoading(actionEl, async () => {
+              const loaded = await loadCharacterChatMessages(avatar, chatEntry, pc.name || '');
+              const snap = await captureHistoryChatSnapshotData(
+                {
+                  charId: avatar,
+                  charName: pc.name || '',
+                  chatId: loaded.chatId,
+                  chatMetadata: loaded.chatMetadata,
+                },
+                loaded.messages,
+                customName,
+              );
+              state.store.snapshots = state.store.snapshots || [];
+              state.store.snapshots.unshift(snap);
+              saveStore(state.store);
+              uiCtx.renderPreviewModal();
+              uiCtx.renderMain();
+              notify('success', `已保存聊天快照「${snap.name}」（${snap.stats?.msgCount ?? 0} 楼）`);
+            }, '保存中...').catch((err) => {
+              logError('创建历史对话快照失败', err);
+              notify('error', err.message || String(err));
+            });
+          },
+        });
         return true;
       }
       if (action === 'char-del-chat') {

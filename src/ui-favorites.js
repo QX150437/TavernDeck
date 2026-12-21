@@ -977,6 +977,22 @@ function exportFavoritesArchive(items, format, titleLabel = '收藏夹故事档�
   notify('success', `已导出 Markdown 故事档案（${items.length} 条）`);
 }
 
+function getChatScrollContainerForQuickBar() {
+  const chatEl = document.getElementById('chat');
+  if (!chatEl) return null;
+  let cur = chatEl;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    try {
+      const ovY = window.getComputedStyle(cur)?.overflowY || '';
+      if ((ovY === 'auto' || ovY === 'scroll' || ovY === 'overlay') && cur.scrollHeight >= cur.clientHeight) {
+        return cur;
+      }
+    } catch (e) {}
+    cur = cur.parentElement;
+  }
+  return chatEl;
+}
+
 function hideSelectionQuickBar() {
   pendingSelectionInfo = null;
   selQuickBarEl?.classList.remove('is-open');
@@ -1007,10 +1023,18 @@ function handleChatSelectionChange() {
     selQuickBarEl = document.createElement('div');
     selQuickBarEl.className = 'td-sel-quickbar';
     selQuickBarEl.innerHTML = `
-      <button type='button' class='td-sel-qb-btn primary' data-sel-act='fav'>${ICONS.bookmark} 收藏划线</button>
-      <button type='button' class='td-sel-qb-btn' data-sel-act='favFloor'>${ICONS.layers} 收藏本楼层</button>
-      <button type='button' class='td-sel-qb-btn' data-sel-act='note'>${ICONS.note} 记为笔记</button>
-      <button type='button' class='td-sel-qb-close' data-sel-act='close' title='关闭'>×</button>`;
+      <div class='td-sel-qb-row'>
+        <button type='button' class='td-sel-qb-btn primary' data-sel-act='fav'>${ICONS.bookmark} 收藏划线</button>
+        <button type='button' class='td-sel-qb-btn' data-sel-act='favFloor'>${ICONS.layers} 收藏楼层</button>
+        <button type='button' class='td-sel-qb-btn' data-sel-act='note'>${ICONS.note} 记笔记</button>
+        <button type='button' class='td-sel-qb-btn' data-sel-act='newNote'>${ICONS.plus} 新建笔记</button>
+        <button type='button' class='td-sel-qb-close' data-sel-act='close' title='关闭'>×</button>
+      </div>
+      <div class='td-sel-qb-row'>
+        <button type='button' class='td-sel-qb-btn' data-sel-act='jumpFloor'>${ICONS.move} 楼层跳转</button>
+        <button type='button' class='td-sel-qb-btn' data-sel-act='scrollTop'>↑ 回顶</button>
+        <button type='button' class='td-sel-qb-btn' data-sel-act='scrollBottom'>↓ 回底</button>
+      </div>`;
     const stopEv = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
     selQuickBarEl.addEventListener('pointerdown', stopEv);
     selQuickBarEl.addEventListener('mousedown', stopEv);
@@ -1056,6 +1080,71 @@ function handleChatSelectionChange() {
         }).then(() => {
           notify('success', '已快速保存为聊天笔记');
         }).catch((err) => notify('error', `保存笔记失败：${err?.message || err}`));
+      } else if (act === 'newNote') {
+        const metaCopy = info.meta || getCurrentChatMeta();
+        openPrompt({
+          title: '新建聊天笔记',
+          message: '编辑或补充要记录的笔记内容：',
+          placeholder: '输入笔记内容...',
+          defaultValue: info.text.trim(),
+          confirmText: '保存笔记',
+          confirmClass: 'primary',
+          onConfirm: (rawText) => {
+            const clean = String(rawText || '').trim();
+            if (!clean) { notify('warning', '笔记内容不能为空'); return; }
+            appendNoteToBackend({
+              id: genId(),
+              content: clean,
+              tag: '',
+              folderId: '',
+              pinned: false,
+              charId: metaCopy.charId || '',
+              charName: metaCopy.charName || '',
+              chatId: metaCopy.chatId || '',
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            }).then(() => {
+              notify('success', '已新建聊天笔记');
+            }).catch((err) => notify('error', `保存笔记失败：${err?.message || err}`));
+          },
+        });
+      } else if (act === 'jumpFloor') {
+        let lastId = -1;
+        try {
+          if (hasTH('getLastMessageId')) lastId = Number(callTH('getLastMessageId'));
+          if (Number.isNaN(lastId)) lastId = -1;
+        } catch (e) {}
+        openPrompt({
+          title: '楼层跳转',
+          message: lastId >= 0 ? `请输入目标楼层号 (0 ~ ${lastId})：` : '请输入要跳转的楼层号：',
+          placeholder: lastId >= 0 ? `0 ~ ${lastId}` : '例如：0',
+          defaultValue: typeof info.floorId === 'number' ? String(info.floorId) : '',
+          confirmText: '跳转',
+          confirmClass: 'primary',
+          onConfirm: (rawVal) => {
+            const s = String(rawVal ?? '').trim();
+            const n = Number(s);
+            if (s === '' || Number.isNaN(n) || n < 0) {
+              notify('warning', '请输入有效的楼层号（>= 0）');
+              return;
+            }
+            const target = lastId >= 0 ? Math.min(lastId, Math.floor(n)) : Math.floor(n);
+            jumpToChatFloor(target, '');
+          },
+        });
+      } else if (act === 'scrollTop') {
+        const scrollEl = getChatScrollContainerForQuickBar();
+        if (scrollEl) {
+          if (typeof scrollEl.scrollTo === 'function') scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
+          else scrollEl.scrollTop = 0;
+        }
+      } else if (act === 'scrollBottom') {
+        const scrollEl = getChatScrollContainerForQuickBar();
+        if (scrollEl) {
+          const maxTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+          if (typeof scrollEl.scrollTo === 'function') scrollEl.scrollTo({ top: maxTop, behavior: 'smooth' });
+          else scrollEl.scrollTop = maxTop;
+        }
       }
       try { window.getSelection()?.removeAllRanges(); } catch (e) {}
       hideSelectionQuickBar();
@@ -1067,13 +1156,14 @@ function handleChatSelectionChange() {
     if (isMobileSelectionViewport()) {
       selQuickBarEl.classList.add('is-docked-bottom');
       selQuickBarEl.style.left = `${Math.round(vp.x + vp.w / 2)}px`;
-      selQuickBarEl.style.top = `${Math.round(vp.y + vp.h - 58)}px`;
+      selQuickBarEl.style.top = `${Math.round(vp.y + vp.h - 92)}px`;
     } else {
       selQuickBarEl.classList.remove('is-docked-bottom');
-      const barW = 304;
+      const barW = 368;
+      const barH = 74;
       selQuickBarEl.style.left = `${Math.max(vp.x + 8, Math.min(vp.x + vp.w - barW - 8, Math.round(rect.left + rect.width / 2 - barW / 2)))}px`;
-      const topAbove = rect.top - 42;
-      selQuickBarEl.style.top = `${topAbove >= vp.y + 8 ? Math.round(topAbove) : Math.min(vp.y + vp.h - 46, Math.round(rect.bottom + 8))}px`;
+      const topAbove = rect.top - barH - 8;
+      selQuickBarEl.style.top = `${topAbove >= vp.y + 8 ? Math.round(topAbove) : Math.min(vp.y + vp.h - barH - 8, Math.round(rect.bottom + 8))}px`;
     }
     selQuickBarEl.classList.add('is-open');
   }
