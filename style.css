@@ -1879,10 +1879,14 @@
   margin: 0 !important;
   border-radius: 0 !important;
   border: none !important;
+  isolation: isolate;
 }
 .td-modal.td-preview-fullscreen > .td-modal-body {
+  position: relative;
+  z-index: 1;
   padding: 0 !important;
   gap: 0 !important;
+  overflow: hidden;
 }
 .td-modal.td-preview-fullscreen .td-regex-render-frame,
 .td-modal.td-preview-fullscreen .td-textarea,
@@ -1894,10 +1898,13 @@
   border-radius: 0 !important;
 }
 .td-fs-float-bar {
-  position: fixed;
+  position: absolute;
   right: max(12px, env(safe-area-inset-right, 12px));
   bottom: max(14px, env(safe-area-inset-bottom, 14px));
-  z-index: 100001;
+  z-index: 20;
+  max-width: calc(100% - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1908,9 +1915,13 @@
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--td-border-strong);
   box-shadow: var(--td-shadow);
-  opacity: 0.82;
+  opacity: 0.9;
+  pointer-events: auto;
+  transform: translateZ(0);
+  -webkit-transform: translateZ(0);
   transition: opacity 0.16s ease;
 }
+.td-fs-float-bar::-webkit-scrollbar { display: none; }
 .td-fs-float-bar:hover,
 .td-fs-float-bar:active {
   opacity: 1;
@@ -1949,21 +1960,24 @@
   box-shadow: 0 0 0 1px var(--td-bg-solid);
 }
 .td-fav-fs-sel-bar {
-  position: fixed;
+  position: absolute;
   right: max(12px, env(safe-area-inset-right, 12px));
   bottom: max(54px, calc(env(safe-area-inset-bottom, 14px) + 40px));
-  z-index: 100001;
+  z-index: 21;
   display: none;
   align-items: center;
   gap: 5px;
   padding: 5px 8px;
   border-radius: 999px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100% - 24px);
   background: var(--td-bg);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--td-border-strong);
   box-shadow: var(--td-shadow);
+  pointer-events: auto;
+  transform: translateZ(0);
+  -webkit-transform: translateZ(0);
   flex-wrap: wrap;
 }
 .td-fav-fs-sel-bar.is-open { display: inline-flex; }
