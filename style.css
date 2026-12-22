@@ -661,6 +661,8 @@
 
 .td-source-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; flex-shrink: 0; }
 .td-source-tabs.cols-3 { grid-template-columns: repeat(3, 1fr); }
+.td-source-tabs.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.td-source-tabs.cols-5 .td-source-tab { font-size: 11px; padding: 0 2px; height: 32px; white-space: nowrap; }
 .td-source-tab {
   height: 34px; border-radius: 9px; border: 1px solid var(--td-border-strong); background: var(--td-bg-solid);
   color: var(--td-text-muted); font-size: 12px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center;

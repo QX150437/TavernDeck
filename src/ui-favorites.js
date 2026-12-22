@@ -4,7 +4,6 @@ import {
 } from './utils.js';
 import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile,
-  getSnapshotPayload, setSnapshotPayload, deleteSnapshotPayload,
 } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import {
@@ -81,30 +80,11 @@ function renderHlSwatchesHtml(activeColor) {
 }
 
 function renderFavHlPanelInnerHtml(fav, pc) {
-  const hlList = getNormalizedHighlights(fav);
-  const annoList = getNormalizedAnnotations(fav);
+  const hlCnt = getNormalizedHighlights(fav).length;
+  const annoCnt = getNormalizedAnnotations(fav).length;
+  const totalCnt = hlCnt + annoCnt;
   const curSel = String(pc.selectedText || '').trim();
   const activeColor = HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'yellow';
-  const chipsHtml = (hlList.length > 0 || annoList.length > 0)
-    ? `<div class='td-fav-hl-chips td-scroll'>
-        ${hlList.map((item, idx) => {
-          const bg = HL_COLOR_MAP[item.color] || HL_COLOR_MAP.yellow;
-          return `
-            <span class='td-fav-hl-chip' style='background:${bg};border-color:${bg};'>
-              <button type='button' class='td-fav-hl-txt' data-action='fav-copy-highlight' data-idx='${idx}' title='点击复制：${escapeHtml(item.text)}'>${escapeHtml(item.text)}</button>
-              <button type='button' class='td-fav-hl-del' data-action='fav-del-highlight' data-idx='${idx}' title='移除此高亮'>×</button>
-            </span>`;
-        }).join('')}
-        ${annoList.map((a) => {
-          const colorDef = HL_COLORS.find((c) => c.id === a.color) || HL_COLORS[2];
-          return `
-            <span class='td-fav-anno-chip' style='border-color:${colorDef.swatch};'>
-              <button type='button' class='td-fav-anno-txt' data-action='fav-anno-open' data-anno-id='${escapeHtml(a.id)}' title='${escapeHtml(`「${a.text}」\n批注：${a.comment || '（无）'}`)}'>💬 ${escapeHtml(a.comment || a.text)}</button>
-              <button type='button' class='td-fav-hl-del' data-action='fav-anno-del' data-anno-id='${escapeHtml(a.id)}' title='移除此批注'>×</button>
-            </span>`;
-        }).join('')}
-      </div>`
-    : '';
   return `
     <div class='td-fav-hl-bar'>
       ${renderHlSwatchesHtml(activeColor)}
@@ -113,10 +93,8 @@ function renderFavHlPanelInnerHtml(fav, pc) {
       ${curSel ? `
         <button type='button' class='td-btn xs' data-action='fav-sel-to-highlight'>存词句</button>
         <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>记笔记</button>` : ''}
-      ${!curSel && (hlList.length > 0 || annoList.length > 0) ? `<span class='td-src-badge'>高亮 ${hlList.length} · 批注 ${annoList.length}</span>` : ''}
-      ${!curSel && hlList.length === 0 && annoList.length === 0 ? `<span style='font-size:11px;color:var(--td-text-dim);'>选中文字可高亮/批注/存词句/记笔记</span>` : ''}
-    </div>
-    ${chipsHtml}`;
+      <button type='button' class='td-btn xs' style='margin-left:auto;' data-action='fav-open-anno-mgr' title='管理、定位或批量删除高亮与批注'>${ICONS.list} 管理 (${totalCnt})</button>
+    </div>`;
 }
 
 function renderFavFsSelBarInnerHtml(fav, pc) {
@@ -526,7 +504,7 @@ function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13) 
   const cmapJson = escapeJsonForScript(HL_COLOR_MAP);
   const swMapJson = escapeJsonForScript(Object.fromEntries(HL_COLORS.map((c) => [c.id, c.swatch])));
   const fsNum = (!Number.isNaN(Number(fontSize)) && Number(fontSize) >= 11 && Number(fontSize) <= 24) ? Math.round(Number(fontSize)) : 13;
-  return `<style>.td-fav-mark{background:rgba(250,204,21,0.48);color:inherit;border-radius:3px;padding:0 2px;}.td-fav-anno{border-bottom:2px dashed #38bdf8;background:rgba(56,189,248,0.16);border-radius:2px;padding:0 2px;cursor:pointer;}</style><script>(function(){
+  return `<style>.td-fav-mark{background:rgba(250,204,21,0.48);color:inherit;border-radius:3px;padding:0 2px;cursor:pointer;}.td-fav-anno{border-bottom:2px dashed #38bdf8;background:rgba(56,189,248,0.16);border-radius:2px;padding:0 2px;cursor:pointer;}body.td-is-reader{padding:18px 18px 110px!important;line-height:1.85!important;}body.td-is-reader p{margin:0 0 12px!important;}@keyframes tdFavPulse{0%,100%{box-shadow:0 0 0 2px rgba(99,102,241,0.85);}50%{box-shadow:0 0 0 6px rgba(99,102,241,0.25);}}.td-fav-pulse{animation:tdFavPulse 0.9s ease-in-out 2;}</style><script>(function(){
   var __HL=${hlJson},__AN=${anJson},__CM=${cmapJson},__SW=${swMapJson};
   function __clearMarks(){
     var ms=document.querySelectorAll('mark.td-fav-mark,span.td-fav-anno');
@@ -593,13 +571,34 @@ function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13) 
   __applyFontSize(${fsNum});
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){__applyFontSize(${fsNum});__applyMarks();});else __applyMarks();
   setTimeout(__applyMarks,180);
+  function __scrollToText(needle){
+    var t=String(needle||'').trim();if(!t)return false;
+    var els=document.querySelectorAll('mark.td-fav-mark,span.td-fav-anno');
+    for(var i=0;i<els.length;i++){
+      var el=els[i],txt=(el.textContent||'').trim();
+      if(txt===t||txt.indexOf(t)>=0||t.indexOf(txt)>=0){
+        try{el.scrollIntoView({behavior:'smooth',block:'center'});}catch(e){}
+        el.classList.remove('td-fav-pulse');void el.offsetWidth;el.classList.add('td-fav-pulse');
+        setTimeout(function(x){x.classList.remove('td-fav-pulse');},2000,el);
+        return true;
+      }
+    }
+    return false;
+  }
   document.addEventListener('click',function(ev){
-    var el=ev.target&&ev.target.closest?ev.target.closest('span.td-fav-anno[data-anno-id]'):null;
-    if(!el)return;
     var s=window.getSelection?window.getSelection():null;
     if(s&&!s.isCollapsed&&String(s.toString()||'').trim().length>0)return;
-    var aid=el.getAttribute('data-anno-id');
-    if(aid){ev.preventDefault();ev.stopPropagation();try{window.parent.postMessage({source:'td-fav-preview',type:'annoClick',id:aid},'*');}catch(e){}}
+    var an=ev.target&&ev.target.closest?ev.target.closest('span.td-fav-anno[data-anno-id]'):null;
+    if(an){
+      var aid=an.getAttribute('data-anno-id');
+      if(aid){ev.preventDefault();ev.stopPropagation();try{window.parent.postMessage({source:'td-fav-preview',type:'annoClick',id:aid},'*');}catch(e){}}
+      return;
+    }
+    var mk=ev.target&&ev.target.closest?ev.target.closest('mark.td-fav-mark'):null;
+    if(mk){
+      var mtxt=String(mk.textContent||'').trim();
+      if(mtxt){ev.preventDefault();ev.stopPropagation();try{window.parent.postMessage({source:'td-fav-preview',type:'hlClick',text:mtxt},'*');}catch(e){}}
+    }
   });
   var __t=null,__sw=null;
   function __postSel(){
@@ -626,11 +625,13 @@ function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13) 
   },{passive:true});
   window.addEventListener('message',function(ev){
     var d=ev.data;if(!d)return;
-    if(d.source==='td-fav-preview'&&(d.type==='sel'||d.type==='err'||d.type==='swipe'||d.type==='annoClick')){try{window.parent.postMessage(d,'*');}catch(e){}}
+    if(d.source==='td-fav-preview'&&(d.type==='sel'||d.type==='err'||d.type==='swipe'||d.type==='annoClick'||d.type==='hlClick')){try{window.parent.postMessage(d,'*');}catch(e){}}
     else if(d.source==='td-fav-host'){
       if(d.type==='setHighlights'){__HL=Array.isArray(d.highlights)?d.highlights:[];__applyMarks();__relayToChildren(d);}
       else if(d.type==='setAnnotations'){__AN=Array.isArray(d.annotations)?d.annotations:[];__applyMarks();__relayToChildren(d);}
       else if(d.type==='setFontSize'){__applyFontSize(d.fontSize);__relayToChildren(d);}
+      else if(d.type==='setReaderMode'){if(document.body)document.body.classList.toggle('td-is-reader',!!d.isReader);__relayToChildren(d);}
+      else if(d.type==='scrollToText'){if(!__scrollToText(d.text))__relayToChildren(d);}
       else if(d.type==='clearSelection'){try{if(window.getSelection)window.getSelection().removeAllRanges();}catch(e){}__relayToChildren(d);}
     }
   });
@@ -894,7 +895,7 @@ blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,
 .td-fav-merge-seg:last-child{margin-bottom:0;}
 .td-fav-merge-seg-head{padding:5px 10px;font-size:0.86em;font-weight:700;background:rgba(99,102,241,0.14);border-bottom:1px solid rgba(128,128,128,0.22);opacity:0.92;}
 .td-fav-merge-seg-body{padding:10px 11px;}
-</style>${buildFavBridgeScript(highlights, annotations, fontSize)}</head><body>${safeBody}</body></html>`;
+</style>${buildFavBridgeScript(highlights, annotations, fontSize)}</head><body class='${isReader ? 'td-is-reader' : ''}'>${safeBody}</body></html>`;
 }
 
 function getAllChatMessagesSafe() {
@@ -1346,20 +1347,38 @@ function onPreviewIframeMessage(ev) {
     if (errEl && msg) { errEl.textContent = `美化脚本运行异常：${msg}`; errEl.style.display = 'block'; }
     return;
   }
+  if (data.type === 'hlClick' && data.text) {
+    const txt = String(data.text || '').trim();
+    if (txt) {
+      copyToClipboard(txt)
+        .then(() => notify('success', '已复制高亮内容'))
+        .catch(() => notify('error', '复制失败'));
+    }
+    return;
+  }
   if (data.type === 'annoClick' && data.id) {
     const fav = favStore.items.find((x) => x.id === pc.favId);
     const anno = fav ? getNormalizedAnnotations(fav).find((a) => a.id === data.id) : null;
-    if (anno) {
-      state.selectPopup = {
-        type: 'favAnnoEdit',
-        favId: fav.id,
-        annoId: anno.id,
-        quote: anno.text,
-        comment: anno.comment,
-        color: anno.color || 'blue',
-      };
-      uiCtx.renderSelectPopup();
+    if (!anno) return;
+    if (pc.isFullscreen && pc.fsMode !== 'edit') {
+      const qPreview = anno.text.length > 24 ? `${anno.text.slice(0, 24)}…` : anno.text;
+      notify('info', anno.comment || '（无批注文字）', {
+        title: `批注 · ${qPreview}`,
+        forceShow: true,
+        duration: 5000,
+      });
+      return;
     }
+    state.selectPopup = {
+      type: 'favAnnoEdit',
+      favId: fav.id,
+      annoId: anno.id,
+      quote: anno.text,
+      comment: anno.comment,
+      color: anno.color || 'blue',
+      returnToAnnoMgr: false,
+    };
+    uiCtx.renderSelectPopup();
     return;
   }
   if (data.type !== 'sel') return;
@@ -1655,44 +1674,41 @@ function renderFavoritesModal(m, modalLayerEl) {
 
 export const favoritesUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
-    if (sp.type === 'favSnapshots') {
-      const snaps = (state.store?.snapshots || [])
-        .filter((s) => s && s.kind === 'favorites')
-        .slice()
-        .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-      const rowsHtml = snaps.length === 0
-        ? "<div class='td-group-empty'>暂无收藏夹快照，可在上方输入名称创建</div>"
-        : snaps.map((s) => `
-            <div class='td-storage-row' style='padding:8px 10px;'>
-              <div class='td-storage-info'>
-                <div class='td-storage-head-row'>
-                  <span class='td-storage-title'>${escapeHtml(s.name)}</span>
-                  ${s.auto ? "<span class='td-mode-tag single'>自动备份</span>" : ''}
-                  <span class='td-src-badge'>${s.stats?.totalCount ?? 0} 条 · ${s.stats?.folderCount ?? 0} 文件夹</span>
-                </div>
-                <div class='td-storage-sub'>${escapeHtml(formatTime(s.updatedAt || s.createdAt))}</div>
-              </div>
-              <div class='td-storage-actions'>
-                <button type='button' class='td-btn xs primary' data-action='fav-snap-restore' data-snap-id='${escapeHtml(s.id)}'>恢复</button>
-                <button type='button' class='td-btn xs danger' data-action='fav-snap-del' data-snap-id='${escapeHtml(s.id)}'>删除</button>
-              </div>
-            </div>`).join('');
+    if (sp.type === 'favNavList') {
+      const pc = state.previewCtx?.type === 'favDetail' ? state.previewCtx : null;
+      const navIds = Array.isArray(pc?.navIds) ? pc.navIds : [];
+      const curId = pc?.favId || '';
+      const rowsHtml = navIds.map((id, idx) => {
+        const it = favStore.items.find((x) => x.id === id);
+        if (!it) return '';
+        const isMsg = it.kind === 'message';
+        const active = id === curId;
+        const title = it.title || (isMsg ? (it.speaker ? `${it.speaker} 的全文` : '收藏全文') : '收藏词句');
+        const sub = (isMsg ? (extractCleanBody(it.content) || it.content) : it.content).replace(/\s+/g, ' ').trim().slice(0, 60);
+        return `
+          <button type='button' class='td-select-option ${active ? 'active' : ''}' data-action='fav-nav-pick' data-id='${escapeHtml(id)}' style='align-items:flex-start;padding:8px 10px;'>
+            <span class='td-select-option-left' style='flex-direction:column;align-items:flex-start;gap:2px;'>
+              <span style='display:flex;align-items:center;gap:5px;max-width:100%;'>
+                <span class='td-idx-badge'>${idx + 1}</span>
+                <span class='td-mode-tag ${isMsg ? 'multi' : 'single'}'>${isMsg ? '全文' : '词句'}</span>
+                <span class='td-select-option-name' style='font-size:12.5px;'>${it.pinned ? '★ ' : ''}${escapeHtml(title)}</span>
+              </span>
+              ${sub ? `<span style='font-size:11px;color:var(--td-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;'>${escapeHtml(sub)}</span>` : ''}
+            </span>
+            ${active ? "<span class='td-mode-tag ok'>当前</span>" : ''}
+          </button>`;
+      }).join('');
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'>
-            <div class='td-modal-title'>${ICONS.camera} 收藏夹快照 (${snaps.length})</div>
+            <div class='td-modal-title'>${ICONS.list} 切换收藏条目 (${navIds.length})</div>
             <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
           </div>
-          <div class='td-modal-body td-picker-body' style='gap:8px;'>
-            <div style='display:flex;gap:6px;align-items:center;flex-shrink:0;'>
-              <input class='td-input' id='td-fav-snap-name' type='text' placeholder='快照名称（留空自动命名）...' style='flex:1;height:32px;font-size:12.5px;border-radius:8px;' />
-              <button type='button' class='td-btn sm primary' data-action='fav-snap-create' style='height:32px;flex-shrink:0;'>${ICONS.camera} 创建快照</button>
-            </div>
-            <div style='font-size:11.5px;color:var(--td-text-muted);flex-shrink:0;'>当前收藏夹：${favStore.items.length} 条收藏 · ${favStore.folders.length} 个文件夹 · ${favStore.tagList.length} 个标签。恢复前会自动留存一份备份。</div>
-            <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+          <div class='td-modal-body td-picker-body'>
+            <div class='td-select-list td-picker-list td-scroll'>${rowsHtml || "<div class='td-group-empty'>暂无条目</div>"}</div>
           </div>
           <div class='td-modal-foot'>
-            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+            <button type='button' class='td-btn primary' data-action='close-select-popup'>关闭</button>
           </div>
         </div>`;
       uiCtx.syncOverlayBounds();
@@ -1748,7 +1764,7 @@ export const favoritesUiModule = {
         <div class='td-modal td-modal-sm'>
           <div class='td-modal-head'>
             <div class='td-modal-title'>${sp.annoId ? '编辑划线批注' : '添加划线批注'}</div>
-            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+            <button type='button' class='td-icon-btn' data-action='fav-anno-close'>${ICONS.close}</button>
           </div>
           <div class='td-modal-body' style='gap:8px;'>
             <div class='td-field'>
@@ -1766,7 +1782,7 @@ export const favoritesUiModule = {
           </div>
           <div class='td-modal-foot'>
             ${sp.annoId ? `<button type='button' class='td-btn danger' style='margin-right:auto;' data-action='fav-anno-edit-del'>删除批注</button>` : ''}
-            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn' data-action='fav-anno-close'>取消</button>
             <button type='button' class='td-btn primary' data-action='fav-anno-save'>${ICONS.save} 保存批注</button>
           </div>
         </div>`;
@@ -1779,33 +1795,67 @@ export const favoritesUiModule = {
       if (!fav) return false;
       const hlList = getNormalizedHighlights(fav);
       const annoList = getNormalizedAnnotations(fav);
+      const totalCnt = hlList.length + annoList.length;
+      const batchMode = !!sp.batchMode;
+      if (!(sp.selectedHls instanceof Set)) sp.selectedHls = new Set();
+      if (!(sp.selectedAnnos instanceof Set)) sp.selectedAnnos = new Set();
+      const selTotal = sp.selectedHls.size + sp.selectedAnnos.size;
+
+      const batchBarHtml = batchMode ? `
+        <div class='td-char-batch-bar'>
+          <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+            <span class='td-mode-tag multi'>已选 ${selTotal}</span>
+            <button type='button' class='td-chip sm' data-action='fav-mgr-batch-all'>全选 (${totalCnt})</button>
+            <button type='button' class='td-chip sm' data-action='fav-mgr-batch-none'>清空</button>
+            <button type='button' class='td-btn xs danger' data-action='fav-mgr-batch-del' style='margin-left:auto;' ${selTotal === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
+          </div>
+        </div>` : '';
+
       const hlRows = hlList.map((h, idx) => {
         const bg = HL_COLOR_MAP[h.color] || HL_COLOR_MAP.yellow;
+        const checked = batchMode && sp.selectedHls.has(idx);
         return `
-          <div class='td-storage-row' style='padding:6px 9px;'>
+          <div class='td-storage-row ${checked ? 'checked' : ''}' style='padding:6px 9px;'>
+            ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='fav-mgr-chk-hl' data-idx='${idx}' ${checked ? 'checked' : ''} />` : ''}
             <span style='flex:1;min-width:0;font-size:12px;border-radius:4px;padding:2px 6px;background:${bg};word-break:break-word;'>${escapeHtml(h.text)}</span>
-            <div style='display:flex;gap:4px;flex-shrink:0;'>
-              <button type='button' class='td-btn xs' data-action='fav-copy-highlight' data-idx='${idx}'>复制</button>
-              <button type='button' class='td-btn xs danger' data-action='fav-mgr-del-hl' data-idx='${idx}'>删除</button>
-            </div>
+            ${batchMode ? '' : `
+              <div style='display:flex;gap:4px;flex-shrink:0;'>
+                <button type='button' class='td-btn xs' data-action='fav-mgr-locate' data-text='${escapeHtml(h.text)}'>定位</button>
+                <button type='button' class='td-btn xs' data-action='fav-copy-highlight' data-idx='${idx}'>复制</button>
+                <button type='button' class='td-btn xs danger' data-action='fav-mgr-del-hl' data-idx='${idx}'>删除</button>
+              </div>`}
           </div>`;
       }).join('');
-      const annoRows = annoList.map((a) => `
-        <div class='td-mgr-row' style='padding:7px 9px;gap:4px;'>
-          <div style='font-size:11.5px;color:var(--td-text-muted);border-left:2px dashed var(--td-accent);padding-left:7px;word-break:break-word;'>“${escapeHtml(a.text)}”</div>
-          <div style='font-size:12.5px;color:var(--td-text);word-break:break-word;'>${escapeHtml(a.comment || '（无批注文字）')}</div>
-          <div style='display:flex;gap:4px;justify-content:flex-end;'>
-            <button type='button' class='td-btn xs' data-action='fav-anno-open' data-anno-id='${escapeHtml(a.id)}'>编辑</button>
-            <button type='button' class='td-btn xs danger' data-action='fav-mgr-del-anno' data-anno-id='${escapeHtml(a.id)}'>删除</button>
-          </div>
-        </div>`).join('');
+      const annoRows = annoList.map((a) => {
+        const checked = batchMode && sp.selectedAnnos.has(a.id);
+        return `
+          <div class='td-mgr-row ${checked ? 'is-active' : ''}' style='padding:7px 9px;gap:4px;'>
+            <div style='display:flex;align-items:flex-start;gap:6px;'>
+              ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='fav-mgr-chk-anno' data-anno-id='${escapeHtml(a.id)}' ${checked ? 'checked' : ''} style='margin-top:2px;' />` : ''}
+              <div style='flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;'>
+                <div style='font-size:11.5px;color:var(--td-text-muted);border-left:2px dashed var(--td-accent);padding-left:7px;word-break:break-word;'>“${escapeHtml(a.text)}”</div>
+                <div style='font-size:12.5px;color:var(--td-text);word-break:break-word;'>${escapeHtml(a.comment || '（无批注文字）')}</div>
+              </div>
+            </div>
+            ${batchMode ? '' : `
+              <div style='display:flex;gap:4px;justify-content:flex-end;'>
+                <button type='button' class='td-btn xs' data-action='fav-mgr-locate' data-text='${escapeHtml(a.text)}'>定位</button>
+                <button type='button' class='td-btn xs' data-action='fav-anno-open' data-anno-id='${escapeHtml(a.id)}' data-from-mgr='1'>编辑</button>
+                <button type='button' class='td-btn xs danger' data-action='fav-mgr-del-anno' data-anno-id='${escapeHtml(a.id)}'>删除</button>
+              </div>`}
+          </div>`;
+      }).join('');
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'>
-            <div class='td-modal-title'>高亮与批注管理 (${hlList.length + annoList.length})</div>
-            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+            <div class='td-modal-title'>高亮与批注管理 (${totalCnt})</div>
+            <div class='td-modal-head-actions'>
+              ${totalCnt > 0 ? `<button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-mgr-toggle-batch'>${batchMode ? '退出' : '批量'}</button>` : ''}
+              <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+            </div>
           </div>
           <div class='td-modal-body td-scroll' style='gap:10px;'>
+            ${batchBarHtml}
             <div class='td-field'>
               <label class='td-label'>划线批注 (${annoList.length})</label>
               <div class='td-storage-sublist'>${annoRows || "<div class='td-group-empty' style='padding:8px;'>暂无批注</div>"}</div>
@@ -2055,7 +2105,7 @@ export const favoritesUiModule = {
             ${viewMode === 'render' ? `<div class='td-fav-fs-sel-bar ${fsSelInner ? 'is-open' : ''}' data-role='fav-fs-sel-bar'>${fsSelInner}</div>` : ''}
             <div class='td-fs-float-bar'>
               <button type='button' class='td-btn xs' data-action='fav-detail-step' data-dir='-1' ${hasPrev ? '' : 'disabled'} title='上一条'>‹</button>
-              <span class='td-src-badge'>${navIdx >= 0 ? `${navIdx + 1}/${navIds.length}` : '1/1'}</span>
+              <button type='button' class='td-btn xs' data-action='fav-fs-open-list' title='打开收藏列表切换'>${navIdx >= 0 ? `${navIdx + 1}/${navIds.length}` : '1/1'} ▾</button>
               <button type='button' class='td-btn xs' data-action='fav-detail-step' data-dir='1' ${hasNext ? '' : 'disabled'} title='下一条'>›</button>
               <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='-1' title='减小字号'>A-</button>
               <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='1' title='增大字号'>A+</button>
@@ -2549,121 +2599,16 @@ export const favoritesUiModule = {
       }
     }
 
-    if (state.selectPopup?.type === 'favSnapshots') {
-      const selectLayerEl = uiCtx.getSelectLayer();
-      if (action === 'fav-snap-create') {
-        const rawName = String(selectLayerEl?.querySelector('#td-fav-snap-name')?.value || '').trim();
-        const snapId = genId();
-        const payload = {
-          favoritesData: {
-            folders: JSON.parse(JSON.stringify(favStore.folders)),
-            tagList: favStore.tagList.slice(),
-            items: JSON.parse(JSON.stringify(favStore.items)),
-          },
-        };
-        withBtnLoading(actionEl, async () => {
-          const saved = await setSnapshotPayload(snapId, payload);
-          const snap = {
-            id: snapId,
-            kind: 'favorites',
-            name: rawName || `收藏夹 · ${formatTime(Date.now())}`,
-            note: '',
-            pinned: false,
-            auto: false,
-            targetName: '收藏夹',
-            presetName: '收藏夹',
-            mode: 'full',
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            payloadBytes: saved.bytes,
-            ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
-            stats: {
-              enabledCount: favStore.items.length,
-              totalCount: favStore.items.length,
-              folderCount: favStore.folders.length,
-            },
-          };
-          state.store.snapshots = state.store.snapshots || [];
-          state.store.snapshots.unshift(snap);
-          saveStore(state.store);
-          uiCtx.renderSelectPopup();
-          uiCtx.renderMain();
-          notify('success', `已创建收藏夹快照「${snap.name}」`);
-        }, '保存中...');
-        return true;
+    if (state.selectPopup?.type === 'favNavList' && action === 'fav-nav-pick') {
+      const targetId = actionEl.getAttribute('data-id') || '';
+      if (targetId && state.previewCtx?.type === 'favDetail') {
+        state.previewCtx.favId = targetId;
+        state.previewCtx.selectedText = '';
       }
-      if (action === 'fav-snap-restore') {
-        const sid = actionEl.getAttribute('data-snap-id');
-        const snap = (state.store?.snapshots || []).find((s) => s.id === sid && s.kind === 'favorites');
-        if (!snap) return true;
-        openConfirm({
-          title: '恢复收藏夹快照确认',
-          message: `确定要将收藏夹恢复为快照「${snap.name}」（共 ${snap.stats?.totalCount ?? 0} 条）吗？恢复前会自动创建一份当前状态的备份。`,
-          confirmText: '确认恢复',
-          confirmClass: 'danger',
-          onConfirm: () => {
-            withBtnLoading(actionEl, async () => {
-              const payload = await getSnapshotPayload(snap);
-              const fd = payload?.favoritesData;
-              if (!fd || !Array.isArray(fd.items)) throw new Error('快照载荷缺失或已损坏');
-              const backupId = genId();
-              const backupSaved = await setSnapshotPayload(backupId, {
-                favoritesData: {
-                  folders: JSON.parse(JSON.stringify(favStore.folders)),
-                  tagList: favStore.tagList.slice(),
-                  items: JSON.parse(JSON.stringify(favStore.items)),
-                },
-              });
-              state.store.snapshots.unshift({
-                id: backupId,
-                kind: 'favorites',
-                name: `[自动·恢复前] 收藏夹 · ${formatTime(Date.now())}`,
-                note: '',
-                pinned: false,
-                auto: true,
-                targetName: '收藏夹',
-                presetName: '收藏夹',
-                mode: 'full',
-                createdAt: Date.now(),
-                updatedAt: Date.now(),
-                payloadBytes: backupSaved.bytes,
-                ...(backupSaved.fileName ? { payloadFile: backupSaved.fileName } : {}),
-                stats: { enabledCount: favStore.items.length, totalCount: favStore.items.length, folderCount: favStore.folders.length },
-              });
-              favStore.items = JSON.parse(JSON.stringify(fd.items));
-              favStore.folders = Array.isArray(fd.folders) ? JSON.parse(JSON.stringify(fd.folders)) : [];
-              favStore.tagList = Array.isArray(fd.tagList) ? fd.tagList.slice() : [];
-              await persistFavoritesToBackend();
-              saveStore(state.store);
-              uiCtx.renderSelectPopup();
-              if (state.modal?.type === 'favorites') uiCtx.renderModal();
-              uiCtx.renderMain();
-              notify('success', `已恢复收藏夹快照「${snap.name}」`);
-            }, '恢复中...').catch((err) => notify('error', err.message || String(err)));
-          },
-        });
-        return true;
-      }
-      if (action === 'fav-snap-del') {
-        const sid = actionEl.getAttribute('data-snap-id');
-        const snap = (state.store?.snapshots || []).find((s) => s.id === sid && s.kind === 'favorites');
-        if (!snap) return true;
-        openConfirm({
-          title: '删除快照确认',
-          message: `确定要删除收藏夹快照「${snap.name}」吗？`,
-          confirmText: '确认删除',
-          onConfirm: () => {
-            deleteSnapshotPayload(snap).then(() => {
-              state.store.snapshots = (state.store.snapshots || []).filter((s) => s.id !== sid);
-              saveStore(state.store);
-              uiCtx.renderSelectPopup();
-              uiCtx.renderMain();
-              notify('info', '已删除收藏夹快照');
-            });
-          },
-        });
-        return true;
-      }
+      state.selectPopup = null;
+      uiCtx.renderSelectPopup();
+      uiCtx.renderPreviewModal();
+      return true;
     }
 
     if (state.selectPopup?.type === 'favBatchTags' && state.modal?.type === 'favorites') {
@@ -2714,6 +2659,18 @@ export const favoritesUiModule = {
       const sp = state.selectPopup;
       const selectLayerEl = uiCtx.getSelectLayer();
       const fav = favStore.items.find((x) => x.id === sp.favId);
+      const finishAnnoEdit = () => {
+        if (sp.returnToAnnoMgr && fav) {
+          state.selectPopup = { type: 'favAnnoManager', favId: fav.id };
+        } else {
+          state.selectPopup = null;
+        }
+        uiCtx.renderSelectPopup();
+      };
+      if (action === 'fav-anno-close') {
+        finishAnnoEdit();
+        return true;
+      }
       if (action === 'fav-anno-set-color') {
         const c = actionEl.getAttribute('data-color') || 'blue';
         sp.color = HL_COLOR_MAP[c] ? c : 'blue';
@@ -2743,8 +2700,7 @@ export const favoritesUiModule = {
           postToPreviewIframe({ type: 'clearSelection' });
           syncFavSelectionUi(fav, state.previewCtx);
         }
-        state.selectPopup = null;
-        uiCtx.renderSelectPopup();
+        finishAnnoEdit();
         notify('success', sp.annoId ? '已更新批注' : '已添加划线批注');
         return true;
       }
@@ -2756,8 +2712,7 @@ export const favoritesUiModule = {
           postToPreviewIframe({ type: 'setAnnotations', annotations: list });
           syncFavSelectionUi(fav, state.previewCtx);
         }
-        state.selectPopup = null;
-        uiCtx.renderSelectPopup();
+        finishAnnoEdit();
         notify('info', '已删除批注');
         return true;
       }
@@ -2766,6 +2721,76 @@ export const favoritesUiModule = {
     if (state.selectPopup?.type === 'favAnnoManager') {
       const sp = state.selectPopup;
       const fav = favStore.items.find((x) => x.id === sp.favId);
+      if (action === 'fav-mgr-locate') {
+        const txt = actionEl.getAttribute('data-text') || '';
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        if (txt) postToPreviewIframe({ type: 'scrollToText', text: txt });
+        return true;
+      }
+      if (action === 'fav-mgr-toggle-batch') {
+        sp.batchMode = !sp.batchMode;
+        sp.selectedHls = new Set();
+        sp.selectedAnnos = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-mgr-chk-hl') {
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        if (!(sp.selectedHls instanceof Set)) sp.selectedHls = new Set();
+        if (sp.selectedHls.has(idx)) sp.selectedHls.delete(idx); else sp.selectedHls.add(idx);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-mgr-chk-anno') {
+        const aid = actionEl.getAttribute('data-anno-id') || '';
+        if (!(sp.selectedAnnos instanceof Set)) sp.selectedAnnos = new Set();
+        if (sp.selectedAnnos.has(aid)) sp.selectedAnnos.delete(aid); else sp.selectedAnnos.add(aid);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (fav && action === 'fav-mgr-batch-all') {
+        sp.selectedHls = new Set(getNormalizedHighlights(fav).map((_, i) => i));
+        sp.selectedAnnos = new Set(getNormalizedAnnotations(fav).map((a) => a.id));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-mgr-batch-none') {
+        sp.selectedHls = new Set();
+        sp.selectedAnnos = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (fav && action === 'fav-mgr-batch-del') {
+        const hlDel = sp.selectedHls instanceof Set ? sp.selectedHls : new Set();
+        const anDel = sp.selectedAnnos instanceof Set ? sp.selectedAnnos : new Set();
+        const cnt = hlDel.size + anDel.size;
+        if (cnt === 0) return true;
+        openConfirm({
+          title: `批量删除高亮与批注 (${cnt} 项)`,
+          message: `确定要删除选中的 ${cnt} 项高亮/批注吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            if (hlDel.size > 0) {
+              fav.highlights = getNormalizedHighlights(fav).filter((_, i) => !hlDel.has(i));
+              postToPreviewIframe({ type: 'setHighlights', highlights: fav.highlights });
+            }
+            if (anDel.size > 0) {
+              fav.annotations = getNormalizedAnnotations(fav).filter((a) => !anDel.has(a.id));
+              postToPreviewIframe({ type: 'setAnnotations', annotations: fav.annotations });
+            }
+            persistFavoritesToBackend();
+            sp.selectedHls = new Set();
+            sp.selectedAnnos = new Set();
+            sp.batchMode = false;
+            if (state.previewCtx?.type === 'favDetail') syncFavSelectionUi(fav, state.previewCtx);
+            uiCtx.renderSelectPopup();
+            notify('info', `已批量删除 ${cnt} 项高亮与批注`);
+          },
+        });
+        return true;
+      }
       if (fav && action === 'fav-mgr-del-hl') {
         const idx = Number(actionEl.getAttribute('data-idx'));
         const list = getNormalizedHighlights(fav);
@@ -2819,7 +2844,23 @@ export const favoritesUiModule = {
 
     if (state.modal?.type === 'favorites') {
       const m = state.modal;
-      if (action === 'fav-open-snapshots') { state.selectPopup = { type: 'favSnapshots' }; uiCtx.renderSelectPopup(); return true; }
+      if (action === 'fav-open-snapshots') {
+        state.modal = {
+          type: 'snapshots',
+          kind: 'favorites',
+          targetBook: '',
+          createMode: 'full',
+          filter: 'all',
+          search: '',
+          draftName: '',
+          draftNote: '',
+          createOpen: false,
+          expandedCardId: null,
+          compareBaseId: null,
+        };
+        uiCtx.renderModal();
+        return true;
+      }
       if (action === 'fav-open-reader') {
         const ids = Array.isArray(m._lastVisibleIds) && m._lastVisibleIds.length > 0 ? m._lastVisibleIds.slice() : favStore.items.map((x) => x.id);
         if (ids.length === 0) { notify('info', '当前暂无可阅读的收藏'); return true; }
@@ -3028,13 +3069,28 @@ export const favoritesUiModule = {
         uiCtx.renderPreviewModal();
         return true;
       }
+      if (action === 'fav-fs-open-list') {
+        state.selectPopup = { type: 'favNavList' };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
       if (action === 'fav-fs-mode-toggle') {
         pc.fsMode = pc.fsMode === 'edit' ? 'read' : 'edit';
-        uiCtx.renderPreviewModal();
+        const isEdit = pc.fsMode === 'edit';
+        actionEl.classList.toggle('warn', isEdit);
+        actionEl.textContent = isEdit ? '阅读' : '编辑';
+        postToPreviewIframe({ type: 'setReaderMode', isReader: !isEdit });
+        syncFavSelectionUi(fav, pc);
         return true;
       }
       if (action === 'fav-open-anno-mgr') {
-        state.selectPopup = { type: 'favAnnoManager', favId: fav.id };
+        state.selectPopup = {
+          type: 'favAnnoManager',
+          favId: fav.id,
+          batchMode: false,
+          selectedHls: new Set(),
+          selectedAnnos: new Set(),
+        };
         uiCtx.renderSelectPopup();
         return true;
       }
@@ -3047,12 +3103,14 @@ export const favoritesUiModule = {
           quote,
           comment: '',
           color: HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'blue',
+          returnToAnnoMgr: false,
         };
         uiCtx.renderSelectPopup();
         return true;
       }
       if (action === 'fav-anno-open') {
         const aid = actionEl.getAttribute('data-anno-id');
+        const fromMgr = actionEl.getAttribute('data-from-mgr') === '1';
         const anno = getNormalizedAnnotations(fav).find((a) => a.id === aid);
         if (anno) {
           state.selectPopup = {
@@ -3062,6 +3120,7 @@ export const favoritesUiModule = {
             quote: anno.text,
             comment: anno.comment,
             color: anno.color || 'blue',
+            returnToAnnoMgr: fromMgr,
           };
           uiCtx.renderSelectPopup();
         }

@@ -6,6 +6,7 @@ import {
 import {
   state, saveStore,
   getSnapshotPayload, setSnapshotPayload, deleteSnapshotPayload, serializeRegExpDeep,
+  readBackendJsonFile, writeBackendJsonFile,
 } from './store.js';
 import { recordOpStep } from './dev-tools.js';
 import { refreshAllCatalogs, refreshWorldbookCatalog } from './catalog.js';
@@ -278,11 +279,83 @@ export async function captureChatSnapshotData(name, opts = {}) {
   );
 }
 
+const FAV_FILE_NAME = 'taverndeck_favorites.json';
+const NOTE_FILE_NAME = 'taverndeck_notes.json';
+
+export async function captureFavoritesSnapshotData(name, opts = {}) {
+  const meta = state.store?.extensions?.favoritesMeta || null;
+  const doc = (await readBackendJsonFile(FAV_FILE_NAME, meta?.fileName || '')) || {};
+  const favoritesData = {
+    folders: Array.isArray(doc.folders) ? doc.folders : [],
+    tagList: Array.isArray(doc.tagList) ? doc.tagList : [],
+    items: Array.isArray(doc.items) ? doc.items : [],
+  };
+  const snapId = opts.id || genId();
+  const saved = await setSnapshotPayload(snapId, { favoritesData }, { prevFileName: opts.prevFileName });
+  return {
+    id: snapId,
+    kind: 'favorites',
+    name: name || `收藏夹 · ${favoritesData.items.length}条 · ${formatTime(Date.now())}`,
+    note: typeof opts.note === 'string' ? opts.note.trim() : '',
+    pinned: !!opts.pinned,
+    auto: !!opts.auto,
+    targetName: '收藏夹',
+    presetName: '收藏夹',
+    mode: 'full',
+    createdAt: opts.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    payloadBytes: saved.bytes,
+    ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
+    stats: {
+      enabledCount: favoritesData.items.length,
+      totalCount: favoritesData.items.length,
+      folderCount: favoritesData.folders.length,
+    },
+  };
+}
+
+export async function captureNotesSnapshotData(name, opts = {}) {
+  const meta = state.store?.extensions?.notesMeta || null;
+  const doc = (await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '')) || {};
+  const notesData = {
+    folders: Array.isArray(doc.folders) ? doc.folders : [],
+    categories: Array.isArray(doc.categories) ? doc.categories : ['约定', '生日', '喜好', '设定', '重要', '待办'],
+    items: Array.isArray(doc.items) ? doc.items : [],
+  };
+  const snapId = opts.id || genId();
+  const saved = await setSnapshotPayload(snapId, { notesData }, { prevFileName: opts.prevFileName });
+  return {
+    id: snapId,
+    kind: 'notes',
+    name: name || `聊天笔记 · ${notesData.items.length}条 · ${formatTime(Date.now())}`,
+    note: typeof opts.note === 'string' ? opts.note.trim() : '',
+    pinned: !!opts.pinned,
+    auto: !!opts.auto,
+    targetName: '聊天笔记',
+    presetName: '聊天笔记',
+    mode: 'full',
+    createdAt: opts.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    payloadBytes: saved.bytes,
+    ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
+    stats: {
+      enabledCount: notesData.items.length,
+      totalCount: notesData.items.length,
+      folderCount: notesData.folders.length,
+    },
+  };
+}
+
 export async function createAutoBackupSnapshot(kind, targetName, reason = '操作前备份') {
   try {
-    const label = `[自动·${reason}] ${targetName || (kind === 'worldbook' ? '世界书' : (kind === 'chat' ? '聊天' : state.presetName))} · ${formatTime(Date.now())}`;
+    const kindLabel = kind === 'worldbook' ? '世界书' : (kind === 'chat' ? '聊天' : (kind === 'favorites' ? '收藏夹' : (kind === 'notes' ? '聊天笔记' : state.presetName)));
+    const label = `[自动·${reason}] ${targetName || kindLabel} · ${formatTime(Date.now())}`;
     let snap = null;
-    if (kind === 'chat') {
+    if (kind === 'favorites') {
+      snap = await captureFavoritesSnapshotData(label, { auto: true });
+    } else if (kind === 'notes') {
+      snap = await captureNotesSnapshotData(label, { auto: true });
+    } else if (kind === 'chat') {
       snap = await captureChatSnapshotData(label, { auto: true });
     } else if (kind === 'worldbook') {
       if (!targetName) return null;
@@ -324,6 +397,20 @@ export async function slimFullSnapshot(snapId) {
 export function computeSnapshotDiff(snap) {
   if (!snap) return [];
   const diffs = [];
+
+  if (snap.kind === 'favorites') {
+    const curCnt = Number(state.store?.extensions?.favoritesMeta?.count) || 0;
+    const snapCnt = Number(snap.stats?.totalCount) || 0;
+    if (curCnt !== snapCnt) diffs.push({ name: '收藏数', from: curCnt, to: snapCnt, type: 'favorites' });
+    return diffs;
+  }
+
+  if (snap.kind === 'notes') {
+    const curCnt = Number(state.store?.extensions?.notesMeta?.count) || 0;
+    const snapCnt = Number(snap.stats?.totalCount) || 0;
+    if (curCnt !== snapCnt) diffs.push({ name: '笔记数', from: curCnt, to: snapCnt, type: 'notes' });
+    return diffs;
+  }
 
   if (snap.kind === 'chat') {
     const { chatId } = getChatSnapshotLiveMeta();
@@ -837,15 +924,68 @@ export async function applySnapshot(snap, restoreFull, opts = {}) {
   state.isBusy = true;
   try {
     if (!opts.skipAutoBackup) {
-      const autoKind = snap.kind === 'worldbook' ? 'worldbook' : (snap.kind === 'chat' ? 'chat' : 'preset');
+      const autoKind = ['worldbook', 'chat', 'favorites', 'notes'].includes(snap.kind) ? snap.kind : 'preset';
       const autoTarget = snap.kind === 'worldbook'
         ? snap.targetName
-        : (snap.kind === 'chat' ? (getChatSnapshotLiveMeta().chatId || snap.targetName) : state.presetName);
+        : (snap.kind === 'chat' ? (getChatSnapshotLiveMeta().chatId || snap.targetName)
+          : (snap.kind === 'favorites' ? '收藏夹' : (snap.kind === 'notes' ? '聊天笔记' : state.presetName)));
       const autoSnap = await createAutoBackupSnapshot(autoKind, autoTarget, '恢复前备份');
       if (autoSnap) state.lastUndoSnapshotId = autoSnap.id;
     }
 
     const payload = snap.mode === 'full' ? await getSnapshotPayload(snap) : null;
+
+    if (snap.kind === 'favorites') {
+      const fd = payload?.favoritesData;
+      if (!fd || !Array.isArray(fd.items)) throw new Error('该收藏夹快照载荷缺失或已损坏，无法恢复');
+      const ext = state.store.extensions = state.store.extensions || {};
+      const prevMeta = ext.favoritesMeta || null;
+      const nextDoc = {
+        app: 'TavernDeck',
+        updatedAt: Date.now(),
+        folders: Array.isArray(fd.folders) ? JSON.parse(JSON.stringify(fd.folders)) : [],
+        tagList: Array.isArray(fd.tagList) ? fd.tagList.slice() : [],
+        items: JSON.parse(JSON.stringify(fd.items)),
+      };
+      const res = await writeBackendJsonFile(FAV_FILE_NAME, nextDoc, { prevFileName: prevMeta?.fileName || '' });
+      ext.favoritesMeta = {
+        fileName: res.fileName || FAV_FILE_NAME,
+        count: nextDoc.items.length,
+        folderCount: nextDoc.folders.length,
+        bytes: res.bytes,
+        updatedAt: nextDoc.updatedAt,
+      };
+      saveStore(state.store);
+      state.isBusy = false;
+      notify('success', `已恢复收藏夹快照「${snap.name}」（共 ${nextDoc.items.length} 条）`);
+      return true;
+    }
+
+    if (snap.kind === 'notes') {
+      const nd = payload?.notesData;
+      if (!nd || !Array.isArray(nd.items)) throw new Error('该笔记快照载荷缺失或已损坏，无法恢复');
+      const ext = state.store.extensions = state.store.extensions || {};
+      const prevMeta = ext.notesMeta || null;
+      const nextDoc = {
+        app: 'TavernDeck',
+        updatedAt: Date.now(),
+        folders: Array.isArray(nd.folders) ? JSON.parse(JSON.stringify(nd.folders)) : [],
+        categories: Array.isArray(nd.categories) ? nd.categories.slice() : ['约定', '生日', '喜好', '设定', '重要', '待办'],
+        items: JSON.parse(JSON.stringify(nd.items)),
+      };
+      const res = await writeBackendJsonFile(NOTE_FILE_NAME, nextDoc, { prevFileName: prevMeta?.fileName || '' });
+      ext.notesMeta = {
+        fileName: res.fileName || NOTE_FILE_NAME,
+        count: nextDoc.items.length,
+        folderCount: nextDoc.folders.length,
+        bytes: res.bytes,
+        updatedAt: nextDoc.updatedAt,
+      };
+      saveStore(state.store);
+      state.isBusy = false;
+      notify('success', `已恢复聊天笔记快照「${snap.name}」（共 ${nextDoc.items.length} 条）`);
+      return true;
+    }
 
     if (snap.kind === 'chat') {
       const msgs = payload?.fullChatData?.messages;
