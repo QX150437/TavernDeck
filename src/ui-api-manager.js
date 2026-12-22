@@ -101,8 +101,11 @@ function renderApiEditPopup(sp, selectLayerEl) {
   const isEdit = !!sp.id;
   const models = Array.isArray(sp.fetchedModels) ? sp.fetchedModels : [];
   const lockedBackend = sp.keyStorage !== 'session' && isApiSecretsLocked();
-  const modelListHtml = models.length > 0
-    ? `<datalist id='td-api-model-datalist'>${models.map((m) => `<option value='${escapeHtml(m)}'></option>`).join('')}</datalist>`
+  const modelPickerHtml = models.length > 0
+    ? `<select class='td-select' id='td-api-model-pick' style='width:100%;height:32px;font-size:12px;margin-top:4px;'>
+         <option value=''>— 从已拉取的 ${models.length} 个模型中选择 —</option>
+         ${models.map((m) => `<option value='${escapeHtml(m)}' ${m === sp.model ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+       </select>`
     : '';
 
   selectLayerEl.innerHTML = `
@@ -131,10 +134,10 @@ function renderApiEditPopup(sp, selectLayerEl) {
         <div class='td-field'>
           <label class='td-label'>默认模型名</label>
           <div style='display:flex;gap:5px;align-items:center;'>
-            <input class='td-input' id='td-api-model' type='text' ${models.length > 0 ? "list='td-api-model-datalist'" : ''} placeholder='例如：gpt-4o-mini / claude-sonnet-4' value='${escapeHtml(sp.model || '')}' style='flex:1;min-width:0;' />
+            <input class='td-input' id='td-api-model' type='text' placeholder='例如：gpt-4o-mini / claude-sonnet-4' value='${escapeHtml(sp.model || '')}' style='flex:1;min-width:0;' />
             <button type='button' class='td-btn sm' data-action='api-form-fetch-models' style='flex-shrink:0;'>拉取</button>
           </div>
-          ${modelListHtml}
+          ${modelPickerHtml}
         </div>
         <div class='td-field'>
           <label class='td-label'>密钥存储方式</label>
@@ -527,6 +530,17 @@ export const apiManagerUiModule = {
   handleChange(e) {
     const target = e.target;
     if (!target) return false;
+    if (target.id === 'td-api-model-pick' && state.selectPopup?.type === 'apiEditForm') {
+      const picked = String(target.value || '').trim();
+      if (picked) {
+        const sp = state.selectPopup;
+        syncFormFromDom(sp, uiCtx.getSelectLayer());
+        sp.model = picked;
+        const inp = uiCtx.getSelectLayer()?.querySelector('#td-api-model');
+        if (inp) inp.value = picked;
+      }
+      return true;
+    }
     if (target.id === 'td-api-storage' && state.selectPopup?.type === 'apiEditForm') {
       syncFormFromDom(state.selectPopup, uiCtx.getSelectLayer());
       uiCtx.renderSelectPopup();
