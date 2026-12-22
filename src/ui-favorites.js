@@ -98,19 +98,24 @@ function renderFavHlPanelInnerHtml(fav, pc) {
 }
 
 function renderFavFsSelBarInnerHtml(fav, pc) {
-  const curSel = String(pc.selectedText || '').trim();
   const isEditMode = pc.fsMode === 'edit';
-  if (!curSel && !isEditMode) return '';
+  if (!isEditMode) return '';
+  const curSel = String(pc.selectedText || '').trim();
   const activeColor = HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'yellow';
   const totalCount = getNormalizedHighlights(fav).length + getNormalizedAnnotations(fav).length;
   return `
-    ${renderHlSwatchesHtml(activeColor)}
-    <button type='button' class='td-btn xs ${curSel ? 'warn' : ''}' data-action='fav-add-highlight'>${curSel ? `高亮 (${curSel.length})` : '+ 高亮'}</button>
-    <button type='button' class='td-btn xs ${curSel ? 'primary' : ''}' data-action='fav-add-annotation'>${curSel ? `批注 (${curSel.length})` : '+ 批注'}</button>
-    ${curSel ? `
-      <button type='button' class='td-btn xs' data-action='fav-sel-to-highlight'>词句</button>
-      <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>笔记</button>` : ''}
-    ${isEditMode && totalCount > 0 ? `<button type='button' class='td-btn xs' data-action='fav-open-anno-mgr'>管理 (${totalCount})</button>` : ''}`;
+    <div class='td-fav-fs-sel-row'>
+      ${renderHlSwatchesHtml(activeColor)}
+      <span class='td-fav-fs-sel-hint'>${curSel ? `已选 ${curSel.length} 字` : '编辑模式'}</span>
+      ${totalCount > 0 ? `<button type='button' class='td-btn xs' data-action='fav-open-anno-mgr' style='margin-left:auto;'>管理 (${totalCount})</button>` : ''}
+    </div>
+    <div class='td-fav-fs-sel-row'>
+      <button type='button' class='td-btn xs ${curSel ? 'warn' : ''}' data-action='fav-add-highlight'>${curSel ? '高亮' : '+ 高亮'}</button>
+      <button type='button' class='td-btn xs ${curSel ? 'primary' : ''}' data-action='fav-add-annotation'>${curSel ? '批注' : '+ 批注'}</button>
+      ${curSel ? `
+        <button type='button' class='td-btn xs' data-action='fav-sel-to-highlight'>存词句</button>
+        <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>记笔记</button>` : ''}
+    </div>`;
 }
 
 function syncFavSelectionUi(fav, pc) {
@@ -2845,20 +2850,15 @@ export const favoritesUiModule = {
     if (state.modal?.type === 'favorites') {
       const m = state.modal;
       if (action === 'fav-open-snapshots') {
-        state.modal = {
-          type: 'snapshots',
+        state.selectPopup = {
+          type: 'quickSnapshot',
           kind: 'favorites',
-          targetBook: '',
-          createMode: 'full',
-          filter: 'all',
-          search: '',
-          draftName: '',
-          draftNote: '',
-          createOpen: false,
-          expandedCardId: null,
-          compareBaseId: null,
+          targetName: '收藏夹',
+          mode: 'full',
+          name: '',
+          note: '',
         };
-        uiCtx.renderModal();
+        uiCtx.renderSelectPopup();
         return true;
       }
       if (action === 'fav-open-reader') {

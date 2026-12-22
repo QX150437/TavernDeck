@@ -1170,20 +1170,15 @@ export const notesUiModule = {
     const m = state.modal;
 
     if (action === 'note-open-snapshots') {
-      state.modal = {
-        type: 'snapshots',
+      state.selectPopup = {
+        type: 'quickSnapshot',
         kind: 'notes',
-        targetBook: '',
-        createMode: 'full',
-        filter: 'all',
-        search: '',
-        draftName: '',
-        draftNote: '',
-        createOpen: false,
-        expandedCardId: null,
-        compareBaseId: null,
+        targetName: '聊天笔记',
+        mode: 'full',
+        name: '',
+        note: '',
       };
-      uiCtx.renderModal();
+      uiCtx.renderSelectPopup();
       return true;
     }
     if (action === 'note-batch-tags') {

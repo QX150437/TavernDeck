@@ -283,31 +283,38 @@ export const snapshotsUiModule = {
     const m = state.modal;
     if (!m) return false;
     const isWb = sp.kind === 'worldbook';
-    const targetName = sp.targetName || (isWb ? m.bookName : (m.presetName === 'in_use' ? state.presetName : m.presetName));
-    const mode = sp.mode === 'full' ? 'full' : 'state';
+    const isFav = sp.kind === 'favorites';
+    const isNote = sp.kind === 'notes';
+    const isJournal = isFav || isNote;
+    const kindLabel = isFav ? '收藏夹' : (isNote ? '聊天笔记' : (isWb ? '世界书' : '预设'));
+    const targetName = sp.targetName || (isJournal ? kindLabel : (isWb ? m.bookName : (m.presetName === 'in_use' ? state.presetName : m.presetName)));
+    const mode = isJournal ? 'full' : (sp.mode === 'full' ? 'full' : 'state');
+    const modeHtml = isJournal
+      ? `<div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>完整保存当前${kindLabel}的全部条目、文件夹与标签至酒馆后端文件，可在「快照中心」中查看与恢复。</div>`
+      : `<div class='td-seg-grid'>
+           <button type='button' class='td-seg-card ${mode === 'state' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='state' style='padding:8px 10px;'>
+             <div class='td-seg-title' style='font-size:12.5px;'>开关状态快照</div>
+             <div class='td-seg-desc'>极轻量，记录条目启用状态</div>
+           </button>
+           <button type='button' class='td-seg-card single-card ${mode === 'full' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='full' style='padding:8px 10px;'>
+             <div class='td-seg-title' style='font-size:12.5px;'>${isWb ? '完整世界书快照' : '完整预设快照'}</div>
+             <div class='td-seg-desc'>${isWb ? '含全部条目正文与策略' : '含全部正文、正则与生成参数'}</div>
+           </button>
+         </div>`;
 
     selectLayerEl.innerHTML = `
       <div class='td-modal td-modal-sm'>
         <div class='td-modal-head'>
-          <div class='td-modal-title'>${ICONS.camera} 新建${isWb ? '世界书' : '预设'}快照</div>
+          <div class='td-modal-title'>${ICONS.camera} 新建${kindLabel}快照</div>
           <button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
         </div>
         <div class='td-modal-body'>
-          <div style='font-size:12px;color:var(--td-text-muted);'>目标：<strong>${escapeHtml(targetName)}</strong>${m.dirty ? " <span class='td-mode-tag single'>含当前未保存编辑</span>" : ''}</div>
+          <div style='font-size:12px;color:var(--td-text-muted);'>目标：<strong>${escapeHtml(targetName)}</strong>${!isJournal && m.dirty ? " <span class='td-mode-tag single'>含当前未保存编辑</span>" : ''}</div>
           <div class='td-field'>
             <input class='td-input' id='td-qsnap-name' type='text' placeholder='快照名称（留空自动生成）' value='${escapeHtml(sp.name || '')}' style='height:34px;font-size:13.5px;' />
             <input class='td-input' id='td-qsnap-note' type='text' placeholder='备注说明（可选）' value='${escapeHtml(sp.note || '')}' style='height:34px;font-size:13.5px;' />
           </div>
-          <div class='td-seg-grid'>
-            <button type='button' class='td-seg-card ${mode === 'state' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='state' style='padding:8px 10px;'>
-              <div class='td-seg-title' style='font-size:12.5px;'>开关状态快照</div>
-              <div class='td-seg-desc'>极轻量，记录条目启用状态</div>
-            </button>
-            <button type='button' class='td-seg-card single-card ${mode === 'full' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='full' style='padding:8px 10px;'>
-              <div class='td-seg-title' style='font-size:12.5px;'>${isWb ? '完整世界书快照' : '完整预设快照'}</div>
-              <div class='td-seg-desc'>${isWb ? '含全部条目正文与策略' : '含全部正文、正则与生成参数'}</div>
-            </button>
-          </div>
+          ${modeHtml}
         </div>
         <div class='td-modal-foot'>
           <button class='td-btn' data-action='close-select-popup'>取消</button>
@@ -623,7 +630,11 @@ export const snapshotsUiModule = {
 
         withBtnLoading(actionEl, async () => {
           let snap = null;
-          if (sp.kind === 'worldbook' && m?.type === 'worldbookDetail') {
+          if (sp.kind === 'favorites') {
+            snap = await captureFavoritesSnapshotData(customName, { note: customNote });
+          } else if (sp.kind === 'notes') {
+            snap = await captureNotesSnapshotData(customName, { note: customNote });
+          } else if (sp.kind === 'worldbook' && m?.type === 'worldbookDetail') {
             const entries = cloneWorldbookEntries(m.entries || []);
             let enabledCount = 0;
             const entryStates = entries.map((ent) => {
@@ -703,7 +714,8 @@ export const snapshotsUiModule = {
             state.selectPopup = null;
             uiCtx.renderSelectPopup();
             uiCtx.renderMain();
-            notify('success', `已保存${sp.kind === 'worldbook' ? '世界书' : '预设'}快照「${snap.name}」`);
+            const savedKindLabel = sp.kind === 'favorites' ? '收藏夹' : (sp.kind === 'notes' ? '聊天笔记' : (sp.kind === 'worldbook' ? '世界书' : '预设'));
+            notify('success', `已保存${savedKindLabel}快照「${snap.name}」`);
           }
         }, '保存中...').catch((err) => {
           sp._saving = false;
