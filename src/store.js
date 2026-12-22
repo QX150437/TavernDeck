@@ -1160,8 +1160,10 @@ export function getStorageDiagnostics(devLogCount = 0) {
 
   const favMeta = extObj.favoritesMeta && typeof extObj.favoritesMeta === 'object' ? extObj.favoritesMeta : null;
   const noteMeta = extObj.notesMeta && typeof extObj.notesMeta === 'object' ? extObj.notesMeta : null;
+  const apiSecretsMeta = extObj.apiSecretsMeta && typeof extObj.apiSecretsMeta === 'object' ? extObj.apiSecretsMeta : null;
   const favoritesBytes = Number(favMeta?.bytes) || 0;
   const notesBytes = Number(noteMeta?.bytes) || 0;
+  const apiSecretsBytes = Number(apiSecretsMeta?.bytes) || 0;
 
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
@@ -1325,7 +1327,13 @@ export function getStorageDiagnostics(devLogCount = 0) {
         bytes: notesBytes,
         updatedAt: Number(noteMeta.updatedAt) || 0,
       } : null,
-      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes,
+      apiSecretsMeta: apiSecretsMeta ? {
+        fileName: normalizeBackendFileName(apiSecretsMeta.fileName) || 'taverndeck_api_secrets.json',
+        encrypted: !!apiSecretsMeta.encrypted,
+        bytes: apiSecretsBytes,
+        updatedAt: Number(apiSecretsMeta.updatedAt) || 0,
+      } : null,
+      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes,
       items: backendItems,
       logItems: Object.values(backendLogMetaMap)
         .filter((it) => it && it.date)
@@ -1389,7 +1397,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
       orphanCount: orphanPayloadIds.length,
       missingPayloadCount: missingPayloadSnaps.length,
     },
-    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + tdLocalStorageBytes,
+    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes + tdLocalStorageBytes,
   };
 }
 
