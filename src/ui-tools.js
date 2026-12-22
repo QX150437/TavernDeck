@@ -21,7 +21,10 @@ import {
 } from './store.js';
 import { formatTime } from './utils.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
-import { getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport } from './dev-tools.js';
+import {
+  getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport,
+  getHostLogs, clearHostLogs, formatHostLogsReport, formatSingleHostLogReport, setHostLogCaptureEnabled,
+} from './dev-tools.js';
 import { ICONS, uiCtx, formatByteSize, openConfirm, confirmBySetting, withBtnLoading } from './ui-common.js';
 
 let lsSearchTimer = null;
@@ -390,17 +393,34 @@ export const toolsUiModule = {
     }
 
     if (m.type === 'logs') {
+      const tab = m.tab === 'host' ? 'host' : 'td';
+      const isHost = tab === 'host';
       const levelFilter = m.filter || 'ALL';
-      const allLogs = getDevLogs('ALL');
+      const allTdLogs = getDevLogs('ALL');
+      const allHostLogs = getHostLogs('ALL');
+      const allLogs = isHost ? allHostLogs : allTdLogs;
       const errCount = allLogs.filter((l) => l.level === 'ERR').length;
       const warnCount = allLogs.filter((l) => l.level === 'WARN').length;
       const infoCount = allLogs.filter((l) => l.level === 'INFO').length;
-      const logs = getDevLogs(levelFilter);
+      const logs = isHost ? getHostLogs(levelFilter) : getDevLogs(levelFilter);
+      const captureOn = state.store?.settings?.captureHostLogs !== false;
 
       modalLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
-          <div class='td-modal-head'><div class='td-modal-title'>${ICONS.code} 运行日志 (${allLogs.length})</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='logs' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div>
-          <div class='td-modal-body td-picker-body'>
+          <div class='td-modal-head'><div class='td-modal-title'>${ICONS.code} 运行日志 (${allTdLogs.length}/${allHostLogs.length})</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='logs' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div>
+          <div class='td-modal-body td-picker-body' style='gap:7px;'>
+            <div class='td-source-tabs' style='grid-template-columns:1fr 1fr;'>
+              <button type='button' class='td-source-tab ${!isHost ? 'active' : ''}' data-action='logs-set-tab' data-tab='td'>总控台 (${allTdLogs.length})</button>
+              <button type='button' class='td-source-tab ${isHost ? 'active' : ''}' data-action='logs-set-tab' data-tab='host'>酒馆 / 扩展 (${allHostLogs.length})</button>
+            </div>
+            ${isHost ? `
+              <div class='td-setting-row' style='padding:6px 10px;'>
+                <div style='min-width:0;'>
+                  <div style='font-size:12px;font-weight:700;'>监控酒馆前端日志（最多 300 条）</div>
+                  <div style='font-size:11px;color:var(--td-text-muted);'>捕获浏览器 console 警告/报错/信息及未捕获异常</div>
+                </div>
+                <button type='button' class='td-switch sm ${captureOn ? 'on' : ''}' data-action='logs-toggle-host-capture'></button>
+              </div>` : ''}
             <div class='td-filter-bar'>
               <button class='td-chip ${levelFilter === 'ALL' ? 'active' : ''}' data-action='logs-set-filter' data-filter='ALL'>全部 (${allLogs.length})</button>
               <button class='td-chip ${levelFilter === 'ERR' ? 'active' : ''}' data-action='logs-set-filter' data-filter='ERR'>错误 (${errCount})</button>
@@ -415,9 +435,25 @@ export const toolsUiModule = {
             </div>
             <div class='td-picker-list td-scroll'>
               ${logs.length === 0
-                ? "<div class='td-group-empty'>当前筛选下暂无日志记录</div>"
+                ? `<div class='td-group-empty'>${isHost && !captureOn ? '已暂停监控酒馆前端日志' : '当前筛选下暂无日志记录'}</div>`
                 : logs.map((l, idx) => {
                     const cls = l.level === 'ERR' ? 'is-err' : (l.level === 'WARN' ? 'is-warn' : 'is-info');
+                    if (isHost) {
+                      return `
+                        <div class='td-log-row ${cls}'>
+                          <div class='td-log-head'>
+                            <span class='td-log-badge'>${escapeHtml(l.level)}</span>
+                            ${l.source ? `<span class='td-src-badge'>${escapeHtml(l.source)}</span>` : ''}
+                            <span class='td-log-main'>[${escapeHtml(l.time)}] ${escapeHtml(l.message)}</span>
+                            <button type='button' class='td-btn xs icon-only' data-action='logs-copy-one' data-lidx='${idx}' title='复制本条日志'>${ICONS.copy}</button>
+                          </div>
+                          ${l.stack ? `
+                            <details class='td-log-details'>
+                              <summary>查看调用堆栈</summary>
+                              <div class='td-log-detail-body'>${escapeHtml(l.stack)}</div>
+                            </details>` : ''}
+                        </div>`;
+                    }
                     const hasExtra = !!(l.step || l.uiContext || l.trail || l.stack);
                     return `
                       <div class='td-log-row ${cls}'>
@@ -1427,33 +1463,59 @@ export const toolsUiModule = {
       return true;
     }
 
-    if (action === 'open-logs') { state.modal = { type: 'logs', filter: 'ALL' }; uiCtx.renderModal(); return true; }
+    if (action === 'open-logs') { state.modal = { type: 'logs', tab: 'td', filter: 'ALL' }; uiCtx.renderModal(); return true; }
+    if (action === 'logs-set-tab' && state.modal?.type === 'logs') {
+      state.modal.tab = actionEl.getAttribute('data-tab') === 'host' ? 'host' : 'td';
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'logs-toggle-host-capture' && state.modal?.type === 'logs') {
+      const next = !(state.store?.settings?.captureHostLogs !== false);
+      state.store.settings.captureHostLogs = next;
+      saveStore(state.store);
+      setHostLogCaptureEnabled(next);
+      uiCtx.renderModal();
+      notify('info', next ? '已开启酒馆前端日志监控' : '已暂停酒馆前端日志监控');
+      return true;
+    }
     if (action === 'logs-set-filter' && state.modal?.type === 'logs') { state.modal.filter = actionEl.getAttribute('data-filter') || 'ALL'; uiCtx.renderModal(); return true; }
     if (action === 'logs-refresh' && state.modal?.type === 'logs') { uiCtx.renderModal(); return true; }
     if (action === 'logs-clear' && state.modal?.type === 'logs') {
+      const isHost = state.modal.tab === 'host';
       confirmBySetting('clearCacheAndLogs', {
-        title: '清空运行日志确认',
-        message: '确定要清空当前运行日志界面显示吗？（后端按天存档不受影响）',
+        title: isHost ? '清空酒馆/扩展日志确认' : '清空运行日志确认',
+        message: isHost ? '确定要清空当前缓冲的酒馆/扩展前端日志吗？' : '确定要清空当前运行日志界面显示吗？（后端按天存档不受影响）',
         confirmText: '确认清空',
         confirmClass: 'warn',
-        onConfirm: () => { clearDevLogs(); uiCtx.renderModal(); },
+        onConfirm: () => {
+          if (isHost) clearHostLogs();
+          else clearDevLogs();
+          uiCtx.renderModal();
+        },
       });
       return true;
     }
     if (action === 'logs-copy' && state.modal?.type === 'logs') {
-      copyToClipboard(formatLogsReport(state.modal.filter || 'ALL')).then(() => notify('success', '日志已复制到剪贴板')).catch((err) => { logError('复制日志失败', err); notify('error', '复制失败'); });
+      const isHost = state.modal.tab === 'host';
+      const txt = isHost ? formatHostLogsReport(state.modal.filter || 'ALL') : formatLogsReport(state.modal.filter || 'ALL');
+      copyToClipboard(txt).then(() => notify('success', '日志已复制到剪贴板')).catch((err) => { logError('复制日志失败', err); notify('error', '复制失败'); });
       return true;
     }
     if (action === 'logs-copy-one' && state.modal?.type === 'logs') {
-      const list = getDevLogs(state.modal.filter || 'ALL');
+      const isHost = state.modal.tab === 'host';
+      const list = isHost ? getHostLogs(state.modal.filter || 'ALL') : getDevLogs(state.modal.filter || 'ALL');
       const item = list[Number(actionEl.getAttribute('data-lidx'))];
       if (!item) return true;
-      copyToClipboard(formatSingleLogReport(item)).then(() => notify('success', '该条日志已复制')).catch((err) => { logError('复制单条日志失败', err); notify('error', '复制失败'); });
+      const txt = isHost ? formatSingleHostLogReport(item) : formatSingleLogReport(item);
+      copyToClipboard(txt).then(() => notify('success', '该条日志已复制')).catch((err) => { logError('复制单条日志失败', err); notify('error', '复制失败'); });
       return true;
     }
     if (action === 'logs-export' && state.modal?.type === 'logs') {
+      const isHost = state.modal.tab === 'host';
       const filter = state.modal.filter || 'ALL';
-      downloadTextFile(formatLogsReport(filter), `TavernDeck-logs-${new Date().toISOString().slice(0, 10)}.txt`);
+      const txt = isHost ? formatHostLogsReport(filter) : formatLogsReport(filter);
+      const fname = `${isHost ? 'SillyTavern-host-logs' : 'TavernDeck-logs'}-${new Date().toISOString().slice(0, 10)}.txt`;
+      downloadTextFile(txt, fname);
       notify('success', '已导出运行日志 (.txt)');
       return true;
     }

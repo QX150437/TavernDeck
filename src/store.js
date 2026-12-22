@@ -342,6 +342,7 @@ export function createDefaultStore() {
         jailbreakPreset: '',
         model: '',
       },
+      captureHostLogs: true,
       confirmOptions: Object.assign({}, DEFAULT_CONFIRM_OPTIONS),
       unlockOrbSliders: false,
       orbSize: 50,
@@ -451,6 +452,7 @@ export function loadStore() {
       def.settings.collapsedEntryItems,
       (raw.settings && raw.settings.collapsedEntryItems) || {},
     );
+    settings.captureHostLogs = raw.settings?.captureHostLogs !== false;
     settings.confirmOptions = Object.assign(
       {},
       DEFAULT_CONFIRM_OPTIONS,

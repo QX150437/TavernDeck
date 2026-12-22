@@ -17,6 +17,69 @@ import {
 
 let cropDrag = null;
 
+const CONFIRM_OPT_META = {
+  deleteData: {
+    title: '删除数据与内容（高风险）',
+    defaultOn: true,
+    items: [
+      '收藏夹「高亮与批注管理」：删除单条文本高亮',
+      '收藏夹「高亮与批注管理」：删除单条划线批注',
+      '收藏夹「编辑批注」弹窗：删除批注',
+      '收藏夹预览：移除高亮 / 移除批注',
+      '角色卡编辑「开场白」：删除单条开场白',
+    ],
+  },
+  clearAndTrash: {
+    title: '清空集合与彻底删除（高风险）',
+    defaultOn: true,
+    items: [
+      '存储管理 → 本地存储「回收站」：彻底删除单个批次',
+      '存储管理 → MVU 加精记录：清除单个聊天的加精记录',
+    ],
+  },
+  discardDraft: {
+    title: '丢弃草稿与清除自定义图标（高风险）',
+    defaultOn: true,
+    items: [
+      '预设 / 世界书对比缝合：丢弃未保存的缝合草稿',
+      '存储管理：清除单个或全部对比缝合草稿',
+      '预设 / 世界书管理：丢弃未保存的详情编辑草稿',
+      '存储管理：清除单个 AI 编辑草稿',
+      '单条目编辑器草稿横幅：丢弃未保存草稿',
+      '设置 → 悬浮球图标：清除自定义图标并恢复默认',
+    ],
+  },
+  unbindAndRemove: {
+    title: '解绑来源与移除关联（中风险）',
+    defaultOn: false,
+    items: [
+      '方案管理 / 方案绑定弹窗：点击来源标签 × 解除来源预设绑定',
+      '方案绑定弹窗：「全部不选(解绑)」',
+      '角色卡编辑「基础」栏：移除已选的附加世界书',
+    ],
+  },
+  clearCacheAndLogs: {
+    title: '清空日志、缓存与忽略记录（中风险）',
+    defaultOn: false,
+    items: [
+      '运行日志 / 存储管理：清空总控台或酒馆/扩展日志显示缓冲',
+      '存储管理：移除或清空临时加载的未绑定世界书索引',
+      '存储管理：清除单个预设的变量检测忽略记录',
+      '变量初始化检测：全部取消忽略',
+    ],
+  },
+  clearAiInputs: {
+    title: '清空 AI 输入与勾选（低风险）',
+    defaultOn: false,
+    items: [
+      'AI 智能编辑预设 / 世界书：清空修改/生成指令文本',
+      'AI 智能编辑预设 / 世界书：清空已勾选待编辑条目',
+      'AI 编辑（通用参考条目）：清空已选参考条目',
+      'AI 编辑 / 生成 User 人设：清空人设指令文本',
+    ],
+  },
+};
+
 function getBrowserFullscreenEl() {
   if (typeof document === 'undefined') return null;
   return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
@@ -261,6 +324,35 @@ export function renderSelectPopup() {
     if (mod && typeof mod.renderSelectPopup === 'function' && mod.renderSelectPopup(sp, layer)) {
       return;
     }
+  }
+
+  if (sp.type === 'confirmOptDetail') {
+    const meta = CONFIRM_OPT_META[sp.key];
+    if (!meta) return;
+    const isOn = state.store?.settings?.confirmOptions?.[sp.key] ?? meta.defaultOn;
+    const listHtml = meta.items.map((txt) => `<li style='font-size:12.5px;line-height:1.55;color:var(--td-text);'>${escapeHtml(txt)}</li>`).join('');
+    layer.innerHTML = `
+      <div class='td-modal td-modal-sm'>
+        <div class='td-modal-head'>
+          <div class='td-modal-title'>${ICONS.help} ${escapeHtml(meta.title)}</div>
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
+        <div class='td-modal-body' style='gap:9px;'>
+          <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>
+            <span class='td-mode-tag ${isOn ? 'ok' : 'is-ignored'}'>当前：${isOn ? '已开启' : '已关闭'}</span>
+            <span class='td-src-badge'>默认：${meta.defaultOn ? '开启' : '关闭'}</span>
+          </div>
+          <div class='td-help-sec'>
+            <div class='td-help-sec-title'>受影响的功能（共 ${meta.items.length} 项）</div>
+            <ul class='td-help-list'>${listHtml}</ul>
+          </div>
+        </div>
+        <div class='td-modal-foot'>
+          <button type='button' class='td-btn primary' data-action='close-select-popup'>知道了</button>
+        </div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return;
   }
 
   if (sp.type === 'aiItemPreview') {
@@ -751,28 +843,46 @@ export const settingsUiModule = {
                 <button type='button' class='td-btn sm warn' data-action='confirm-opts-reset'>恢复默认</button>
               </div>
               <div class='td-setting-row'>
-                <div><div class='td-setting-title'>删除数据与内容（高风险）</div><div class='td-setting-desc'>高亮、批注、开场白等删除操作（默认开启）</div></div>
-                <button type='button' class='td-switch ${confirmOpts.deleteData ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='deleteData'></button>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>删除数据与内容（高风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='deleteData'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.deleteData ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='deleteData'></button>
+                </div>
               </div>
               <div class='td-setting-row'>
-                <div><div class='td-setting-title'>清空集合与彻底删除（高风险）</div><div class='td-setting-desc'>彻底删除回收站批次、清除单条 MVU 加精等（默认开启）</div></div>
-                <button type='button' class='td-switch ${confirmOpts.clearAndTrash ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearAndTrash'></button>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>清空集合与彻底删除（高风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='clearAndTrash'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.clearAndTrash ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearAndTrash'></button>
+                </div>
               </div>
               <div class='td-setting-row'>
-                <div><div class='td-setting-title'>丢弃草稿与清除自定义图标（高风险）</div><div class='td-setting-desc'>丢弃缝合/详情/条目草稿、恢复默认悬浮球图标（默认开启）</div></div>
-                <button type='button' class='td-switch ${confirmOpts.discardDraft ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='discardDraft'></button>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>丢弃草稿与清除自定义图标（高风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='discardDraft'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.discardDraft ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='discardDraft'></button>
+                </div>
               </div>
               <div class='td-setting-row'>
-                <div><div class='td-setting-title'>解绑来源与移除关联（中风险）</div><div class='td-setting-desc'>解除方案来源绑定、清空绑定、移除附加世界书（默认关闭）</div></div>
-                <button type='button' class='td-switch ${confirmOpts.unbindAndRemove ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='unbindAndRemove'></button>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>解绑来源与移除关联（中风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='unbindAndRemove'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.unbindAndRemove ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='unbindAndRemove'></button>
+                </div>
               </div>
               <div class='td-setting-row'>
-                <div><div class='td-setting-title'>清空日志、缓存与忽略记录（中风险）</div><div class='td-setting-desc'>清空运行日志缓冲、未绑定世界书索引、全部取消忽略（默认关闭）</div></div>
-                <button type='button' class='td-switch ${confirmOpts.clearCacheAndLogs ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearCacheAndLogs'></button>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>清空日志、缓存与忽略记录（中风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='clearCacheAndLogs'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.clearCacheAndLogs ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearCacheAndLogs'></button>
+                </div>
               </div>
               <div class='td-setting-row'>
-                <div><div class='td-setting-title'>清空 AI 输入与勾选（低风险）</div><div class='td-setting-desc'>清空 AI 编辑指令文本框、待编辑与参考条目勾选（默认关闭）</div></div>
-                <button type='button' class='td-switch ${confirmOpts.clearAiInputs ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearAiInputs'></button>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>清空 AI 输入与勾选（低风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='clearAiInputs'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.clearAiInputs ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearAiInputs'></button>
+                </div>
               </div>
             </div>
           </details>
@@ -861,6 +971,14 @@ export const settingsUiModule = {
           notify('info', '已恢复默认悬浮球图标');
         },
       });
+      return true;
+    }
+    if (action === 'confirm-opt-info') {
+      const key = actionEl.getAttribute('data-key');
+      if (key && CONFIRM_OPT_META[key]) {
+        state.selectPopup = { type: 'confirmOptDetail', key };
+        renderSelectPopup();
+      }
       return true;
     }
     if (action === 'toggle-confirm-opt') {

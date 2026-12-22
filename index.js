@@ -6,7 +6,7 @@ import {
   onTavernChatChanged, onTavernGenerationStarted, onTavernMessageReceived,
   onTavernCharacterMessageRendered, onTavernGenerationEnded,
 } from './src/native-ui.js';
-import { initDevErrorCapture, setDevLogPersistHandler, recordOpStep } from './src/dev-tools.js';
+import { initDevErrorCapture, setDevLogPersistHandler, setHostLogCaptureEnabled, recordOpStep } from './src/dev-tools.js';
 import { updatePickerList, updateSnapshotList, syncPreviewStatusUi, renderModal } from './src/ui-views.js';
 import { repositionUI } from './src/ui-drag.js';
 import {
@@ -25,6 +25,7 @@ async function syncAndRefresh() {
   recordOpStep('酒馆状态同步', initialSynced ? '事件防抖刷新' : '首次启动同步');
   try {
     state.store = loadStore();
+    setHostLogCaptureEnabled(state.store?.settings?.captureHostLogs !== false);
     flushBackendLogQueue();
     await refreshAllCatalogs();
     if (!initialSynced) {
@@ -128,6 +129,7 @@ function bootstrap() {
   initDevErrorCapture();
   setDevLogPersistHandler(enqueueBackendLogPersist);
   state.store = loadStore();
+  setHostLogCaptureEnabled(state.store?.settings?.captureHostLogs !== false);
   syncNotifyRuntimeConfig(state.store.settings);
   mountUI();
   syncNativeToastHook();

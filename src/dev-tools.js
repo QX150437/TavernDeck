@@ -1,10 +1,13 @@
 import { APP_NAME, APP_VERSION } from './utils.js';
 
 const logBuffer = [];
+const hostLogBuffer = [];
 const opStepBuffer = [];
 const MAX_LOGS = 200;
+const MAX_HOST_LOGS = 300;
 const MAX_STEPS = 15;
 let captureInstalled = false;
+let hostLogCaptureEnabled = true;
 let currentUiContext = '主面板';
 let persistLogHandler = null;
 
@@ -102,6 +105,62 @@ export function setDevUiContext(ctxLabel) {
 
 export function setDevLogPersistHandler(fn) {
   persistLogHandler = typeof fn === 'function' ? fn : null;
+}
+
+export function setHostLogCaptureEnabled(enabled) {
+  hostLogCaptureEnabled = enabled !== false;
+}
+
+function extractHostSourceLabel(text, stackOrFile = '') {
+  const sf = String(stackOrFile || '');
+  const extMatch = sf.match(/extensions\/(?:third-party\/)?([^/?#:\s]+)/i);
+  if (extMatch && extMatch[1]) return `扩展:${extMatch[1]}`;
+  if (/\/scripts\//i.test(sf)) return '酒馆核心';
+  const bracket = String(text || '').trim().match(/^\[([^\]\n]{1,28})\]/);
+  if (bracket && bracket[1]) return bracket[1].trim();
+  return '酒馆/其他';
+}
+
+export function pushHostLog(level, message, extra = {}) {
+  if (!hostLogCaptureEnabled) return;
+  const now = new Date();
+  const entry = {
+    date: getNowDateStr(now),
+    time: getNowTimeStr(now),
+    ts: now.getTime(),
+    level: level || 'INFO',
+    source: extra.source || extractHostSourceLabel(message, extra.stack || ''),
+    message: String(message || '').slice(0, 1200),
+    stack: extra.stack ? String(extra.stack).slice(0, 800) : '',
+  };
+  hostLogBuffer.unshift(entry);
+  if (hostLogBuffer.length > MAX_HOST_LOGS) hostLogBuffer.length = MAX_HOST_LOGS;
+}
+
+export function getHostLogs(levelFilter = 'ALL') {
+  if (!levelFilter || levelFilter === 'ALL') return hostLogBuffer.slice();
+  return hostLogBuffer.filter((l) => l.level === levelFilter);
+}
+
+export function clearHostLogs() {
+  hostLogBuffer.length = 0;
+}
+
+export function formatSingleHostLogReport(l) {
+  if (!l) return '';
+  const lines = [`[${l.date ? `${l.date} ` : ''}${l.time}][${l.level}]${l.source ? `[${l.source}]` : ''} ${l.message}`];
+  if (l.stack) {
+    lines.push('  调用堆栈:');
+    l.stack.split('\n').forEach((st) => lines.push(`    ${st}`));
+  }
+  return lines.join('\n');
+}
+
+export function formatHostLogsReport(levelFilter = 'ALL') {
+  const list = getHostLogs(levelFilter);
+  const header = `=== SillyTavern 前端日志监控 (${list.length} 条) ===`;
+  if (list.length === 0) return `${header}\n（暂无日志）`;
+  return [header, ...list.map(formatSingleHostLogReport)].join('\n');
 }
 
 export function recordOpStep(stepLabel, detail = '') {
@@ -223,14 +282,18 @@ export function initDevErrorCapture() {
     try {
       const txt = args.map(formatLogArg).join(' ');
       if (txt.includes(APP_NAME)) pushDevLog('INFO', txt);
+      else if (txt.trim()) pushHostLog('INFO', txt);
     } catch (e) {}
     return origInfo.apply(this, args);
   };
   console.warn = function (...args) {
     try {
       const txt = args.map(formatLogArg).join(' ');
+      const stack = extractStackFromArgs(args);
       if (txt.includes(APP_NAME)) {
-        pushDevLog('WARN', txt, { stack: extractStackFromArgs(args) });
+        pushDevLog('WARN', txt, { stack });
+      } else if (txt.trim()) {
+        pushHostLog('WARN', txt, { stack });
       }
     } catch (e) {}
     return origWarn.apply(this, args);
@@ -238,8 +301,11 @@ export function initDevErrorCapture() {
   console.error = function (...args) {
     try {
       const txt = args.map(formatLogArg).join(' ');
+      const stack = extractStackFromArgs(args);
       if (txt.includes(APP_NAME)) {
-        pushDevLog('ERR', txt, { stack: extractStackFromArgs(args) });
+        pushDevLog('ERR', txt, { stack });
+      } else if (txt.trim()) {
+        pushHostLog('ERR', txt, { stack });
       }
     } catch (e) {}
     return origError.apply(this, args);
@@ -249,19 +315,22 @@ export function initDevErrorCapture() {
     const file = String(ev.filename || '');
     const msg = String(ev.message || '');
     const stackStr = ev.error instanceof Error ? String(ev.error.stack || '') : '';
+    const stack = extractStackFromArgs(ev.error ? [ev.error] : []);
+    const formatted = `${msg || 'Uncaught Error'}${file ? ` (${file}:${ev.lineno || 0})` : ''}`;
     if (isOwnSource(file) || isOwnSource(msg) || isOwnSource(stackStr)) {
-      pushDevLog('ERR', `${msg || 'Uncaught Error'} (${file}:${ev.lineno || 0})`, {
-        stack: extractStackFromArgs(ev.error ? [ev.error] : []),
-      });
+      pushDevLog('ERR', formatted, { stack });
+    } else if (msg || file) {
+      pushHostLog('ERR', formatted, { stack, source: extractHostSourceLabel(msg, file || stackStr) });
     }
   });
   window.addEventListener('unhandledrejection', (ev) => {
     const msg = formatLogArg(ev.reason);
     const stackStr = ev.reason instanceof Error ? String(ev.reason.stack || '') : '';
+    const stack = extractStackFromArgs(ev.reason instanceof Error ? [ev.reason] : []);
     if (isOwnSource(msg) || isOwnSource(stackStr)) {
-      pushDevLog('ERR', `UnhandledRejection: ${msg}`, {
-        stack: extractStackFromArgs(ev.reason instanceof Error ? [ev.reason] : []),
-      });
+      pushDevLog('ERR', `UnhandledRejection: ${msg}`, { stack });
+    } else if (msg) {
+      pushHostLog('ERR', `UnhandledRejection: ${msg}`, { stack, source: extractHostSourceLabel(msg, stackStr) });
     }
   });
 }
