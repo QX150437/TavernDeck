@@ -168,7 +168,7 @@ export const presetsUiModule = {
       const baseRegexes = m.savedRegexSnapshot ? JSON.parse(m.savedRegexSnapshot) : [];
       diffDetails = describePresetChanges(baseData, m.data, baseRegexes, m.regexes || []).lines;
     } catch (err) {}
-    openConfirm({
+    confirmBySetting('discardDraft', {
       title: '未保存修改确认',
       message: `预设「${targetName}」有以下未保存变动，关闭后将会丢失，是否保存？`,
       details: diffDetails,
@@ -866,7 +866,7 @@ export const presetsUiModule = {
             getPresetRegexes('in_use', inUseDetail),
           ).lines;
         } catch (err) {}
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: '检测到未保存的预设修改',
           message: `当前预设「${prevName}」与原预设文件存在以下变动，切换至「${nextPreset}」前是否保存？`,
           details: diffDetails,
@@ -901,7 +901,7 @@ export const presetsUiModule = {
           getPresetRegexes('in_use', inUseDetail),
         );
       } catch (err) {}
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: `保存实时修改确认 · ${name}`,
         message: diffRes.hasChanges
           ? `确定要将以下 ${diffRes.count} 项实时变动保存回预设「${name}」吗？`
@@ -1014,7 +1014,7 @@ export const presetsUiModule = {
     }
     if (action === 'pm-delete') {
       const name = actionEl.getAttribute('data-name');
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除预设确认', message: `确定要永久删除预设「${name}」吗？`, confirmText: '确认删除',
         onConfirm: () => deleteSavedPresetSafe(name).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('删除预设失败', err); notify('error', err.message || String(err)); }),
       });
@@ -1274,7 +1274,7 @@ export const presetsUiModule = {
       const idx = Number(actionEl.getAttribute('data-idx'));
       const r = state.modal.regexes?.[idx];
       if (!r) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除预设正则确认',
         message: `确定要从当前预设中永久删除正则 #${idx + 1}「${r.script_name || r.id}」吗？`,
         confirmText: '确认删除',
@@ -1295,7 +1295,7 @@ export const presetsUiModule = {
         uiCtx.renderSelectPopup();
         return true;
       }
-      openConfirm({
+      confirmBySetting('unbindAndRemove', {
         title: '移入未添加池确认', message: `确定要将条目 #${idx + 1}「${p.name || p.id}」移入未添加池吗？`, confirmText: '确认移动', confirmClass: 'warn',
         onConfirm: () => {
           const [moved] = state.modal.data.prompts.splice(idx, 1);
@@ -1307,7 +1307,7 @@ export const presetsUiModule = {
     if (action === 'pm-del-prompt' && state.modal?.type === 'presetDetail') {
       const listName = actionEl.getAttribute('data-list'), idx = Number(actionEl.getAttribute('data-idx'));
       const p = state.modal.data[listName]?.[idx]; if (!p) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除预设条目确认', message: `确定要从当前预设中永久删除条目 #${idx + 1}「${p.name || p.id}」吗？`, confirmText: '确认删除',
         onConfirm: () => { state.modal.data[listName].splice(idx, 1); state.modal.dirty = true; uiCtx.renderModal(); },
       });
@@ -1385,7 +1385,7 @@ export const presetsUiModule = {
         diffRes = describePresetChanges(baseData, m.data, baseRegexes, m.regexes || []);
       } catch (err) {}
       const targetLabel = m.presetName === 'in_use' ? `实时预设 (${state.presetName})` : m.presetName;
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: `保存预设确认 · ${targetLabel}`,
         message: diffRes.hasChanges
           ? `检测到以下 ${diffRes.count} 项变动，确定要保存并持久化到预设「${targetLabel}」吗？`
@@ -1536,7 +1536,7 @@ export const presetsUiModule = {
           await doImport(candName);
           return;
         }
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: '检测到重复预设',
           message: `导入「${candName}」时检测到以下可能重复的已有预设，请选择处理方式：`,
           details: dup.matches.map((mt) => `${mt.name}（${mt.reason}）`),

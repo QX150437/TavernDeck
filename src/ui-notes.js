@@ -7,7 +7,7 @@ import {
 } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt,
+  ICONS, uiCtx, confirmBySetting, openPrompt,
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
 
@@ -790,7 +790,7 @@ export const notesUiModule = {
       }
       if (action === 'note-tm-del') {
         const tag = actionEl.getAttribute('data-tag') || '';
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `删除标签 · ${tag}`,
           message: `确定要删除标签「${tag}」并从所有笔记中移除吗？`,
           confirmText: '确认删除',
@@ -843,7 +843,7 @@ export const notesUiModule = {
         const sp = state.selectPopup;
         const arr = Array.from(sp.selected instanceof Set ? sp.selected : []);
         if (arr.length === 0) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `批量删除标签 (${arr.length} 个)`,
           message: `确定要删除选中的 ${arr.length} 个标签并从所有笔记中移除吗？`,
           confirmText: '确认删除',
@@ -924,7 +924,7 @@ export const notesUiModule = {
         const folder = noteStore.folders.find((f) => f.id === fid);
         if (!folder) return true;
         const usedCnt = noteStore.items.filter((n) => n && n.folderId === fid).length;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '删除文件夹确认',
           message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条笔记将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
           confirmText: '确认删除',
@@ -968,7 +968,7 @@ export const notesUiModule = {
       if (action === 'note-fm-batch-del') {
         const ids = Array.from(sp.selected instanceof Set ? sp.selected : []);
         if (ids.length === 0) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `批量删除文件夹 (${ids.length} 个)`,
           message: `确定要删除选中的 ${ids.length} 个文件夹吗？其中的笔记将移回「未归类」，内容不会丢失。`,
           confirmText: '确认删除',
@@ -1225,7 +1225,7 @@ export const notesUiModule = {
       const folder = noteStore.folders.find((f) => f.id === fid);
       if (!folder) return true;
       const usedCnt = noteStore.items.filter((n) => n && n.folderId === fid).length;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除文件夹确认',
         message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条笔记将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
         confirmText: '确认删除',
@@ -1269,7 +1269,7 @@ export const notesUiModule = {
     if (action === 'note-batch-del') {
       const ids = Array.from(m.selectedIds instanceof Set ? m.selectedIds : []);
       if (ids.length === 0) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: `批量删除笔记 (${ids.length} 条)`,
         message: `确定要永久删除选中的 ${ids.length} 条笔记吗？此操作不可撤销。`,
         confirmText: '确认删除',
@@ -1362,7 +1362,7 @@ export const notesUiModule = {
     }
     if (action === 'note-del') {
       const id = actionEl.getAttribute('data-id');
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除笔记确认', message: '确定要删除这条笔记吗？', confirmText: '确认删除',
         onConfirm: () => { noteStore.items = noteStore.items.filter((x) => x.id !== id); if (m.editingId === id) m.editingId = null; persistNotesToBackend(); uiCtx.renderModal(); notify('info', '笔记已删除'); },
       });

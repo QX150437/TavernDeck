@@ -204,7 +204,7 @@ function presentCompletedAiJob(job) {
     return;
   }
 
-  openConfirm({
+  confirmBySetting('discardDraft', {
     title: 'AI 编辑结果已返回',
     message: `AI 已处理完成并生成 ${ai.results.length} 条结果，当前正在编辑其他未保存内容，是否切换并打开检视界面？`,
     confirmText: '打开检视',
@@ -1273,7 +1273,7 @@ export const aiAssistantUiModule = {
       const tid = actionEl.getAttribute('data-tpl-id');
       const tpl = getAiInstructionTemplates().find((x) => x.id === tid);
       if (!tpl) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除指令模板确认',
         message: `确定要删除常用指令模板「${tpl.name}」吗？`,
         confirmText: '确认删除',

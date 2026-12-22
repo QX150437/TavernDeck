@@ -18,6 +18,7 @@ import {
   loadLsTrashFromBackendIfNeeded, getLsTrashBatches, getLsTrashTotalCount,
   restoreLsTrashItem, restoreLsTrashBatch, deleteLsTrashBatch, clearLsTrash,
   flushBackendLogQueue, getBackendLogDayDetail, deleteBackendLogDay, clearAllBackendLogDays,
+  flushBackendHostLogQueue, getBackendHostLogDayDetail, deleteBackendHostLogDay, clearAllBackendHostLogDays,
 } from './store.js';
 import { formatTime } from './utils.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
@@ -26,6 +27,53 @@ import {
   getHostLogs, clearHostLogs, formatHostLogsReport, formatSingleHostLogReport, setHostLogCaptureEnabled,
 } from './dev-tools.js';
 import { ICONS, uiCtx, formatByteSize, openConfirm, confirmBySetting, withBtnLoading } from './ui-common.js';
+
+const LOG_REMIND_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function parseLogDateTs(dateStr, fallbackTs = 0) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    const t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+    if (!Number.isNaN(t)) return t;
+  }
+  return Number(fallbackTs) || 0;
+}
+
+function getBackendLogCleanupReminderHtml(context = 'storage') {
+  const ext = state.store?.extensions || {};
+  const tdMap = ext.backendLogDays && typeof ext.backendLogDays === 'object' ? ext.backendLogDays : {};
+  const hostMap = ext.backendHostLogDays && typeof ext.backendHostLogDays === 'object' ? ext.backendHostLogDays : {};
+  const allEntries = [...Object.values(tdMap), ...Object.values(hostMap)].filter((x) => x && x.date);
+  if (allEntries.length === 0) return '';
+
+  let oldestTs = Infinity;
+  let totalBytes = 0;
+  allEntries.forEach((it) => {
+    const ts = parseLogDateTs(it.date, it.updatedAt);
+    if (ts > 0 && ts < oldestTs) oldestTs = ts;
+    totalBytes += Number(it.bytes) || 0;
+  });
+  if (!Number.isFinite(oldestTs)) return '';
+
+  const ackAt = Number(ext.backendLogRemindAckAt) || 0;
+  const refTs = ackAt > 0 ? Math.max(oldestTs, ackAt) : oldestTs;
+  const elapsed = Date.now() - refTs;
+  if (elapsed < LOG_REMIND_INTERVAL_MS) return '';
+
+  const daysOld = Math.max(7, Math.floor((Date.now() - oldestTs) / (24 * 60 * 60 * 1000)));
+  const actionBtn = context === 'logs'
+    ? `<button type='button' class='td-btn xs primary' data-action='storage-log-remind-goto'>前往清理</button>`
+    : `<button type='button' class='td-btn xs primary' data-action='storage-log-remind-open'>展开后端日志</button>`;
+
+  return `
+    <div class='td-attr-warn-banner' data-role='backend-log-remind' style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>
+      <span style='flex:1;min-width:160px;'>后端警告/错误日志已累计 ${allEntries.length} 天（${formatByteSize(totalBytes)}），最早距今约 ${daysOld} 天未清理。</span>
+      <span style='display:flex;gap:5px;flex-shrink:0;'>
+        ${actionBtn}
+        <button type='button' class='td-btn xs' data-action='storage-log-remind-ignore'>忽略 (7天后再提醒)</button>
+      </span>
+    </div>`;
+}
 
 let lsSearchTimer = null;
 
@@ -125,10 +173,31 @@ export const toolsUiModule = {
                 <div class='td-storage-sub'>${escapeHtml(it.fileName)}</div>
               </div>
               <div class='td-storage-actions'>
-                <button type='button' class='td-btn sm primary' data-action='storage-view-log-day' data-date='${escapeHtml(it.date)}'>查看</button>
-                <button type='button' class='td-btn sm danger' data-action='storage-del-log-day' data-date='${escapeHtml(it.date)}'>删除</button>
+                <button type='button' class='td-btn sm primary' data-action='storage-view-log-day' data-kind='td' data-date='${escapeHtml(it.date)}'>查看</button>
+                <button type='button' class='td-btn sm danger' data-action='storage-del-log-day' data-kind='td' data-date='${escapeHtml(it.date)}'>删除</button>
               </div>
             </div>`).join('');
+
+      const hostLogItems = Array.isArray(bk.hostLogItems) ? bk.hostLogItems : [];
+      const backendHostLogRowsHtml = hostLogItems.length === 0
+        ? "<div class='td-group-empty'>暂无酒馆/扩展警告/错误日志存档</div>"
+        : hostLogItems.map((it) => `
+            <div class='td-storage-row'>
+              <div class='td-storage-info'>
+                <div class='td-storage-head-row'>
+                  <span class='td-storage-title'>${escapeHtml(it.date)}</span>
+                  ${it.errCount > 0 ? `<span class='td-mode-tag del'>错误 ${it.errCount}</span>` : ''}
+                  ${it.warnCount > 0 ? `<span class='td-mode-tag single'>警告 ${it.warnCount}</span>` : ''}
+                  <span class='td-src-badge'>共 ${it.count} 条${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}</span>
+                </div>
+                <div class='td-storage-sub'>${escapeHtml(it.fileName)}</div>
+              </div>
+              <div class='td-storage-actions'>
+                <button type='button' class='td-btn sm primary' data-action='storage-view-log-day' data-kind='host' data-date='${escapeHtml(it.date)}'>查看</button>
+                <button type='button' class='td-btn sm danger' data-action='storage-del-log-day' data-kind='host' data-date='${escapeHtml(it.date)}'>删除</button>
+              </div>
+            </div>`).join('');
+      const logRemindHtml = getBackendLogCleanupReminderHtml('storage');
 
       const mvuRowsHtml = gv.mvuItems.length === 0
         ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无 MVU 加精记录</div>"
@@ -198,6 +267,7 @@ export const toolsUiModule = {
             </div>
           </div>
           <div class='td-modal-body'>
+            ${logRemindHtml}
             <div class='td-storage-card'>
               <div class='td-storage-card-head'>
                 <span>脚本持久化总占用：<strong>${formatByteSize(d.grandTotalBytes)}</strong></span>
@@ -302,10 +372,17 @@ export const toolsUiModule = {
                 </details>
                 <details class='td-attr-diff-box' ${m.logsOpen !== false ? 'open' : ''}>
                   <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='logsOpen'>
-                    <span>警告/错误日志存档 (按天 · ${bk.logItems.length} 天 · ${formatByteSize(bk.logTotalBytes)})</span>
+                    <span>总控台警告/错误日志存档 (${bk.logItems.length} 天 · ${formatByteSize(bk.logTotalBytes)})</span>
                     ${bk.logItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-all-logs-backend'>清空全部</button>` : ''}
                   </summary>
                   <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendLogRowsHtml}</div>
+                </details>
+                <details class='td-attr-diff-box' ${m.hostLogsOpen !== false ? 'open' : ''}>
+                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='hostLogsOpen'>
+                    <span>酒馆/扩展警告/错误日志存档 (${hostLogItems.length} 天 · ${formatByteSize(bk.hostLogTotalBytes || 0)})</span>
+                    ${hostLogItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-all-host-logs-backend'>清空全部</button>` : ''}
+                  </summary>
+                  <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendHostLogRowsHtml}</div>
                 </details>
                 <div class='td-storage-row'>
                   <div class='td-storage-info'>
@@ -409,6 +486,7 @@ export const toolsUiModule = {
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'><div class='td-modal-title'>${ICONS.code} 运行日志 (${allTdLogs.length}/${allHostLogs.length})</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='logs' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div>
           <div class='td-modal-body td-picker-body' style='gap:7px;'>
+            ${getBackendLogCleanupReminderHtml('logs')}
             <div class='td-source-tabs' style='grid-template-columns:1fr 1fr;'>
               <button type='button' class='td-source-tab ${!isHost ? 'active' : ''}' data-action='logs-set-tab' data-tab='td'>总控台 (${allTdLogs.length})</button>
               <button type='button' class='td-source-tab ${isHost ? 'active' : ''}' data-action='logs-set-tab' data-tab='host'>酒馆 / 扩展 (${allHostLogs.length})</button>
@@ -717,6 +795,7 @@ export const toolsUiModule = {
     }
 
     if (pc.type !== 'backendLogDay') return false;
+    const isHostKind = pc.logKind === 'host';
     const allLogs = Array.isArray(pc.logs) ? pc.logs.slice().reverse() : [];
     const filter = pc.filter || 'ALL';
     const logs = filter === 'ALL' ? allLogs : allLogs.filter((l) => l.level === filter);
@@ -727,7 +806,7 @@ export const toolsUiModule = {
     previewLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
         <div class='td-modal-head'>
-          <div class='td-modal-title'>${ICONS.code} 后端日志存档 · ${escapeHtml(pc.date)} (${allLogs.length})</div>
+          <div class='td-modal-title'>${ICONS.code} ${isHostKind ? '酒馆/扩展日志存档' : '后端日志存档'} · ${escapeHtml(pc.date)} (${allLogs.length})</div>
           <div class='td-modal-head-actions'>
             <button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
           </div>
@@ -741,7 +820,7 @@ export const toolsUiModule = {
           <div style='display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;'>
             <button class='td-btn sm' data-action='storage-log-copy'>${ICONS.copy} 复制</button>
             <button class='td-btn sm primary' data-action='storage-log-export'>${ICONS.download} 导出 (.txt)</button>
-            <button class='td-btn sm danger' data-action='storage-del-log-day' data-date='${escapeHtml(pc.date)}' style='margin-left:auto;'>${ICONS.trash} 删除当日</button>
+            <button class='td-btn sm danger' data-action='storage-del-log-day' data-kind='${isHostKind ? 'host' : 'td'}' data-date='${escapeHtml(pc.date)}' style='margin-left:auto;'>${ICONS.trash} 删除当日</button>
           </div>
           <div class='td-picker-list td-scroll'>
             ${pc.missing && allLogs.length === 0
@@ -750,6 +829,22 @@ export const toolsUiModule = {
                 ? "<div class='td-group-empty'>当前筛选下暂无日志记录</div>"
                 : logs.map((l, idx) => {
                     const cls = l.level === 'ERR' ? 'is-err' : 'is-warn';
+                    if (isHostKind) {
+                      return `
+                        <div class='td-log-row ${cls}'>
+                          <div class='td-log-head'>
+                            <span class='td-log-badge'>${escapeHtml(l.level)}</span>
+                            ${l.source ? `<span class='td-src-badge'>${escapeHtml(l.source)}</span>` : ''}
+                            <span class='td-log-main'>[${escapeHtml(l.time || '')}] ${escapeHtml(l.message)}</span>
+                            <button type='button' class='td-btn xs icon-only' data-action='storage-log-copy-one' data-lidx='${idx}' title='复制本条日志'>${ICONS.copy}</button>
+                          </div>
+                          ${l.stack ? `
+                            <details class='td-log-details'>
+                              <summary>查看调用堆栈</summary>
+                              <div class='td-log-detail-body'>${escapeHtml(l.stack)}</div>
+                            </details>` : ''}
+                        </div>`;
+                    }
                     const hasExtra = !!(l.trail || l.stack);
                     return `
                       <div class='td-log-row ${cls}'>
@@ -790,6 +885,7 @@ export const toolsUiModule = {
           sec4Open: false,
           backendOpen: true,
           logsOpen: true,
+          hostLogsOpen: true,
           payloadsOpen: false,
           aiTplsOpen: false,
           quickTplsOpen: false,
@@ -799,12 +895,43 @@ export const toolsUiModule = {
           extraBooksOpen: false,
         };
         uiCtx.renderModal();
-        return flushBackendLogQueue().then(() => { if (state.modal?.type === 'storageManager') uiCtx.renderModal(); });
+        return Promise.all([flushBackendLogQueue(), flushBackendHostLogQueue()])
+          .then(() => { if (state.modal?.type === 'storageManager') uiCtx.renderModal(); });
       }, '统计中...');
       return true;
     }
+    if (action === 'storage-log-remind-ignore') {
+      state.store.extensions = state.store.extensions || {};
+      state.store.extensions.backendLogRemindAckAt = Date.now();
+      saveStore(state.store);
+      uiCtx.renderModal();
+      notify('info', '已忽略本次提醒，7 天后重新检查');
+      return true;
+    }
+    if (action === 'storage-log-remind-goto') {
+      state.modal = {
+        type: 'storageManager',
+        sec1Open: false,
+        sec2Open: true,
+        sec3Open: false,
+        sec4Open: false,
+        backendOpen: false,
+        logsOpen: true,
+        hostLogsOpen: true,
+      };
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'storage-log-remind-open' && state.modal?.type === 'storageManager') {
+      state.modal.sec2Open = true;
+      state.modal.logsOpen = true;
+      state.modal.hostLogsOpen = true;
+      uiCtx.renderModal();
+      return true;
+    }
     if (action === 'storage-refresh' && state.modal?.type === 'storageManager') {
-      withBtnLoading(actionEl, () => flushBackendLogQueue().then(() => { if (state.modal?.type === 'storageManager') uiCtx.renderModal(); }));
+      withBtnLoading(actionEl, () => Promise.all([flushBackendLogQueue(), flushBackendHostLogQueue()])
+        .then(() => { if (state.modal?.type === 'storageManager') uiCtx.renderModal(); }));
       return true;
     }
     if (action === 'storage-toggle-sec' && state.modal?.type === 'storageManager') {
@@ -815,6 +942,7 @@ export const toolsUiModule = {
       else if (sec === 'sec4Open') state.modal.sec4Open = !state.modal.sec4Open;
       else if (sec === 'backendOpen') state.modal.backendOpen = state.modal.backendOpen === false;
       else if (sec === 'logsOpen') state.modal.logsOpen = state.modal.logsOpen === false;
+      else if (sec === 'hostLogsOpen') state.modal.hostLogsOpen = state.modal.hostLogsOpen === false;
       else if (sec === 'payloadsOpen') state.modal.payloadsOpen = !state.modal.payloadsOpen;
       else if (sec === 'aiTplsOpen') state.modal.aiTplsOpen = !state.modal.aiTplsOpen;
       else if (sec === 'quickTplsOpen') state.modal.quickTplsOpen = !state.modal.quickTplsOpen;
@@ -826,49 +954,79 @@ export const toolsUiModule = {
     }
     if (action === 'storage-view-log-day') {
       const date = actionEl.getAttribute('data-date');
+      const logKind = actionEl.getAttribute('data-kind') === 'host' ? 'host' : 'td';
       if (!date) return true;
-      withBtnLoading(actionEl, () => getBackendLogDayDetail(date).then((res) => {
+      const loader = logKind === 'host' ? getBackendHostLogDayDetail(date) : getBackendLogDayDetail(date);
+      withBtnLoading(actionEl, () => loader.then((res) => {
         state.previewKey = null;
         state.snapshotDetailId = null;
-        state.previewCtx = { type: 'backendLogDay', date: res.date, fileName: res.fileName, logs: res.logs, missing: res.missing, filter: 'ALL' };
+        state.previewCtx = { type: 'backendLogDay', logKind, date: res.date, fileName: res.fileName, logs: res.logs, missing: res.missing, filter: 'ALL' };
         uiCtx.renderPreviewModal();
       }).catch((err) => { logError('读取后端日志文件失败', err); notify('error', err.message || String(err)); }), '读取中...');
       return true;
     }
     if (action === 'storage-del-log-day') {
       const date = actionEl.getAttribute('data-date');
+      const logKind = actionEl.getAttribute('data-kind') === 'host' ? 'host' : 'td';
       if (!date) return true;
-      openConfirm({
-        title: '删除后端日志存档确认',
-        message: `确定要永久删除 ${date} 的警告/错误后端日志文件吗？`,
+      confirmBySetting('deleteData', {
+        title: `删除${logKind === 'host' ? '酒馆/扩展' : '后端'}日志存档确认`,
+        message: `确定要永久删除 ${date} 的${logKind === 'host' ? '酒馆/扩展' : ''}警告/错误后端日志文件吗？`,
         confirmText: '确认删除',
         onConfirm: () => {
-          deleteBackendLogDay(date).then(() => {
-            if (state.previewCtx?.type === 'backendLogDay' && state.previewCtx.date === date) {
+          const task = logKind === 'host' ? deleteBackendHostLogDay(date) : deleteBackendLogDay(date);
+          task.then(() => {
+            if (state.previewCtx?.type === 'backendLogDay' && state.previewCtx.date === date && (state.previewCtx.logKind || 'td') === logKind) {
               state.previewCtx = null;
               uiCtx.renderPreviewModal();
             }
             if (state.modal?.type === 'storageManager') uiCtx.renderModal();
-            notify('info', `已删除 ${date} 的后端日志存档`);
+            notify('info', `已删除 ${date} 的日志存档`);
           }).catch((err) => { logError('删除后端日志文件失败', err); notify('error', err.message || String(err)); });
         },
       });
       return true;
     }
     if (action === 'storage-clear-all-logs-backend') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清空全部后端日志确认',
-        message: '确定要永久删除酒馆后端保存的所有按天分类警告/错误日志文件吗？此操作不可撤销。',
+        message: '确定要永久删除总控台保存的所有按天分类警告/错误日志文件吗？此操作不可撤销。',
         confirmText: '确认清空',
         onConfirm: () => {
           clearAllBackendLogDays().then((cnt) => {
-            if (state.previewCtx?.type === 'backendLogDay') {
+            if (state.store?.extensions && !state.store.extensions.backendHostLogDays) {
+              delete state.store.extensions.backendLogRemindAckAt;
+              saveStore(state.store);
+            }
+            if (state.previewCtx?.type === 'backendLogDay' && (state.previewCtx.logKind || 'td') === 'td') {
               state.previewCtx = null;
               uiCtx.renderPreviewModal();
             }
             if (state.modal?.type === 'storageManager') uiCtx.renderModal();
-            notify('info', `已清空 ${cnt} 天的后端日志存档`);
+            notify('info', `已清空 ${cnt} 天的总控台后端日志存档`);
           }).catch((err) => { logError('清空后端日志失败', err); notify('error', err.message || String(err)); });
+        },
+      });
+      return true;
+    }
+    if (action === 'storage-clear-all-host-logs-backend') {
+      confirmBySetting('clearAndTrash', {
+        title: '清空全部酒馆/扩展日志确认',
+        message: '确定要永久删除保存的所有酒馆/扩展警告/错误后端日志文件吗？此操作不可撤销。',
+        confirmText: '确认清空',
+        onConfirm: () => {
+          clearAllBackendHostLogDays().then((cnt) => {
+            if (state.store?.extensions && !state.store.extensions.backendLogDays) {
+              delete state.store.extensions.backendLogRemindAckAt;
+              saveStore(state.store);
+            }
+            if (state.previewCtx?.type === 'backendLogDay' && state.previewCtx.logKind === 'host') {
+              state.previewCtx = null;
+              uiCtx.renderPreviewModal();
+            }
+            if (state.modal?.type === 'storageManager') uiCtx.renderModal();
+            notify('info', `已清空 ${cnt} 天的酒馆/扩展后端日志存档`);
+          }).catch((err) => { logError('清空酒馆/扩展后端日志失败', err); notify('error', err.message || String(err)); });
         },
       });
       return true;
@@ -881,7 +1039,10 @@ export const toolsUiModule = {
     if (action === 'storage-log-copy' && state.previewCtx?.type === 'backendLogDay') {
       const pc = state.previewCtx;
       const ordered = Array.isArray(pc.logs) ? pc.logs.slice().reverse() : [];
-      copyToClipboard(formatDayLogsReport(pc.date, ordered, pc.filter || 'ALL'))
+      const txt = pc.logKind === 'host'
+        ? ordered.filter((l) => !pc.filter || pc.filter === 'ALL' || l.level === pc.filter).map(formatSingleHostLogReport).join('\n')
+        : formatDayLogsReport(pc.date, ordered, pc.filter || 'ALL');
+      copyToClipboard(txt)
         .then(() => notify('success', `${pc.date} 日志已复制到剪贴板`))
         .catch(() => notify('error', '复制失败'));
       return true;
@@ -893,7 +1054,7 @@ export const toolsUiModule = {
       const list = filter === 'ALL' ? all : all.filter((l) => l.level === filter);
       const item = list[Number(actionEl.getAttribute('data-lidx'))];
       if (!item) return true;
-      copyToClipboard(formatSingleLogReport(item))
+      copyToClipboard(pc.logKind === 'host' ? formatSingleHostLogReport(item) : formatSingleLogReport(item))
         .then(() => notify('success', '该条日志已复制'))
         .catch(() => notify('error', '复制失败'));
       return true;
@@ -901,12 +1062,16 @@ export const toolsUiModule = {
     if (action === 'storage-log-export' && state.previewCtx?.type === 'backendLogDay') {
       const pc = state.previewCtx;
       const ordered = Array.isArray(pc.logs) ? pc.logs.slice().reverse() : [];
-      downloadTextFile(formatDayLogsReport(pc.date, ordered, pc.filter || 'ALL'), `TavernDeck-logs-${pc.date}.txt`);
+      const txt = pc.logKind === 'host'
+        ? [`=== SillyTavern 前端日志存档 [${pc.date}] ===`, ...ordered.filter((l) => !pc.filter || pc.filter === 'ALL' || l.level === pc.filter).map(formatSingleHostLogReport)].join('\n')
+        : formatDayLogsReport(pc.date, ordered, pc.filter || 'ALL');
+      const fname = `${pc.logKind === 'host' ? 'SillyTavern-host-logs' : 'TavernDeck-logs'}-${pc.date}.txt`;
+      downloadTextFile(txt, fname);
       notify('success', `已导出 ${pc.date} 日志 (.txt)`);
       return true;
     }
     if (action === 'storage-migrate-local') {
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '迁移本地快照至后端确认',
         message: '确定要将旧版 localStorage 中的完整快照全部上传保存至酒馆后端 (users/files/) 并释放本地 5MB 配额吗？',
         confirmText: '开始迁移',
@@ -928,7 +1093,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-orb-img') {
-      openConfirm({
+      confirmBySetting('discardDraft', {
         title: '清除悬浮球图标确认',
         message: '确定要清除已上传的自定义悬浮球图标并恢复默认图标吗？',
         confirmText: '确认清除',
@@ -959,7 +1124,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-mvu-all') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清空 MVU 加精记录确认',
         message: '确定要清空所有角色与聊天的 MVU 变量加精记录吗？',
         confirmText: '确认清空',
@@ -972,7 +1137,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clean-orphans') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清理孤儿载荷确认',
         message: '确定要清理未关联任何快照索引的孤儿载荷数据吗？',
         confirmText: '确认清理',
@@ -991,7 +1156,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clean-auto') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清理自动备份确认',
         message: '确定要删除所有未置顶的自动备份快照及对应酒馆后端文件吗？（手动创建的快照和已置顶快照不受影响）',
         confirmText: '确认清理',
@@ -1010,7 +1175,7 @@ export const toolsUiModule = {
       const isOrphan = actionEl.getAttribute('data-orphan') === '1';
       if (!sid) return true;
       const snap = !isOrphan ? (state.store.snapshots || []).find((s) => s.id === sid) : null;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除后端文件与快照确认',
         message: isOrphan
           ? '确定要删除这条未关联的孤儿载荷吗？'
@@ -1106,7 +1271,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-ls-clear-trash' && state.previewCtx?.type === 'localStorageManager') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清空回收站确认',
         message: '确定要永久清空 localStorage 回收站吗？清空后将无法再找回已清理的项目。',
         confirmText: '确认清空',
@@ -1233,7 +1398,7 @@ export const toolsUiModule = {
       const name = actionEl.getAttribute('data-ls-name') || key;
       const safety = actionEl.getAttribute('data-ls-safety') || 'caution';
       if (!key) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '清除本地存储确认',
         message: safety === 'safe'
           ? `确定要清除「${name}」吗？该项为可安全清理的缓存或草稿数据。`
@@ -1255,7 +1420,7 @@ export const toolsUiModule = {
       const safeItems = diag.items.filter((it) => it.safety === 'safe' && !ignoredSet.has(it.key));
       if (safeItems.length === 0) { notify('info', '当前没有可安全清理的建议项'); return true; }
       const safeBytes = safeItems.reduce((sum, it) => sum + it.bytes, 0);
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '一键清理建议项确认',
         message: `确定要清除以下 ${safeItems.length} 项可安全清理的数据吗？预计释放 ${formatByteSize(safeBytes)} 空间（已自动跳过被忽略项，不会影响重要配置）：`,
         details: safeItems.map((it) => `${it.friendlyName} (${formatByteSize(it.bytes)})`),
@@ -1332,7 +1497,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-ai-drafts-all') {
-      openConfirm({
+      confirmBySetting('discardDraft', {
         title: '清空 AI 编辑草稿确认',
         message: '确定要清空所有预设与世界书的 AI 编辑指令及勾选草稿吗？',
         confirmText: '确认清空',
@@ -1345,7 +1510,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-ai-tpls') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清空 AI 指令模板确认',
         message: '确定要清空所有 AI 编辑常用指令模板吗？',
         confirmText: '确认清空',
@@ -1361,7 +1526,7 @@ export const toolsUiModule = {
       const tid = actionEl.getAttribute('data-tpl-id');
       if (!tid) return true;
       const tpl = (state.store?.extensions?.aiInstructionTemplates || []).find((t, idx) => String(t?.id || `idx:${idx}`) === tid);
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除 AI 指令模板确认',
         message: `确定要删除 AI 指令模板「${tpl?.name || tid}」吗？`,
         confirmText: '确认删除',
@@ -1375,7 +1540,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-quick-tpls') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清空快捷插入模板确认',
         message: '确定要清空所有「我的模板」快捷插入自定义模板吗？',
         confirmText: '确认清空',
@@ -1391,7 +1556,7 @@ export const toolsUiModule = {
       const tid = actionEl.getAttribute('data-tpl-id');
       if (!tid) return true;
       const tpl = (state.store?.extensions?.quickTemplates || []).find((t, idx) => String(t?.id || `idx:${idx}`) === tid);
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除快捷插入模板确认',
         message: `确定要删除快捷插入模板「${tpl?.name || tid}」吗？`,
         confirmText: '确认删除',
@@ -1422,7 +1587,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-ignored-vars-all') {
-      openConfirm({
+      confirmBySetting('clearCacheAndLogs', {
         title: '清空变量忽略记录确认',
         message: '确定要清空所有预设的变量初始化检测忽略记录吗？',
         confirmText: '确认清空',
@@ -1435,7 +1600,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-favorites') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清空收藏夹确认',
         message: '确定要删除酒馆后端保存的全部收藏内容与文件夹吗？此操作不可撤销。',
         confirmText: '确认清空',
@@ -1449,7 +1614,7 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-notes') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '清空聊天笔记确认',
         message: '确定要删除酒馆后端保存的全部聊天笔记、文件夹与分类吗？此操作不可撤销。',
         confirmText: '确认清空',
@@ -1566,7 +1731,7 @@ export const toolsUiModule = {
     if (action === 'set-io-imp-mode' && state.modal?.type === 'ioCenter') { state.modal.impMode = actionEl.getAttribute('data-mode') === 'overwrite' ? 'overwrite' : 'merge'; uiCtx.renderModal(); return true; }
     if (action === 'confirm-io-import' && state.modal?.type === 'ioCenter') {
       const m = state.modal; if (!m.importPreview) return true;
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '确认导入配置', message: `将以「${m.impMode === 'overwrite' ? '覆盖模式' : '合并模式'}」导入所选配置数据，是否继续？`,
         confirmText: '确认导入', confirmClass: m.impMode === 'overwrite' ? 'danger' : 'primary',
         onConfirm: () => {

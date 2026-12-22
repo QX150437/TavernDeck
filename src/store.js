@@ -29,6 +29,11 @@ import {
   getBackendLogDayDetail,
   deleteBackendLogDay,
   clearAllBackendLogDays,
+  enqueueBackendHostLogPersist,
+  flushBackendHostLogQueue,
+  getBackendHostLogDayDetail,
+  deleteBackendHostLogDay,
+  clearAllBackendHostLogDays,
   readBackendJsonFile,
   writeBackendJsonFile,
   deleteBackendJsonFile,
@@ -65,6 +70,11 @@ export {
   getBackendLogDayDetail,
   deleteBackendLogDay,
   clearAllBackendLogDays,
+  enqueueBackendHostLogPersist,
+  flushBackendHostLogQueue,
+  getBackendHostLogDayDetail,
+  deleteBackendHostLogDay,
+  clearAllBackendHostLogDays,
   readBackendJsonFile,
   writeBackendJsonFile,
   deleteBackendJsonFile,
@@ -257,6 +267,7 @@ export const DEFAULT_CONFIRM_OPTIONS = {
   deleteData: true,
   clearAndTrash: true,
   discardDraft: true,
+  saveAndApply: true,
   unbindAndRemove: false,
   clearCacheAndLogs: false,
   clearAiInputs: false,
@@ -1143,6 +1154,10 @@ export function getStorageDiagnostics(devLogCount = 0) {
   const backendLogMetaBytes = getUtf8ByteLength(JSON.stringify(backendLogMetaMap));
   const backendLogTotalBytes = Object.values(backendLogMetaMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
 
+  const backendHostLogMetaMap = extObj.backendHostLogDays && typeof extObj.backendHostLogDays === 'object' ? extObj.backendHostLogDays : {};
+  const backendHostLogMetaBytes = getUtf8ByteLength(JSON.stringify(backendHostLogMetaMap));
+  const backendHostLogTotalBytes = Object.values(backendHostLogMetaMap).reduce((sum, it) => sum + (Number(it?.bytes) || 0), 0);
+
   const favMeta = extObj.favoritesMeta && typeof extObj.favoritesMeta === 'object' ? extObj.favoritesMeta : null;
   const noteMeta = extObj.notesMeta && typeof extObj.notesMeta === 'object' ? extObj.notesMeta : null;
   const favoritesBytes = Number(favMeta?.bytes) || 0;
@@ -1151,6 +1166,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
     'quickTemplates', 'ignoredPresetVars', 'backendLogDays',
+    'backendHostLogDays', 'backendLogRemindAckAt',
     'favoritesMeta', 'notesMeta',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
@@ -1284,8 +1300,8 @@ export function getStorageDiagnostics(devLogCount = 0) {
       quickTplsItems,
       ignoredVarsBytes,
       ignoredVarItems,
-      backendLogMetaBytes,
-      backendLogMetaCount: Object.keys(backendLogMetaMap).length,
+      backendLogMetaBytes: backendLogMetaBytes + backendHostLogMetaBytes,
+      backendLogMetaCount: Object.keys(backendLogMetaMap).length + Object.keys(backendHostLogMetaMap).length,
       otherExtBytes,
       otherExtKeys,
     },
@@ -1293,6 +1309,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
       available: (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore(),
       snapTotalBytes: backendTotalBytes,
       logTotalBytes: backendLogTotalBytes,
+      hostLogTotalBytes: backendHostLogTotalBytes,
       favoritesMeta: favMeta ? {
         fileName: normalizeBackendFileName(favMeta.fileName) || 'taverndeck_favorites.json',
         count: Number(favMeta.count) || 0,
@@ -1307,13 +1324,25 @@ export function getStorageDiagnostics(devLogCount = 0) {
         bytes: notesBytes,
         updatedAt: Number(noteMeta.updatedAt) || 0,
       } : null,
-      totalBytes: backendTotalBytes + backendLogTotalBytes + favoritesBytes + notesBytes,
+      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes,
       items: backendItems,
       logItems: Object.values(backendLogMetaMap)
         .filter((it) => it && it.date)
         .map((it) => ({
           date: it.date,
           fileName: normalizeBackendFileName(it.fileName) || `taverndeck_log_${it.date}.json`,
+          count: Number(it.count) || 0,
+          warnCount: Number(it.warnCount) || 0,
+          errCount: Number(it.errCount) || 0,
+          bytes: Number(it.bytes) || 0,
+          updatedAt: Number(it.updatedAt) || 0,
+        }))
+        .sort((a, b) => b.date.localeCompare(a.date)),
+      hostLogItems: Object.values(backendHostLogMetaMap)
+        .filter((it) => it && it.date)
+        .map((it) => ({
+          date: it.date,
+          fileName: normalizeBackendFileName(it.fileName) || `taverndeck_host_log_${it.date}.json`,
           count: Number(it.count) || 0,
           warnCount: Number(it.warnCount) || 0,
           errCount: Number(it.errCount) || 0,
@@ -1359,7 +1388,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
       orphanCount: orphanPayloadIds.length,
       missingPayloadCount: missingPayloadSnaps.length,
     },
-    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + favoritesBytes + notesBytes + tdLocalStorageBytes,
+    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + tdLocalStorageBytes,
   };
 }
 

@@ -1,12 +1,18 @@
 import { APP_NAME, getST, getTT, hasTH, logInfo, logWarn, syncNotifyRuntimeConfig } from './src/utils.js';
-import { state, loadStore, enqueueBackendLogPersist, flushBackendLogQueue } from './src/store.js';
+import {
+  state, loadStore, enqueueBackendLogPersist, flushBackendLogQueue,
+  enqueueBackendHostLogPersist, flushBackendHostLogQueue,
+} from './src/store.js';
 import { refreshAllCatalogs } from './src/catalog.js';
 import {
   syncNativePresetCollapse, syncNativeToastHook, scheduleChatScrollToBottom,
   onTavernChatChanged, onTavernGenerationStarted, onTavernMessageReceived,
   onTavernCharacterMessageRendered, onTavernGenerationEnded,
 } from './src/native-ui.js';
-import { initDevErrorCapture, setDevLogPersistHandler, setHostLogCaptureEnabled, recordOpStep } from './src/dev-tools.js';
+import {
+  initDevErrorCapture, setDevLogPersistHandler, setHostLogPersistHandler,
+  setHostLogCaptureEnabled, recordOpStep,
+} from './src/dev-tools.js';
 import { updatePickerList, updateSnapshotList, syncPreviewStatusUi, renderModal } from './src/ui-views.js';
 import { repositionUI } from './src/ui-drag.js';
 import {
@@ -27,6 +33,7 @@ async function syncAndRefresh() {
     state.store = loadStore();
     setHostLogCaptureEnabled(state.store?.settings?.captureHostLogs !== false);
     flushBackendLogQueue();
+    flushBackendHostLogQueue();
     await refreshAllCatalogs();
     if (!initialSynced) {
       initialSynced = true;
@@ -128,6 +135,7 @@ function bootstrap() {
   booted = true;
   initDevErrorCapture();
   setDevLogPersistHandler(enqueueBackendLogPersist);
+  setHostLogPersistHandler(enqueueBackendHostLogPersist);
   state.store = loadStore();
   setHostLogCaptureEnabled(state.store?.settings?.captureHostLogs !== false);
   syncNotifyRuntimeConfig(state.store.settings);

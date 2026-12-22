@@ -10,6 +10,7 @@ let captureInstalled = false;
 let hostLogCaptureEnabled = true;
 let currentUiContext = '主面板';
 let persistLogHandler = null;
+let persistHostLogHandler = null;
 
 const OWN_BASE_URL = (() => {
   try {
@@ -107,6 +108,10 @@ export function setDevLogPersistHandler(fn) {
   persistLogHandler = typeof fn === 'function' ? fn : null;
 }
 
+export function setHostLogPersistHandler(fn) {
+  persistHostLogHandler = typeof fn === 'function' ? fn : null;
+}
+
 export function setHostLogCaptureEnabled(enabled) {
   hostLogCaptureEnabled = enabled !== false;
 }
@@ -133,6 +138,9 @@ export function pushHostLog(level, message, extra = {}) {
     message: String(message || '').slice(0, 1200),
     stack: extra.stack ? String(extra.stack).slice(0, 800) : '',
   };
+  if ((entry.level === 'WARN' || entry.level === 'ERR') && persistHostLogHandler && !extra.skipPersist) {
+    try { persistHostLogHandler(Object.assign({}, entry)); } catch (e) {}
+  }
   hostLogBuffer.unshift(entry);
   if (hostLogBuffer.length > MAX_HOST_LOGS) hostLogBuffer.length = MAX_HOST_LOGS;
 }

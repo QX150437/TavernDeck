@@ -359,7 +359,7 @@ function presentCompletedPersonaAiJob(job) {
     return;
   }
 
-  openConfirm({
+  confirmBySetting('discardDraft', {
     title: 'AI 人设生成已完成',
     message: 'AI 已生成 User 人设结果，当前正在编辑其他未保存内容，是否切换并打开检视界面？',
     confirmText: '打开检视',
@@ -917,7 +917,7 @@ export const personasUiModule = {
     if (action === 'per-del' && state.modal?.type === 'personaManager') {
       const id = actionEl.getAttribute('data-id');
       const name = actionEl.getAttribute('data-name') || id;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除 User 人设确认',
         message: `确定要永久删除 User 人设「${name}」吗？`,
         confirmText: '确认删除',
@@ -1030,7 +1030,7 @@ export const personasUiModule = {
         const tid = actionEl.getAttribute('data-tpl-id');
         const tpl = getPersonaTemplates().find((x) => x.id === tid);
         if (!tpl) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '删除人设模板确认',
           message: `确定要删除人设参考模板「${tpl.name}」吗？`,
           confirmText: '确认删除',

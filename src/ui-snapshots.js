@@ -8,7 +8,7 @@ import {
   computeSnapshotDiff, computeDetailedSnapshotDiff, applySnapshot,
   applySelectiveSnapshot, saveSnapshotAsNewTarget, exportSingleSnapshotAsStandardJson,
 } from './snapshot.js';
-import { ICONS, uiCtx, formatByteSize, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, confirmBySetting, openPrompt, withBtnLoading } from './ui-common.js';
 
 export function updateSnapshotList() {
   const modalLayerEl = uiCtx.getModalLayer();
@@ -165,7 +165,7 @@ function promptApplySnapshot(snapId) {
       return;
     }
     const label = snap.kind === 'favorites' ? '收藏夹' : '聊天笔记';
-    openConfirm({
+    confirmBySetting('saveAndApply', {
       title: `恢复${label}快照 · ${snap.name}`,
       message: `确定要将${label}恢复至快照状态（共 ${snap.stats?.totalCount ?? 0} 条 · ${snap.stats?.folderCount ?? 0} 文件夹）吗？\n恢复前会自动生成一份当前状态的自动备份。`,
       confirmText: `确认还原${label}`,
@@ -190,7 +190,7 @@ function promptApplySnapshot(snapId) {
     const crossWarn = isCross
       ? `\n⚠️ 跨聊天提示：此快照来自「${snap.charName || snap.presetName || snap.chatId}」，将覆盖当前打开的聊天记录。`
       : '';
-    openConfirm({
+    confirmBySetting('saveAndApply', {
       title: `恢复聊天快照 · ${snap.name}`,
       message: `确定要将当前聊天恢复至快照状态（共 ${snap.stats?.msgCount ?? snap.stats?.totalCount ?? 0} 楼）吗？\n恢复前会自动生成一份当前聊天的自动备份，支持一键撤回。${crossWarn}`,
       confirmText: isCross ? '仍覆盖当前聊天' : '确认还原聊天',
@@ -206,7 +206,7 @@ function promptApplySnapshot(snapId) {
     const exists = allBooks.includes(bookName);
     if (!exists) {
       if (hasFull) {
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: `原世界书已不存在 · ${bookName}`,
           message: `世界书「${bookName}」当前未找到。你可以直接重建该世界书，或另存为新名称：`,
           confirmText: `重建「${bookName}」`,
@@ -223,7 +223,7 @@ function promptApplySnapshot(snapId) {
     const diffs = computeSnapshotDiff(snap);
     const diffTip = `与当前「${bookName}」共有 ${diffs.length} 项开关差异。（恢复前会自动备份当前状态）`;
     if (hasFull) {
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: `恢复完整世界书快照 · ${snap.name}`,
         message: `${diffTip}\n请选择恢复方式：`,
         confirmText: '完整覆盖世界书',
@@ -235,7 +235,7 @@ function promptApplySnapshot(snapId) {
         onConfirm: () => finishApply(true),
       });
     } else {
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: `恢复世界书开关快照 · ${snap.name}`,
         message: `确定要将快照开关状态恢复到世界书「${bookName}」吗？\n${diffTip}`,
         confirmText: '确认恢复',
@@ -255,7 +255,7 @@ function promptApplySnapshot(snapId) {
   const diffTip = `与当前状态共有 ${diffs.length} 项开关差异。（恢复前会自动生成撤回备份）`;
 
   if (hasFull) {
-    openConfirm({
+    confirmBySetting('saveAndApply', {
       title: `恢复完整预设快照 · ${snap.name}`,
       message: `此快照为完整预设快照（来自「${srcName}」）。${diffTip}${crossWarn}\n请选择恢复方式：`,
       confirmText: isCross ? '仍还原到当前预设' : '完整还原预设',
@@ -267,7 +267,7 @@ function promptApplySnapshot(snapId) {
       onConfirm: () => finishApply(true),
     });
   } else {
-    openConfirm({
+    confirmBySetting('saveAndApply', {
       title: `恢复开关快照 · ${snap.name}`,
       message: `确定要将快照「${snap.name}」的开关状态应用到当前预设「${state.presetName}」吗？\n${diffTip}${crossWarn}`,
       confirmText: '确认恢复',
@@ -863,7 +863,7 @@ export const snapshotsUiModule = {
     if (action === 'undo-last-restore') {
       const snap = (state.store.snapshots || []).find((s) => s.id === state.lastUndoSnapshotId);
       if (!snap) { notify('warning', '未找到可撤回的备份快照'); return true; }
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '撤回上次恢复确认',
         message: `确定要用备份「${snap.name}」还原回恢复前的状态吗？`,
         confirmText: '确认撤回',
@@ -982,7 +982,7 @@ export const snapshotsUiModule = {
       const snap = (state.store.snapshots || []).find((s) => s.id === actionEl.getAttribute('data-snap-id'));
       const { diff, selectedDiffIds } = state.snapshotDetailCtx;
       if (!snap || selectedDiffIds.size === 0) return true;
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '局部恢复差异确认',
         message: `确定要将选中的 ${selectedDiffIds.size} 项差异恢复到「${snap.kind === 'worldbook' ? snap.targetName : state.presetName}」吗？（恢复前会自动生成撤回备份）`,
         confirmText: '确认局部恢复',
@@ -1019,7 +1019,7 @@ export const snapshotsUiModule = {
       const crossTip = !isWb && !isChat && snap.targetName && snap.targetName !== state.presetName
         ? `\n⚠️ 注意：该快照原属于「${snap.targetName}」，覆盖后来源将更新为当前预设「${state.presetName}」。`
         : '';
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '覆盖快照确认',
         message: `确定要用当前${isChat ? `聊天「${curTarget}」` : (isWb ? `世界书「${curTarget}」` : `预设「${curTarget}」`)}的状态覆盖更新快照「${snap.name}」吗？${crossTip}`,
         confirmText: '确认覆盖',
@@ -1092,7 +1092,7 @@ export const snapshotsUiModule = {
     if (action === 'delete-snapshot') {
       const snapId = actionEl.getAttribute('data-snap-id'), snap = (state.store.snapshots || []).find((s) => s.id === snapId);
       if (!snap) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除快照确认', message: `确定要永久删除快照「${snap.name}」吗？`, confirmText: '确认删除',
         onConfirm: () => {
           deleteSnapshotPayload(snap).then(() => {

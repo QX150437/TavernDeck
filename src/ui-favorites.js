@@ -2363,7 +2363,7 @@ export const favoritesUiModule = {
         const sp = state.selectPopup;
         const arr = Array.from(sp.selected instanceof Set ? sp.selected : []);
         if (arr.length === 0) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `批量删除标签 (${arr.length} 个)`,
           message: `确定要删除选中的 ${arr.length} 个标签并从所有收藏中移除吗？`,
           confirmText: '确认删除',
@@ -2387,7 +2387,7 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-tm-del') {
         const tag = actionEl.getAttribute('data-tag') || '';
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `删除标签 · ${tag}`,
           message: `确定要删除标签「${tag}」并从所有收藏中移除吗？`,
           confirmText: '确认删除',
@@ -2460,7 +2460,7 @@ export const favoritesUiModule = {
         const folder = favStore.folders.find((f) => f.id === fid);
         if (!folder) return true;
         const usedCnt = favStore.items.filter((x) => x && x.folderId === fid).length;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '删除文件夹确认',
           message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条收藏将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
           confirmText: '确认删除',
@@ -2504,7 +2504,7 @@ export const favoritesUiModule = {
       if (action === 'fav-fm-batch-del') {
         const ids = Array.from(sp.selected instanceof Set ? sp.selected : []);
         if (ids.length === 0) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `批量删除文件夹 (${ids.length} 个)`,
           message: `确定要删除选中的 ${ids.length} 个文件夹吗？其中的收藏将移回「未归类」，内容不会丢失。`,
           confirmText: '确认删除',
@@ -2778,7 +2778,7 @@ export const favoritesUiModule = {
         const anDel = sp.selectedAnnos instanceof Set ? sp.selectedAnnos : new Set();
         const cnt = hlDel.size + anDel.size;
         if (cnt === 0) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `批量删除高亮与批注 (${cnt} 项)`,
           message: `确定要删除选中的 ${cnt} 项高亮/批注吗？`,
           confirmText: '确认删除',
@@ -2942,7 +2942,7 @@ export const favoritesUiModule = {
         const folder = favStore.folders.find((f) => f.id === fid);
         if (!folder) return true;
         const usedCnt = favStore.items.filter((x) => x && x.folderId === fid).length;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '删除文件夹确认',
           message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条收藏将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
           confirmText: '确认删除',
@@ -2986,7 +2986,7 @@ export const favoritesUiModule = {
       if (action === 'fav-batch-del') {
         const ids = Array.from(m.selectedIds instanceof Set ? m.selectedIds : []);
         if (ids.length === 0) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `批量删除收藏 (${ids.length} 条)`,
           message: `确定要永久删除选中的 ${ids.length} 条收藏吗？此操作不可撤销。`,
           confirmText: '确认删除',
@@ -3057,7 +3057,7 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-del') {
         const id = actionEl.getAttribute('data-id');
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '删除收藏确认', message: '确定要删除这条收藏吗？', confirmText: '确认删除',
           onConfirm: () => { favStore.items = favStore.items.filter((x) => x.id !== id); persistFavoritesToBackend(); uiCtx.renderModal(); notify('info', '已删除收藏'); },
         });

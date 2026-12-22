@@ -22,39 +22,63 @@ const CONFIRM_OPT_META = {
     title: '删除数据与内容（高风险）',
     defaultOn: true,
     items: [
-      '收藏夹「高亮与批注管理」：删除单条文本高亮',
-      '收藏夹「高亮与批注管理」：删除单条划线批注',
-      '收藏夹「编辑批注」弹窗：删除批注',
-      '收藏夹预览：移除高亮 / 移除批注',
-      '角色卡编辑「开场白」：删除单条开场白',
+      '主面板：删除方案、删除分组（含清空分组选项）',
+      '预设管理：删除预设、预设条目、预设正则',
+      '世界书管理：删除世界书、世界书条目',
+      '双栏对比缝合：删除单条或批量移除条目',
+      '角色卡管理：删除角色卡（单删/批删）、历史对话、开场白、标签（单删/批删）',
+      'User 人设管理：删除人设、人设参考模板',
+      '收藏夹：删除收藏（单删/批删）、标签（单删/批删）、文件夹（单删/批删）、高亮与批注（单删/批删）',
+      '聊天笔记：删除笔记（单删/批删）、标签（单删/批删）、文件夹（单删/批删）',
+      '快照中心 / 存储管理：删除快照、后端日志文件（单天）',
+      'AI 编辑 / 编辑器：删除 AI 指令模板、快捷插入模板、单条 localStorage 记录',
     ],
   },
   clearAndTrash: {
-    title: '清空集合与彻底删除（高风险）',
+    title: '清空集合与重置（高风险）',
     defaultOn: true,
     items: [
-      '存储管理 → 本地存储「回收站」：彻底删除单个批次',
-      '存储管理 → MVU 加精记录：清除单个聊天的加精记录',
+      '设置：重置全部方案数据',
+      '存储管理：清空收藏夹 / 聊天笔记',
+      '存储管理：清空全部后端日志（总控台 / 酒馆扩展）',
+      '存储管理：清空全部 MVU 加精记录 / 清除单个聊天 MVU 加精记录',
+      '存储管理：清空 AI 指令模板 / 快捷插入模板',
+      '存储管理：清理自动备份快照 / 孤儿载荷',
+      '本地存储管理：一键清理建议项、清空回收站、彻底删除回收站批次',
     ],
   },
   discardDraft: {
-    title: '丢弃草稿与清除自定义图标（高风险）',
+    title: '丢弃草稿与关闭未保存（高风险）',
     defaultOn: true,
     items: [
-      '预设 / 世界书对比缝合：丢弃未保存的缝合草稿',
-      '存储管理：清除单个或全部对比缝合草稿',
-      '预设 / 世界书管理：丢弃未保存的详情编辑草稿',
-      '存储管理：清除单个 AI 编辑草稿',
+      '预设 / 世界书详情：关闭有未保存修改的编辑窗',
+      '预设 / 世界书对比缝合：关闭未保存的缝合窗、丢弃缝合草稿',
+      'AI 智能编辑 / 人设 AI / MVU AI：关闭未写回的检视窗口、结果返回时切换未保存编辑',
+      '角色卡编辑：带未保存修改跳转世界书管理',
+      '存储管理：清除单个或全部缝合草稿、清除 AI 编辑草稿（单个/全部）',
       '单条目编辑器草稿横幅：丢弃未保存草稿',
-      '设置 → 悬浮球图标：清除自定义图标并恢复默认',
+      '设置 / 存储管理：清除自定义悬浮球图标并恢复默认',
+    ],
+  },
+  saveAndApply: {
+    title: '保存、覆盖与恢复（中风险）',
+    defaultOn: true,
+    items: [
+      '主面板条目编辑：保存更改确认',
+      '预设管理 / 方案栏：切换预设或保存实时修改确认、保存预设详情确认、重复预设导入确认',
+      '世界书管理：保存世界书详情确认、重复世界书导入确认',
+      '双栏对比缝合：覆盖保存 A / B 侧确认、单条 Diff 覆盖确认',
+      '快照中心：恢复快照（预设/世界书/聊天/收藏/笔记）、撤回上次恢复、局部恢复差异、覆盖快照',
+      '存储管理 / 导入导出中心：迁移本地快照至后端、执行配置导入',
     ],
   },
   unbindAndRemove: {
     title: '解绑来源与移除关联（中风险）',
     defaultOn: false,
     items: [
-      '方案管理 / 方案绑定弹窗：点击来源标签 × 解除来源预设绑定',
-      '方案绑定弹窗：「全部不选(解绑)」',
+      '主面板：从分组移除条目',
+      '方案管理 / 方案绑定弹窗：解除方案来源预设绑定、全部不选（解绑）',
+      '预设详情：移入未添加池',
       '角色卡编辑「基础」栏：移除已选的附加世界书',
     ],
   },
@@ -64,7 +88,7 @@ const CONFIRM_OPT_META = {
     items: [
       '运行日志 / 存储管理：清空总控台或酒馆/扩展日志显示缓冲',
       '存储管理：移除或清空临时加载的未绑定世界书索引',
-      '存储管理：清除单个预设的变量检测忽略记录',
+      '存储管理：清除单个或全部预设的变量检测忽略记录',
       '变量初始化检测：全部取消忽略',
     ],
   },
@@ -72,8 +96,7 @@ const CONFIRM_OPT_META = {
     title: '清空 AI 输入与勾选（低风险）',
     defaultOn: false,
     items: [
-      'AI 智能编辑预设 / 世界书：清空修改/生成指令文本',
-      'AI 智能编辑预设 / 世界书：清空已勾选待编辑条目',
+      'AI 智能编辑预设 / 世界书：清空修改/生成指令文本、已勾选待编辑条目',
       'AI 编辑（通用参考条目）：清空已选参考条目',
       'AI 编辑 / 生成 User 人设：清空人设指令文本',
     ],
@@ -857,10 +880,17 @@ export const settingsUiModule = {
                 </div>
               </div>
               <div class='td-setting-row'>
-                <div class='td-setting-title' style='flex:1;min-width:0;'>丢弃草稿与清除自定义图标（高风险）</div>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>丢弃草稿与关闭未保存（高风险）</div>
                 <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
                   <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='discardDraft'>详情</button>
                   <button type='button' class='td-switch ${confirmOpts.discardDraft ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='discardDraft'></button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>保存、覆盖与恢复（中风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='saveAndApply'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.saveAndApply ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='saveAndApply'></button>
                 </div>
               </div>
               <div class='td-setting-row'>
@@ -1324,7 +1354,7 @@ export const settingsUiModule = {
       return true;
     }
     if (action === 'clear-all-data') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '重置方案数据确认', message: '确定要清空全部方案、分组与预设绑定关系吗？（预设快照将保留）此操作不可撤销。', confirmText: '确认重置',
         onConfirm: () => {
           const defId = genId();

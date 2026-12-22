@@ -6,7 +6,7 @@ import {
 import { setDevUiContext, recordOpStep } from './dev-tools.js';
 import {
   state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, getSchemeSources, findGroupNode,
-  normalizeToolsLayout, flushBackendLogQueue,
+  normalizeToolsLayout, flushBackendLogQueue, flushBackendHostLogQueue,
 } from './store.js';
 import { refreshAllCatalogs, resolveGroupItemStatus } from './catalog.js';
 import { syncTopBarButton } from './native-ui.js';
@@ -726,7 +726,7 @@ function handleRootClick(e) {
       || (pc.type === 'mvuAiUpdate' && (pc.step === 'review' || !!pc.replyText))
     );
     if (hasAiReview) {
-      openConfirm({
+      confirmBySetting('discardDraft', {
         title: '关闭检视窗口确认',
         message: '当前 AI 生成的检视结果尚未写回，关闭后本次结果将会丢失，确定要关闭吗？',
         confirmText: '确认关闭',
@@ -945,7 +945,7 @@ function handleRootClick(e) {
         pushEditSnapshot(true);
       }
     },
-    openConfirm,
+    openConfirm: (cfg) => confirmBySetting('deleteData', cfg),
   })) {
     return;
   }
@@ -1166,6 +1166,7 @@ function onHostBeforeUnload() {
     flushActiveEditDraft(previewLayerEl, selectLayerEl);
   }
   flushBackendLogQueue();
+  flushBackendHostLogQueue();
 }
 
 function onHostVisibilityChange() {
@@ -1177,6 +1178,7 @@ function onHostVisibilityChange() {
       flushActiveEditDraft(previewLayerEl, selectLayerEl);
     }
     flushBackendLogQueue();
+    flushBackendHostLogQueue();
   }
 }
 
