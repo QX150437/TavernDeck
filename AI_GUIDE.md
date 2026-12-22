@@ -38,8 +38,8 @@
 5. **同步更新索引铁律**
    - 每次新增、删除、拆分模块，或新增 `modal.type` / `previewCtx.type` / `data-action` 前缀时，**必须在同一次修改中同步更新本文档下方的「模块索引表」**，保证新开对话时 AI 可以“先看索引、按需读取”。
 
-8. **UI 交互、排版与全插件共识规范（新增功能必须自动遵守）**
-   - **二次确认与禁用原生弹窗**：严禁直接调用 `window.alert` / `window.confirm` / `window.prompt`，统一使用 `src/ui-common.js` 导出的 `openConfirm` / `openPrompt` / `confirmBySetting`。所有删除、清空持久化数据、彻底删除回收站批次、丢弃未保存草稿等操作**必须接入二次确认**（可通过「设置 → 二次确认设置」按风险分类开关，高风险项默认开启：`deleteData` / `clearAndTrash` / `discardDraft`，中低风险默认关闭：`unbindAndRemove` / `clearCacheAndLogs` / `clearAiInputs`）；变更确认弹窗优先通过 `details` 列出明细。
+6. **UI 交互、排版与全插件共识规范（新增功能必须自动遵守）**
+   - **二次确认与禁用原生弹窗**：严禁直接调用 `window.alert` / `window.confirm` / `window.prompt`，统一使用 `src/ui-common.js` 导出的 `openConfirm` / `openPrompt` / `confirmBySetting`。所有删除、清空持久化数据、彻底删除回收站批次、丢弃未保存草稿等操作**必须接入二次确认**（可通过「设置 → 二次确认设置」按风险分类开关，高风险项默认开启：`deleteData` / `clearAndTrash` / `discardDraft` / `saveAndApply`，中低风险默认关闭：`unbindAndRemove` / `clearCacheAndLogs` / `clearAiInputs`）；变更确认弹窗优先通过 `details` 列出明细。
    - **复选框防误触**：所有带复选框的列表行与选项，统一**仅点击复选框本身**触发勾选，禁止整行点击切换。
    - **编辑防丢失与撤销/重做**：关闭未保存改动弹窗需接入 `confirmDirty` / `confirmDiscardDirtyModal`；长文本编辑器优先接入 `edit-draft.js` 自动草稿、撤销/重做历史栈、`ui-snippets.js` 快捷插入及 `ui-editor-search.js` 高亮查找替换。
    - **耗时按钮 Loading 态**：涉及异步读写、数据加载、文件导出或接口请求的按钮，必须使用 `withBtnLoading` 包装，提供加载动画并防止重复点击。
@@ -51,18 +51,24 @@
    - **三层存储与快照统一入口**：轻量配置与元数据索引存酒馆全局变量（`TavernDeck` / `SCHEMA_VERSION = 3`）；大载荷（完整快照、收藏夹、笔记、按天警告/错误日志、`localStorage` 回收站）存酒馆后端文件；临时草稿存 `localStorage`。所有类型快照（预设/世界书/聊天/收藏夹/笔记）统一归入「快照中心」管理，各模块顶部「快照」按钮统一打开 `quickSnapshot` 快捷新建弹窗。
    - **性能与日志去重**：搜索框统一 120ms~150ms 防抖；详情草稿 600ms 防抖写盘；避免 `logWarn` / `logError` 与 `notify` 并用导致重复日志。
 
-6. **增量补丁输出格式规范（严格校验语法与可复制性）**
+7. **增量补丁输出格式规范（严格校验语法与可复制性）**
    - **修改已有文件**：使用指令 `FILE:`（后接路径），配合成对的 `<<<<<<< SEARCH`、`=======`、`>>>>>>> REPLACE` 块；严禁对不存在的文件使用 `FILE:`。
+   - **顶部追加内容（推荐用于 `CHANGELOG.md`）**：使用指令 `PREPEND:`（后接路径），正文以 `<<<<<<< CONTENT` 起始、以 `>>>>>>> END` 结束；增量工具会自动跳过 Markdown 一级标题 `# ...` 后插入到最新条目之前，无需打包全文。
    - **新建文件**：必须使用指令 `CREATE:`（后接路径），正文以 `<<<<<<< CONTENT` 起始、以 `>>>>>>> END` 结束（不可写成 `>>>>>>> CONTENT` 或省略标记）。
    - **整文件重写 / 删除**：分别使用指令 `REWRITE:` / `DELETE:`，避免使用空 `SEARCH` 块代替新建或删除。
    - **一键复制与合并输出**：输出的所有增量补丁均必须包裹在标准 Markdown 围栏代码块（三个反引号包裹；若补丁正文包含三个反引号，外层改用四个反引号包裹）中以支持一键复制；**默认将同一次请求的全部补丁合并在同一个代码块内输出**，避免碎片化多块增加复制次数。仅在改动体量确实超出单条回复长度限制时，才按最少的批次拆分输出。
 
-7. **版本号与变更日志自动管理规则（SemVer 同步铁律）**
-   - **默认自增规则**：遵循 `MAJOR.MINOR.PATCH` 十进制进位。当开发者提需求且**未明确指定目标版本号**时，凡涉及代码功能新增、交互优化或 Bug 修复，完成修改后**自动将最小版本号 `PATCH + 1`**（例如 `1.2.5` → `1.2.6`）；**当末尾 `PATCH` 达到 `10` 时向前进 1**（即 `MINOR + 1`、`PATCH` 归 `0`，例如 `1.2.9` → `1.3.0`；同理当 `MINOR` 达到 `10` 时向 `MAJOR` 进 1，例如 `1.9.9` → `2.0.0`）；若属跨模块大型架构升级，可在答复中建议开发者确认是否手动提升 `MINOR`。
-   - **双端同步更新**：每次升级版本号时，**必须同步修改以下两处**（缺一不可）：
-     1. `manifest.json` 中的 `"version": "x.y.z"`
-     2. `src/utils.js` 中的 `export const APP_VERSION = 'vx.y.z';`
-   - **精简变更说明**：在根目录 `CHANGELOG.md` 顶部追加一行简明的版本说明（`- **vx.y.z** (YYYY-MM-DD)` + 1~3 条核心改动要点），并在本次答复末尾附上版本升级摘要；严禁将冗长历史日志直接堆积进 `AI_GUIDE.md`，以保持架构索引精简。
+8. **版本号与变更日志管理规则（SemVer 十进制进位 + 工具自动递增）**
+   - **十进制进位规则**：遵循 `MAJOR.MINOR.PATCH` 十进制进位。`PATCH + 1`（例如 `1.2.5` → `1.2.6`）；**末尾达到 `10` 时向前进 1**（例如 `2.1.9` → `2.2.0`、`1.9.9` → `2.0.0`）。
+   - **点菜模式默认由增量工具自动递增**：增量工具已内置 `autoBumpProjectVersion`（提交时自动同步 `manifest.json` 与 `src/utils.js` 的版本号）。因此日常小改动**不要为了改版本号而点菜或修改 `manifest.json` / `src/utils.js`**；仅在用户明确指定目标版本号（如跨模块升级 `MINOR`/`MAJOR`）时才双端手改。
+   - **精简变更说明**：若改动了扩展源码，直接通过 `PREPEND: CHANGELOG.md` 在顶部追加一条简明说明（`- **vx.y.z** (YYYY-MM-DD)` + 1~3 条核心要点；若未读取当前版本号，可先写 `- **本次提交** (YYYY-MM-DD)` 或按已知最新版本号 +1 填写）；严禁将冗长历史日志堆积进 `AI_GUIDE.md`。
+
+9. **按需“点菜”协作协议（防盲写、少拉扯）**
+   - **首轮回复格式固定为两部分**：
+     1. **【需要的文件】**：放进一个纯文本代码块内，**每行一个精确相对路径**（方便开发者直接复制粘贴到增量工具「按清单勾选」）；
+     2. **【需求确认 / 备注】**：若需求存在模糊边界或交互选择，在同一轮顺便列出，随文件包一并确认。
+   - **禁止盲写，允许补点**：若读完第一批文件后发现仍缺少依赖文件或类型声明，**先停下来只点缺少的那 1~2 个文件**，严禁凭记忆猜测 `SEARCH` 块、CSS 类名、工具函数或宿主 API 签名。
+   - **超大文件预警**：单文件超过 850~900 行（如 `src/ui-favorites.js`、`src/ui-characters.js`）时，若需新增较大功能，优先提议先按子域拆分再开发。
 
 ---
 
@@ -129,12 +135,38 @@
 
 ---
 
-## 三、 按需点菜排查指南（新对话快速定位）
+## 三、 高频契约速查表（免点基础文件）
 
-1. **想改某个弹窗样式或交互**：先查上表 `modal.type` / `previewCtx.type` 列，直接定位到唯一的 `src/ui-*.js`（例如 MVU 查 `src/ui-mvu.js`，存储管理查 `src/ui-tools.js`），无需通读全量代码。
-2. **想新增独立功能面板**：
-   - 在 `src/` 新建 `src/ui-<new>.js` 并导出 `xxxUiModule`；
-   - 在 `src/ui-app.js` 引入并加入 `UI_MODULES`；
-   - 如需在工具箱抽屉增加按钮，在 `src/ui-app.js` 的 `renderMain()` `#td-tools-drawer` 中添加按钮；
-   - 同步更新 `AI_GUIDE.md` 模块索引表。
+1. **`ICONS` 键名列表（导出自 `src/ui-common.js`）**
+   `deck`, `sliders`, `toolbox`, `code`, `gitMerge`, `swap`, `more`, `plus`, `folderPlus`, `link`, `camera`, `check`, `settings`, `refresh`, `close`, `eye`, `edit`, `trash`, `chevron`, `copy`, `undo`, `redo`, `download`, `upload`, `layers`, `maximize`, `minimize`, `grip`, `gripDots`, `save`, `database`, `help`, `move`, `play`, `pin`, `eyeOff`, `sparkles`, `replace`, `ban`, `arrowRightLeft`, `list`, `fileText`, `minusCircle`, `user`, `idCard`, `messageSquare`, `bookmark`, `note`
+
+2. **`confirmOptions` 风险分类键名（`src/store.js` / `confirmBySetting`）**
+   - 默认开启：`deleteData`（删除数据）、`clearAndTrash`（清空集合/回收站）、`discardDraft`（丢弃草稿/关闭未保存）、`saveAndApply`（保存/覆盖/恢复）
+   - 默认关闭：`unbindAndRemove`（解绑/移除关联）、`clearCacheAndLogs`（清空日志/缓存/忽略）、`clearAiInputs`（清空 AI 输入与勾选）
+
+3. **`state.store.settings` 常用字段**
+   - 外观与通知：`theme`, `orbStyle`, `orbImage`, `orbImageFit`, `groupTextColor`, `entryTextColor`, `tdToastTheme`, `tdSilentToast`, `takeoverNativeToast`, `nativeToastTheme`, `nativeToastPosition`
+   - 原生辅助：`collapseNativePresetSettings`, `renderNativeOnToggle`, `autoScrollToBottomOnChatOpen`, `autoScrollToNewMessageTop`, `enableSelectionQuickBar`, `previewFontSize`
+   - 入口与布局：`showOrb`, `enableExtButton`, `enableTopBarButton`, `topBarPosition`, `enablePanelDrag`, `enableDragSort`, `showControlBar`, `showToolsDrawer`, `toolsLayout`, `unlockOrbSliders`, `orbSize`, `orbOpacity`, `orbPosition`, `panelPosition`, `panelSize`, `fullscreen`
+   - 收纳与高级：`collapseGroupActions`, `collapsedGroupItems`, `collapseEntryActions`, `collapsedEntryItems`, `aiEditConfig`, `captureHostLogs`, `confirmOptions`
+
+4. **`state.store.extensions` 已用字段**
+   `mvuStarred`, `aiEditDrafts`, `aiInstructionTemplates`, `quickTemplates`, `ignoredPresetVars`, `backendLogDays`, `backendHostLogDays`, `backendLogRemindAckAt`, `favoritesMeta`, `notesMeta`, `personaTemplates`, `ignoredLocalStorageKeys`, `lsTrashMeta`
+
+5. **`style.css` 分区锚点（搜索 `/* === SECTION:` 快速定位）**
+   - `主题变量与基础根容器` · `悬浮球与主面板布局` · `控制抽屉与工具箱` · `按钮与通用控件` · `主面板分组与条目` · `弹窗层与表单` · `差异高亮与属性对比` · `管理列表卡片与日志` · `通知系统 (Toast)` · `MVU 查看器` · `快照中心与差异勾选` · `存储空间管理` · `双栏对比缝合` · `快捷插入与正文搜索高亮` · `AI 编辑与变量检测` · `收藏夹、笔记与全屏阅读` · `角色卡管理` · `角色卡详情编辑与标签复选`
+
+---
+
+## 四、 按需点菜排查与联动清单（新对话快速定位）
+
+1. **想改某个弹窗样式或交互**：先查模块索引表 `modal.type` / `previewCtx.type` 列，直接定位到唯一的 `src/ui-*.js`（例如 MVU 查 `src/ui-mvu.js`，存储管理查 `src/ui-tools.js`）。
+2. **常见场景 → 联动必点文件清单**：
+   - **新增 UI 模块**：`src/ui-app.js`（注册 `UI_MODULES` / `#td-tools-drawer`）、`src/dev-tools.js`（补 `OWN_FILES`）、`AI_GUIDE.md`（更新索引）。
+   - **新增/改二次确认分类**：`src/store.js`（`DEFAULT_CONFIRM_OPTIONS`）、`src/ui-settings.js`（`CONFIRM_OPT_META` 与开关行）。
+   - **改预设/世界书/角色卡核心逻辑**：UI 文件 + 对应的 `src/preset-manager.js` / `src/preset-merge.js` / `src/worldbook-manager.js` / `src/worldbook-merge.js` / `src/character-manager.js`。
+   - **改存储或诊断逻辑**：`src/storage-backend.js` / `src/storage-diag.js` / `src/store.js` + `src/ui-tools.js`。
+   - **改弹窗/组件样式**：按需点 `style.css`（无需每次改逻辑都带 `style.css`）。
+   - **调用不确定的酒馆 / TavernHelper / TauriTavern 新接口**：再按需点 `@types.txt` 或 `types.d.ts`（平时切勿默认打包）。
 3. **遇到状态未刷新或数据未持久化**：业务逻辑优先查 `src/store.js`、`src/catalog.js` 或对应的 `*-manager.js`，UI 同步优先查 `src/ui-common.js`（`uiCtx`）与 `index.js` 事件监听。
+4. **更新日志与版本号**：日常改动无需点 `manifest.json` 和 `src/utils.js`（交给增量工具自动递增），如需记录变更直接用 `PREPEND: CHANGELOG.md` 即可。
