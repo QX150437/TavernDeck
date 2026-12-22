@@ -1,3 +1,4 @@
+/* === SECTION: 主题变量与基础根容器 === */
 #tavern-deck-root {
   --td-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --td-accent: #6366f1;
@@ -165,6 +166,7 @@
 #tavern-deck-root * { box-sizing: border-box; }
 #tavern-deck-root svg { width: 17px; height: 17px; display: block; flex-shrink: 0; }
 
+/* === SECTION: 悬浮球与主面板布局 === */
 .td-orb {
   position: fixed; width: 50px; height: 50px; border-radius: 50%; overflow: hidden;
   background: var(--td-orb-bg); color: var(--td-orb-color);
@@ -209,6 +211,7 @@
 .td-header-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .td-header-actions .td-icon-btn { width: 28px; height: 28px; border-radius: 8px; }
 
+/* === SECTION: 控制抽屉与工具箱 === */
 .td-control-drawer {
   display: none; flex-direction: column; gap: 7px; padding: 9px 12px;
   border-bottom: 1px solid var(--td-border); background: var(--td-bg-solid); flex-shrink: 0;
@@ -310,6 +313,7 @@
 }
 .td-search-clear:hover { color: var(--td-text); background: var(--td-surface-hover); }
 
+/* === SECTION: 按钮与通用控件 === */
 .td-icon-btn {
   width: 31px; height: 31px; border-radius: 9px; border: 1px solid transparent; background: transparent;
   color: var(--td-text-muted); display: inline-flex; align-items: center; justify-content: center;
@@ -383,6 +387,7 @@
 .td-empty-title { font-size: 14.5px; font-weight: 700; color: var(--td-text); }
 .td-empty-desc { font-size: 12.5px; color: var(--td-text-muted); max-width: 280px; }
 
+/* === SECTION: 主面板分组与条目 === */
 .td-group { border: 1px solid var(--td-border); border-radius: 14px; background: var(--td-surface); overflow: visible; flex-shrink: 0; position: relative; }
 .td-group.is-nested { background: var(--td-bg-solid); border-color: var(--td-border-strong); }
 .td-group-sticky-top {
@@ -535,6 +540,7 @@
 .td-body.is-dragging-group .td-root-dropzone { display: block; }
 .td-root-dropzone.td-drop-active { border-color: var(--td-accent); background: var(--td-accent-soft); color: var(--td-accent); }
 
+/* === SECTION: 弹窗层与表单 === */
 .td-modal-layer, .td-preview-layer, .td-select-layer, .td-confirm-layer, .td-help-layer {
   position: fixed; top: 0; left: 0; display: none; flex-direction: column; align-items: center;
   overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px;
@@ -777,7 +783,7 @@
   flex-shrink: 0;
 }
 
-/* 差异高亮可编辑框 */
+/* === SECTION: 差异高亮与属性对比 === */
 #tavern-deck-root .td-hl-wrap {
   position: relative;
   border-radius: 11px;
@@ -910,6 +916,7 @@
 .td-attr-ops { display: flex; gap: 3px; flex-shrink: 0; }
 .td-attr-ops .td-chip { padding: 3px 7px; font-size: 11px; }
 
+/* === SECTION: 管理列表卡片与日志 === */
 .td-mgr-row {
   padding: 10px 11px; border-radius: 12px; border: 1px solid var(--td-border-strong);
   background: var(--td-surface); display: flex; flex-direction: column; gap: 7px; flex-shrink: 0;
@@ -984,6 +991,7 @@
   .td-modal { border-radius: 16px; }
 }
 
+/* === SECTION: 通知系统 (Toast) === */
 .td-toast-stack {
   position: fixed; top: max(14px, env(safe-area-inset-top, 14px)); left: 50%; transform: translateX(-50%);
   width: min(380px, calc(100vw - 24px)); display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -1149,6 +1157,7 @@
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/* === SECTION: MVU 查看器 === */
 .td-mvu-node { border: 1px solid var(--td-border); border-radius: 10px; background: var(--td-surface); flex-shrink: 0; }
 .td-mvu-head {
   display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer; user-select: none; min-height: 36px;
@@ -1187,6 +1196,7 @@
 .td-mvu-star.is-starred { color: var(--td-single); }
 .td-mvu-star svg { width: 15px; height: 15px; }
 
+/* === SECTION: 快照中心与差异勾选 === */
 .td-snap-card.is-pinned { border-color: var(--td-accent); }
 .td-snap-card.is-compare-base { border: 2px solid var(--td-single); background: var(--td-single-soft); }
 .td-snap-note {
@@ -1218,6 +1228,7 @@
   background: var(--td-bg-solid); border: 1px solid var(--td-border); font-size: 12.5px;
 }
 
+/* === SECTION: 存储空间管理 === */
 .td-storage-card {
   display: flex; flex-direction: column; gap: 7px; padding: 11px 12px; flex-shrink: 0;
   border-radius: 13px; background: var(--td-surface); border: 1px solid var(--td-border-strong);
@@ -1275,6 +1286,7 @@
   display: flex; align-items: center; gap: 5px; flex-wrap: wrap; flex-shrink: 0;
 }
 
+/* === SECTION: 双栏对比缝合 === */
 .td-dual-shell {
   position: absolute; inset: 4px; margin: 0 auto; max-width: 760px;
   display: flex; flex-direction: column; gap: 5px;
@@ -1381,6 +1393,7 @@
 }
 .td-dual-save-row .td-btn.sm { width: 100%; padding: 0 4px; }
 
+/* === SECTION: 快捷插入与正文搜索高亮 === */
 .td-qi-box {
   border: 1px solid var(--td-border); border-radius: 9px; background: var(--td-surface);
   flex-shrink: 0; overflow: hidden;
@@ -1476,7 +1489,7 @@
 }
 .td-editor-search-bar .td-chip { padding: 3px 7px; font-size: 11px; }
 
-/* AI 参考条目折叠区、紧凑工具条与变量检测卡片 */
+/* === SECTION: AI 编辑与变量检测 === */
 .td-chip.sm {
   padding: 3px 8px;
   font-size: 11px;
@@ -1700,7 +1713,7 @@
   background: var(--td-accent-soft);
 }
 
-/* 收藏夹、聊天笔记与划线快捷浮条 */
+/* === SECTION: 收藏夹、笔记与全屏阅读 === */
 .td-jrn-quick-box {
   display: flex; flex-direction: column; gap: 6px;
   padding: 8px; border-radius: 11px;
@@ -2022,7 +2035,7 @@
   text-align: center;
 }
 
-/* 角色卡管理 */
+/* === SECTION: 角色卡管理 === */
 .td-char-card {
   padding: 10px 11px;
   border-radius: 13px;
@@ -2247,7 +2260,7 @@
   min-height: 24px;
 }
 
-/* 编辑角色卡界面布局修复（防重叠/防塌陷） */
+/* === SECTION: 角色卡详情编辑与标签复选 === */
 .td-cd-tabs-wrap {
   padding: 8px 14px 9px;
   border-bottom: 1px solid var(--td-border);
