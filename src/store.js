@@ -460,7 +460,7 @@ export function loadStore() {
       ? raw.snapshots.filter(Boolean).map((rawSnap) => {
           const snap = Object.assign({}, rawSnap);
           snap.id = snap.id || genId();
-          snap.kind = snap.kind === 'worldbook' ? 'worldbook' : (snap.kind === 'chat' ? 'chat' : 'preset');
+          snap.kind = ['worldbook', 'chat', 'favorites', 'notes'].includes(snap.kind) ? snap.kind : 'preset';
           snap.targetName = snap.targetName || snap.presetName || '';
           snap.presetName = snap.targetName;
           snap.note = typeof snap.note === 'string' ? snap.note : '';
@@ -1000,7 +1000,7 @@ export async function importStoreData(data, opts) {
     const normalizeImportedSnap = async (rawSnap, newId) => {
       const copy = JSON.parse(JSON.stringify(rawSnap));
       copy.id = newId;
-      copy.kind = copy.kind === 'worldbook' ? 'worldbook' : (copy.kind === 'chat' ? 'chat' : 'preset');
+      copy.kind = ['worldbook', 'chat', 'favorites', 'notes'].includes(copy.kind) ? copy.kind : 'preset';
       copy.targetName = copy.targetName || copy.presetName || '';
       copy.presetName = copy.targetName;
       copy.note = typeof copy.note === 'string' ? copy.note : '';

@@ -1786,6 +1786,17 @@
   font-size: 13px; line-height: 1; padding: 2px 7px 2px 2px; cursor: pointer;
 }
 .td-fav-hl-del:hover { color: var(--td-danger); }
+.td-fav-anno-chip {
+  display: inline-flex; align-items: center; max-width: 100%;
+  border-radius: 99px; border: 1px dashed rgba(99, 102, 241, 0.7);
+  background: rgba(99, 102, 241, 0.14); overflow: hidden;
+}
+.td-fav-anno-txt {
+  border: none; background: transparent; color: var(--td-text);
+  font-size: 11px; font-weight: 600; padding: 2px 6px 2px 9px;
+  max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.td-fav-anno-txt:hover { color: var(--td-accent); }
 .td-note-cat-mgr {
   display: flex; flex-direction: column; gap: 6px;
   padding: 8px; border-radius: 10px;

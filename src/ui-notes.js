@@ -4,10 +4,11 @@ import {
 } from './utils.js';
 import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile,
+  getSnapshotPayload, setSnapshotPayload, deleteSnapshotPayload,
 } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt,
+  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading,
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
 
@@ -271,6 +272,7 @@ function renderNotesModal(m, modalLayerEl) {
         <span class='td-mode-tag multi' data-role='note-batch-count'>已选 ${selectedSet.size}</span>
         <button type='button' class='td-chip sm' data-action='note-batch-all'>全选可见 (${filtered.length})</button>
         <button type='button' class='td-chip sm' data-action='note-batch-none'>清空</button>
+        <button type='button' class='td-btn xs' data-action='note-batch-tags' ${selectedSet.size === 0 ? 'disabled' : ''}>批量标签</button>
         <button type='button' class='td-btn xs danger' data-action='note-batch-del' style='margin-left:auto;' ${selectedSet.size === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
       </div>
     </div>` : '';
@@ -360,6 +362,7 @@ function renderNotesModal(m, modalLayerEl) {
         <div class='td-modal-head-actions'>
           <button type='button' class='td-btn sm' data-action='open-favorites' title='跳转到收藏夹'>${ICONS.bookmark} 收藏</button>
           <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='note-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
+          <button type='button' class='td-icon-btn' data-action='note-open-snapshots' title='笔记快照'>${ICONS.camera}</button>
           <button type='button' class='td-icon-btn' data-action='note-open-export' title='导出笔记本'>${ICONS.download}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='notes' title='功能说明'>${ICONS.help}</button>
           <button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
@@ -416,6 +419,90 @@ function renderNotesModal(m, modalLayerEl) {
 
 export const notesUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'noteSnapshots') {
+      const snaps = (state.store?.snapshots || [])
+        .filter((s) => s && s.kind === 'notes')
+        .slice()
+        .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+      const rowsHtml = snaps.length === 0
+        ? "<div class='td-group-empty'>暂无聊天笔记快照，可在上方输入名称创建</div>"
+        : snaps.map((s) => `
+            <div class='td-storage-row' style='padding:8px 10px;'>
+              <div class='td-storage-info'>
+                <div class='td-storage-head-row'>
+                  <span class='td-storage-title'>${escapeHtml(s.name)}</span>
+                  ${s.auto ? "<span class='td-mode-tag single'>自动备份</span>" : ''}
+                  <span class='td-src-badge'>${s.stats?.totalCount ?? 0} 条 · ${s.stats?.folderCount ?? 0} 文件夹</span>
+                </div>
+                <div class='td-storage-sub'>${escapeHtml(formatTime(s.updatedAt || s.createdAt))}</div>
+              </div>
+              <div class='td-storage-actions'>
+                <button type='button' class='td-btn xs primary' data-action='note-snap-restore' data-snap-id='${escapeHtml(s.id)}'>恢复</button>
+                <button type='button' class='td-btn xs danger' data-action='note-snap-del' data-snap-id='${escapeHtml(s.id)}'>删除</button>
+              </div>
+            </div>`).join('');
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.camera} 聊天笔记快照 (${snaps.length})</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body td-picker-body' style='gap:8px;'>
+            <div style='display:flex;gap:6px;align-items:center;flex-shrink:0;'>
+              <input class='td-input' id='td-note-snap-name' type='text' placeholder='快照名称（留空自动命名）...' style='flex:1;height:32px;font-size:12.5px;border-radius:8px;' />
+              <button type='button' class='td-btn sm primary' data-action='note-snap-create' style='height:32px;flex-shrink:0;'>${ICONS.camera} 创建快照</button>
+            </div>
+            <div style='font-size:11.5px;color:var(--td-text-muted);flex-shrink:0;'>当前笔记：${noteStore.items.length} 条 · ${noteStore.folders.length} 个文件夹 · ${noteStore.categories.length} 个标签。恢复前会自动留存一份备份。</div>
+            <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'noteBatchTags' && state.modal?.type === 'notes') {
+      const allTagNames = getAllNoteTagsSummary(noteStore.items).map((x) => x.tag);
+      sp.addTags = Array.isArray(sp.addTags) ? sp.addTags : [];
+      sp.remTags = Array.isArray(sp.remTags) ? sp.remTags : [];
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>批量管理标签 (${sp.count} 条)</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:9px;'>
+            <div class='td-field'>
+              <label class='td-label'>添加标签（可多选）</label>
+              ${renderTagCheckboxesHtml({
+                allTags: allTagNames,
+                selectedTags: sp.addTags,
+                action: 'note-bt-toggle-add',
+                addInputId: 'td-note-bt-add-input',
+                addAction: 'note-bt-add-new',
+              })}
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>移除标签（可多选）</label>
+              ${renderTagCheckboxesHtml({
+                allTags: allTagNames,
+                selectedTags: sp.remTags,
+                action: 'note-bt-toggle-rem',
+                emptyHint: '暂无可移除的标签',
+              })}
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='note-batch-tags-confirm'>应用</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
     if (sp.type === 'noteExport') {
       const m = state.modal?.type === 'notes' ? state.modal : null;
       const scope = sp.scope || 'visible';
@@ -991,6 +1078,167 @@ export const notesUiModule = {
       }
     }
 
+    if (state.selectPopup?.type === 'noteSnapshots') {
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (action === 'note-snap-create') {
+        const rawName = String(selectLayerEl?.querySelector('#td-note-snap-name')?.value || '').trim();
+        const snapId = genId();
+        const payload = {
+          notesData: {
+            folders: JSON.parse(JSON.stringify(noteStore.folders)),
+            categories: noteStore.categories.slice(),
+            items: JSON.parse(JSON.stringify(noteStore.items)),
+          },
+        };
+        withBtnLoading(actionEl, async () => {
+          const saved = await setSnapshotPayload(snapId, payload);
+          const snap = {
+            id: snapId,
+            kind: 'notes',
+            name: rawName || `聊天笔记 · ${formatTime(Date.now())}`,
+            note: '',
+            pinned: false,
+            auto: false,
+            targetName: '聊天笔记',
+            presetName: '聊天笔记',
+            mode: 'full',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            payloadBytes: saved.bytes,
+            ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
+            stats: {
+              enabledCount: noteStore.items.length,
+              totalCount: noteStore.items.length,
+              folderCount: noteStore.folders.length,
+            },
+          };
+          state.store.snapshots = state.store.snapshots || [];
+          state.store.snapshots.unshift(snap);
+          saveStore(state.store);
+          uiCtx.renderSelectPopup();
+          uiCtx.renderMain();
+          notify('success', `已创建笔记快照「${snap.name}」`);
+        }, '保存中...');
+        return true;
+      }
+      if (action === 'note-snap-restore') {
+        const sid = actionEl.getAttribute('data-snap-id');
+        const snap = (state.store?.snapshots || []).find((s) => s.id === sid && s.kind === 'notes');
+        if (!snap) return true;
+        openConfirm({
+          title: '恢复笔记快照确认',
+          message: `确定要将聊天笔记恢复为快照「${snap.name}」（共 ${snap.stats?.totalCount ?? 0} 条）吗？恢复前会自动创建一份当前状态的备份。`,
+          confirmText: '确认恢复',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            withBtnLoading(actionEl, async () => {
+              const payload = await getSnapshotPayload(snap);
+              const nd = payload?.notesData;
+              if (!nd || !Array.isArray(nd.items)) throw new Error('快照载荷缺失或已损坏');
+              const backupId = genId();
+              const backupSaved = await setSnapshotPayload(backupId, {
+                notesData: {
+                  folders: JSON.parse(JSON.stringify(noteStore.folders)),
+                  categories: noteStore.categories.slice(),
+                  items: JSON.parse(JSON.stringify(noteStore.items)),
+                },
+              });
+              state.store.snapshots.unshift({
+                id: backupId,
+                kind: 'notes',
+                name: `[自动·恢复前] 聊天笔记 · ${formatTime(Date.now())}`,
+                note: '',
+                pinned: false,
+                auto: true,
+                targetName: '聊天笔记',
+                presetName: '聊天笔记',
+                mode: 'full',
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                payloadBytes: backupSaved.bytes,
+                ...(backupSaved.fileName ? { payloadFile: backupSaved.fileName } : {}),
+                stats: { enabledCount: noteStore.items.length, totalCount: noteStore.items.length, folderCount: noteStore.folders.length },
+              });
+              noteStore.items = JSON.parse(JSON.stringify(nd.items));
+              noteStore.folders = Array.isArray(nd.folders) ? JSON.parse(JSON.stringify(nd.folders)) : [];
+              noteStore.categories = Array.isArray(nd.categories) ? nd.categories.slice() : DEFAULT_NOTE_TAGS.slice();
+              await persistNotesToBackend();
+              saveStore(state.store);
+              uiCtx.renderSelectPopup();
+              if (state.modal?.type === 'notes') uiCtx.renderModal();
+              uiCtx.renderMain();
+              notify('success', `已恢复笔记快照「${snap.name}」`);
+            }, '恢复中...').catch((err) => notify('error', err.message || String(err)));
+          },
+        });
+        return true;
+      }
+      if (action === 'note-snap-del') {
+        const sid = actionEl.getAttribute('data-snap-id');
+        const snap = (state.store?.snapshots || []).find((s) => s.id === sid && s.kind === 'notes');
+        if (!snap) return true;
+        openConfirm({
+          title: '删除快照确认',
+          message: `确定要删除笔记快照「${snap.name}」吗？`,
+          confirmText: '确认删除',
+          onConfirm: () => {
+            deleteSnapshotPayload(snap).then(() => {
+              state.store.snapshots = (state.store.snapshots || []).filter((s) => s.id !== sid);
+              saveStore(state.store);
+              uiCtx.renderSelectPopup();
+              uiCtx.renderMain();
+              notify('info', '已删除笔记快照');
+            });
+          },
+        });
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'noteBatchTags' && state.modal?.type === 'notes') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (action === 'note-bt-toggle-add' || action === 'note-bt-toggle-rem') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        const key = action === 'note-bt-toggle-add' ? 'addTags' : 'remTags';
+        const list = Array.isArray(sp[key]) ? sp[key] : (sp[key] = []);
+        const idx = list.indexOf(tag);
+        if (idx >= 0) list.splice(idx, 1); else list.push(tag);
+        actionEl.closest('.td-tag-check-item')?.classList.toggle('checked', idx < 0);
+        return true;
+      }
+      if (action === 'note-bt-add-new') {
+        const inp = selectLayerEl?.querySelector('#td-note-bt-add-input');
+        const names = parseNoteTagsInput(inp?.value || '');
+        if (names.length === 0) return true;
+        saveNoteCategories([...noteStore.categories, ...names]);
+        sp.addTags = Array.from(new Set([...(sp.addTags || []), ...names]));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'note-batch-tags-confirm') {
+        const pending = parseNoteTagsInput(selectLayerEl?.querySelector('#td-note-bt-add-input')?.value || '');
+        const addTags = Array.from(new Set([...(sp.addTags || []), ...pending]));
+        const remSet = new Set(Array.isArray(sp.remTags) ? sp.remTags : []);
+        if (addTags.length > 0) saveNoteCategories([...noteStore.categories, ...addTags]);
+        const selSet = state.modal.selectedIds instanceof Set ? state.modal.selectedIds : new Set();
+        let cnt = 0;
+        noteStore.items.forEach((it) => {
+          if (!selSet.has(it.id)) return;
+          const prev = getNoteTags(it);
+          setNoteTags(it, [...prev.filter((t) => !remSet.has(t)), ...addTags]);
+          it.updatedAt = Date.now();
+          cnt++;
+        });
+        persistNotesToBackend();
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        notify('success', `已批量更新 ${cnt} 条笔记的标签`);
+        return true;
+      }
+    }
+
     if (state.selectPopup?.type === 'noteMoveFolder' && action === 'note-move-pick') {
       const note = noteStore.items.find((x) => x.id === state.selectPopup.noteId);
       const nextFid = actionEl.getAttribute('data-folder-id') || '';
@@ -1083,6 +1331,14 @@ export const notesUiModule = {
     if (state.modal?.type !== 'notes') return false;
     const m = state.modal;
 
+    if (action === 'note-open-snapshots') { state.selectPopup = { type: 'noteSnapshots' }; uiCtx.renderSelectPopup(); return true; }
+    if (action === 'note-batch-tags') {
+      const selSize = m.selectedIds instanceof Set ? m.selectedIds.size : 0;
+      if (selSize === 0) return true;
+      state.selectPopup = { type: 'noteBatchTags', count: selSize, addTags: [], remTags: [] };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
     if (action === 'note-open-export') { state.selectPopup = { type: 'noteExport', scope: 'visible' }; uiCtx.renderSelectPopup(); return true; }
     if (action === 'note-set-folder') { m.folderFilter = actionEl.getAttribute('data-folder') || 'all'; uiCtx.renderModal(); return true; }
     if (action === 'note-open-folder-mgr') { state.selectPopup = { type: 'noteFolderManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }

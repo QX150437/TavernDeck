@@ -625,7 +625,7 @@ export const settingsUiModule = {
               <div class='td-setting-row'>
                 <div>
                   <div class='td-setting-title'>聊天划线快捷收藏/记笔记浮条</div>
-                  <div class='td-setting-desc'>在聊天正文中选中文字时弹出快捷浮条，一键收藏划线或记为笔记</div>
+                  <div class='td-setting-desc'>在聊天正文中选中文字时弹出快捷浮条，一键收藏词句、收藏全文或记为笔记</div>
                 </div>
                 <button type='button' class='td-switch ${enableSelQuickBar ? 'on' : ''}' data-action='toggle-selection-quick-bar'></button>
               </div>

@@ -4,6 +4,7 @@ import {
 } from './utils.js';
 import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile,
+  getSnapshotPayload, setSnapshotPayload, deleteSnapshotPayload,
 } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import {
@@ -47,6 +48,24 @@ function getNormalizedHighlights(fav) {
   return Array.isArray(fav?.highlights) ? fav.highlights.map(normalizeHighlightItem).filter(Boolean) : [];
 }
 
+function normalizeAnnotationItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const text = String(item.text || '').trim();
+  const comment = String(item.comment || '').trim();
+  if (!text) return null;
+  return {
+    id: String(item.id || genId()),
+    text,
+    comment,
+    color: HL_COLOR_MAP[item.color] ? item.color : 'blue',
+    createdAt: Number(item.createdAt) || Date.now(),
+  };
+}
+
+function getNormalizedAnnotations(fav) {
+  return Array.isArray(fav?.annotations) ? fav.annotations.map(normalizeAnnotationItem).filter(Boolean) : [];
+}
+
 function postToPreviewIframe(payload) {
   const iframe = uiCtx.getPreviewLayer()?.querySelector('iframe.td-regex-render-frame');
   if (iframe?.contentWindow) {
@@ -57,15 +76,16 @@ function postToPreviewIframe(payload) {
 function renderHlSwatchesHtml(activeColor) {
   const cur = HL_COLOR_MAP[activeColor] ? activeColor : 'yellow';
   return `<span class='td-hl-swatches'>${HL_COLORS.map((c) => (
-    `<button type='button' class='td-hl-swatch ${c.id === cur ? 'is-active' : ''}' data-action='fav-set-hl-color' data-color='${c.id}' style='background:${c.swatch};' title='高亮颜色：${c.label}'></button>`
+    `<button type='button' class='td-hl-swatch ${c.id === cur ? 'is-active' : ''}' data-action='fav-set-hl-color' data-color='${c.id}' style='background:${c.swatch};' title='颜色：${c.label}'></button>`
   )).join('')}</span>`;
 }
 
 function renderFavHlPanelInnerHtml(fav, pc) {
   const hlList = getNormalizedHighlights(fav);
+  const annoList = getNormalizedAnnotations(fav);
   const curSel = String(pc.selectedText || '').trim();
   const activeColor = HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'yellow';
-  const chipsHtml = hlList.length > 0
+  const chipsHtml = (hlList.length > 0 || annoList.length > 0)
     ? `<div class='td-fav-hl-chips td-scroll'>
         ${hlList.map((item, idx) => {
           const bg = HL_COLOR_MAP[item.color] || HL_COLOR_MAP.yellow;
@@ -75,30 +95,44 @@ function renderFavHlPanelInnerHtml(fav, pc) {
               <button type='button' class='td-fav-hl-del' data-action='fav-del-highlight' data-idx='${idx}' title='移除此高亮'>×</button>
             </span>`;
         }).join('')}
+        ${annoList.map((a) => {
+          const colorDef = HL_COLORS.find((c) => c.id === a.color) || HL_COLORS[2];
+          return `
+            <span class='td-fav-anno-chip' style='border-color:${colorDef.swatch};'>
+              <button type='button' class='td-fav-anno-txt' data-action='fav-anno-open' data-anno-id='${escapeHtml(a.id)}' title='${escapeHtml(`「${a.text}」\n批注：${a.comment || '（无）'}`)}'>💬 ${escapeHtml(a.comment || a.text)}</button>
+              <button type='button' class='td-fav-hl-del' data-action='fav-anno-del' data-anno-id='${escapeHtml(a.id)}' title='移除此批注'>×</button>
+            </span>`;
+        }).join('')}
       </div>`
     : '';
   return `
     <div class='td-fav-hl-bar'>
       ${renderHlSwatchesHtml(activeColor)}
-      <button type='button' class='td-btn xs ${curSel ? 'warn' : ''}' data-action='fav-add-highlight'>${curSel ? `高亮 (${curSel.length}字)` : '+ 高亮'}</button>
+      <button type='button' class='td-btn xs ${curSel ? 'warn' : ''}' data-action='fav-add-highlight'>${curSel ? `高亮 (${curSel.length})` : '+ 高亮'}</button>
+      <button type='button' class='td-btn xs ${curSel ? 'primary' : ''}' data-action='fav-add-annotation'>${curSel ? `批注 (${curSel.length})` : '+ 批注'}</button>
       ${curSel ? `
-        <button type='button' class='td-btn xs primary' data-action='fav-sel-to-highlight'>转为划线</button>
-        <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>转为笔记</button>` : ''}
-      ${!curSel && hlList.length > 0 ? `<span class='td-src-badge'>已高亮 ${hlList.length} 处</span>` : ''}
-      ${!curSel && hlList.length === 0 ? `<span style='font-size:11px;color:var(--td-text-dim);'>选中文字可高亮/转划线/记笔记</span>` : ''}
+        <button type='button' class='td-btn xs' data-action='fav-sel-to-highlight'>存词句</button>
+        <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>记笔记</button>` : ''}
+      ${!curSel && (hlList.length > 0 || annoList.length > 0) ? `<span class='td-src-badge'>高亮 ${hlList.length} · 批注 ${annoList.length}</span>` : ''}
+      ${!curSel && hlList.length === 0 && annoList.length === 0 ? `<span style='font-size:11px;color:var(--td-text-dim);'>选中文字可高亮/批注/存词句/记笔记</span>` : ''}
     </div>
     ${chipsHtml}`;
 }
 
-function renderFavFsSelBarInnerHtml(pc) {
+function renderFavFsSelBarInnerHtml(fav, pc) {
   const curSel = String(pc.selectedText || '').trim();
-  if (!curSel) return '';
+  const isEditMode = pc.fsMode === 'edit';
+  if (!curSel && !isEditMode) return '';
   const activeColor = HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'yellow';
+  const totalCount = getNormalizedHighlights(fav).length + getNormalizedAnnotations(fav).length;
   return `
     ${renderHlSwatchesHtml(activeColor)}
-    <button type='button' class='td-btn xs warn' data-action='fav-add-highlight'>高亮 (${curSel.length})</button>
-    <button type='button' class='td-btn xs primary' data-action='fav-sel-to-highlight'>划线</button>
-    <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>笔记</button>`;
+    <button type='button' class='td-btn xs ${curSel ? 'warn' : ''}' data-action='fav-add-highlight'>${curSel ? `高亮 (${curSel.length})` : '+ 高亮'}</button>
+    <button type='button' class='td-btn xs ${curSel ? 'primary' : ''}' data-action='fav-add-annotation'>${curSel ? `批注 (${curSel.length})` : '+ 批注'}</button>
+    ${curSel ? `
+      <button type='button' class='td-btn xs' data-action='fav-sel-to-highlight'>词句</button>
+      <button type='button' class='td-btn xs' data-action='fav-sel-to-note'>笔记</button>` : ''}
+    ${isEditMode && totalCount > 0 ? `<button type='button' class='td-btn xs' data-action='fav-open-anno-mgr'>管理 (${totalCount})</button>` : ''}`;
 }
 
 function syncFavSelectionUi(fav, pc) {
@@ -108,7 +142,7 @@ function syncFavSelectionUi(fav, pc) {
   if (panel) panel.innerHTML = renderFavHlPanelInnerHtml(fav, pc);
   const fsBar = pl.querySelector("[data-role='fav-fs-sel-bar']");
   if (fsBar) {
-    const html = renderFavFsSelBarInnerHtml(pc);
+    const html = renderFavFsSelBarInnerHtml(fav, pc);
     fsBar.innerHTML = html;
     fsBar.classList.toggle('is-open', !!html);
   }
@@ -484,15 +518,18 @@ function captureRenderedCache(rawText, role, charName, mvuData) {
   return text;
 }
 
-function buildFavBridgeScript(highlights = [], fontSize = 13) {
-  const norm = (Array.isArray(highlights) ? highlights : []).map(normalizeHighlightItem).filter(Boolean);
-  const hlJson = escapeJsonForScript(norm);
+function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13) {
+  const normHl = (Array.isArray(highlights) ? highlights : []).map(normalizeHighlightItem).filter(Boolean);
+  const normAn = (Array.isArray(annotations) ? annotations : []).map(normalizeAnnotationItem).filter(Boolean);
+  const hlJson = escapeJsonForScript(normHl);
+  const anJson = escapeJsonForScript(normAn);
   const cmapJson = escapeJsonForScript(HL_COLOR_MAP);
+  const swMapJson = escapeJsonForScript(Object.fromEntries(HL_COLORS.map((c) => [c.id, c.swatch])));
   const fsNum = (!Number.isNaN(Number(fontSize)) && Number(fontSize) >= 11 && Number(fontSize) <= 24) ? Math.round(Number(fontSize)) : 13;
-  return `<style>.td-fav-mark{background:rgba(250,204,21,0.48);color:inherit;border-radius:3px;padding:0 2px;}</style><script>(function(){
-  var __HL=${hlJson},__CM=${cmapJson};
+  return `<style>.td-fav-mark{background:rgba(250,204,21,0.48);color:inherit;border-radius:3px;padding:0 2px;}.td-fav-anno{border-bottom:2px dashed #38bdf8;background:rgba(56,189,248,0.16);border-radius:2px;padding:0 2px;cursor:pointer;}</style><script>(function(){
+  var __HL=${hlJson},__AN=${anJson},__CM=${cmapJson},__SW=${swMapJson};
   function __clearMarks(){
-    var ms=document.querySelectorAll('mark.td-fav-mark');
+    var ms=document.querySelectorAll('mark.td-fav-mark,span.td-fav-anno');
     for(var i=0;i<ms.length;i++){
       var m=ms[i],p=m.parentNode;
       if(!p)continue;
@@ -502,16 +539,20 @@ function buildFavBridgeScript(highlights = [], fontSize = 13) {
   }
   function __applyMarks(){
     __clearMarks();
-    if(!__HL||!__HL.length||!document.body)return;
-    var items=__HL.map(function(h){return typeof h==='string'?{text:h,color:'yellow'}:h;}).filter(function(h){return h&&h.text;});
-    if(!items.length)return;
-    items.sort(function(a,b){return b.text.length-a.text.length;});
-    var colorByText={};
-    items.forEach(function(h){if(!colorByText[h.text])colorByText[h.text]=__CM[h.color]||__CM.yellow;});
+    if(!document.body)return;
+    var hlItems=(__HL||[]).map(function(h){return typeof h==='string'?{text:h,color:'yellow'}:h;}).filter(function(h){return h&&h.text;});
+    var anItems=(__AN||[]).filter(function(a){return a&&a.text;});
+    if(!hlItems.length&&!anItems.length)return;
+    var metaByText={};
+    hlItems.forEach(function(h){if(!metaByText[h.text])metaByText[h.text]={bg:__CM[h.color]||__CM.yellow,anno:null};});
+    anItems.forEach(function(a){
+      if(!metaByText[a.text])metaByText[a.text]={bg:__CM[a.color]||__CM.blue,anno:a};
+      else metaByText[a.text].anno=a;
+    });
     var skip={SCRIPT:1,STYLE:1,TEXTAREA:1,IFRAME:1,MARK:1,NOSCRIPT:1};
     var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null),nodes=[],n;
-    while((n=walker.nextNode())){if(n.nodeValue&&n.nodeValue.trim()&&n.parentElement&&!skip[n.parentElement.tagName])nodes.push(n);}
-    var esc=Object.keys(colorByText).sort(function(a,b){return b.length-a.length;}).map(function(s){return s.replace(/[.*+?^\${}()|[\\]\\\\]/g,'\\\\$&');});
+    while((n=walker.nextNode())){if(n.nodeValue&&n.nodeValue.trim()&&n.parentElement&&!skip[n.parentElement.tagName]&&!n.parentElement.classList.contains('td-fav-anno'))nodes.push(n);}
+    var esc=Object.keys(metaByText).sort(function(a,b){return b.length-a.length;}).map(function(s){return s.replace(/[.*+?^\${}()|[\\]\\\\]/g,'\\\\$&');});
     if(!esc.length)return;
     var re=new RegExp('('+esc.join('|')+')','g');
     nodes.forEach(function(node){
@@ -520,7 +561,21 @@ function buildFavBridgeScript(highlights = [], fontSize = 13) {
       var frag=document.createDocumentFragment();
       parts.forEach(function(part,idx){
         if(!part)return;
-        if(idx%2===1){var m=document.createElement('mark');m.className='td-fav-mark';m.style.background=colorByText[part]||__CM.yellow;m.textContent=part;frag.appendChild(m);}
+        if(idx%2===1){
+          var info=metaByText[part];
+          if(info&&info.anno){
+            var sp=document.createElement('span');
+            sp.className='td-fav-anno';
+            sp.setAttribute('data-anno-id',info.anno.id||'');
+            sp.title=info.anno.comment?('批注：'+info.anno.comment):'点击编辑批注';
+            sp.style.background=info.bg||__CM.blue;
+            sp.style.borderBottomColor=__SW[info.anno.color]||'#38bdf8';
+            sp.textContent=part;
+            frag.appendChild(sp);
+          }else{
+            var m=document.createElement('mark');m.className='td-fav-mark';m.style.background=(info&&info.bg)||__CM.yellow;m.textContent=part;frag.appendChild(m);
+          }
+        }
         else frag.appendChild(document.createTextNode(part));
       });
       if(node.parentNode)node.parentNode.replaceChild(frag,node);
@@ -538,6 +593,14 @@ function buildFavBridgeScript(highlights = [], fontSize = 13) {
   __applyFontSize(${fsNum});
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){__applyFontSize(${fsNum});__applyMarks();});else __applyMarks();
   setTimeout(__applyMarks,180);
+  document.addEventListener('click',function(ev){
+    var el=ev.target&&ev.target.closest?ev.target.closest('span.td-fav-anno[data-anno-id]'):null;
+    if(!el)return;
+    var s=window.getSelection?window.getSelection():null;
+    if(s&&!s.isCollapsed&&String(s.toString()||'').trim().length>0)return;
+    var aid=el.getAttribute('data-anno-id');
+    if(aid){ev.preventDefault();ev.stopPropagation();try{window.parent.postMessage({source:'td-fav-preview',type:'annoClick',id:aid},'*');}catch(e){}}
+  });
   var __t=null,__sw=null;
   function __postSel(){
     var s=window.getSelection?window.getSelection():null;
@@ -563,9 +626,10 @@ function buildFavBridgeScript(highlights = [], fontSize = 13) {
   },{passive:true});
   window.addEventListener('message',function(ev){
     var d=ev.data;if(!d)return;
-    if(d.source==='td-fav-preview'&&(d.type==='sel'||d.type==='err'||d.type==='swipe')){try{window.parent.postMessage(d,'*');}catch(e){}}
+    if(d.source==='td-fav-preview'&&(d.type==='sel'||d.type==='err'||d.type==='swipe'||d.type==='annoClick')){try{window.parent.postMessage(d,'*');}catch(e){}}
     else if(d.source==='td-fav-host'){
       if(d.type==='setHighlights'){__HL=Array.isArray(d.highlights)?d.highlights:[];__applyMarks();__relayToChildren(d);}
+      else if(d.type==='setAnnotations'){__AN=Array.isArray(d.annotations)?d.annotations:[];__applyMarks();__relayToChildren(d);}
       else if(d.type==='setFontSize'){__applyFontSize(d.fontSize);__relayToChildren(d);}
       else if(d.type==='clearSelection'){try{if(window.getSelection)window.getSelection().removeAllRanges();}catch(e){}__relayToChildren(d);}
     }
@@ -667,8 +731,8 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
 })();<\/script>`;
 }
 
-function prepareEmbedDocHtml(rawDoc, mvuData, floorId, highlights, embedMeta = null, fontSize = 13) {
-  const shim = `${buildMvuShimScript(mvuData, floorId, embedMeta)}${buildFavBridgeScript(highlights, fontSize)}`;
+function prepareEmbedDocHtml(rawDoc, mvuData, floorId, highlights, annotations, embedMeta = null, fontSize = 13) {
+  const shim = `${buildMvuShimScript(mvuData, floorId, embedMeta)}${buildFavBridgeScript(highlights, annotations, fontSize)}`;
   const doc = String(rawDoc || '');
   if (/<head\b[^>]*>/i.test(doc)) return doc.replace(/<head\b[^>]*>/i, (m) => `${m}${shim}`);
   if (/<html\b[^>]*>/i.test(doc)) return doc.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${shim}</head>`);
@@ -690,12 +754,12 @@ function extractEmbeddedHtmlDocs(text) {
   return { text: out, embeds };
 }
 
-function restoreEmbeddedHtmlDocs(html, embeds, mvuData, floorId, highlights, embedMeta = null, fontSize = 13) {
+function restoreEmbeddedHtmlDocs(html, embeds, mvuData, floorId, highlights, annotations, embedMeta = null, fontSize = 13) {
   if (!Array.isArray(embeds) || embeds.length === 0) return html;
   return String(html || '').replace(/(?:<p>\s*)?TDEMBEDSLOT(\d+)END(?:\s*<\/p>)?/gi, (m, idxStr) => {
     const doc = embeds[Number(idxStr)];
     if (!doc) return '';
-    return `<iframe class='td-fav-embed-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(prepareEmbedDocHtml(doc, mvuData, floorId, highlights, embedMeta, fontSize))}"></iframe>`;
+    return `<iframe class='td-fav-embed-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(prepareEmbedDocHtml(doc, mvuData, floorId, highlights, annotations, embedMeta, fontSize))}"></iframe>`;
   });
 }
 
@@ -773,15 +837,19 @@ function parseMergedFavSegments(fav) {
   });
 }
 
-function buildPreviewSrcdoc(rawText, fav = null) {
+function buildPreviewSrcdoc(rawText, fav = null, opts = {}) {
   const highlights = getNormalizedHighlights(fav);
+  const annotations = getNormalizedAnnotations(fav);
   const fontSize = getPreviewFontSize();
+  const isReader = !!opts.isReader;
   let userName = fav?.userName || '';
   if (!userName) { try { userName = String(getST()?.name1 || '').trim(); } catch (e) {} }
   const theme = state.store?.settings?.theme || 'dark';
   const isLight = theme === 'light' || theme === 'parchment';
   const fg = isLight ? '#0f172a' : '#f1f5f9';
   const bg = theme === 'parchment' ? '#ede0c2' : (theme === 'light' ? '#f8fafc' : '#0b0d14');
+  const bodyPad = isReader ? '18px 18px 110px' : '12px 12px 18px';
+  const lineH = isReader ? '1.85' : '1.62';
 
   const segments = parseMergedFavSegments(fav);
   let safeBody = '';
@@ -802,20 +870,20 @@ function buildPreviewSrcdoc(rawText, fav = null) {
       };
       const { html, embeds, mvuData } = applyTavernBeautifyForPreview(segContent, segFav);
       const embedMeta = { userName, speaker: segFav.speaker, role: segFav.role, message: segContent };
-      const segSafe = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, segFav.floorId, highlights, embedMeta, fontSize);
+      const segSafe = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, segFav.floorId, highlights, annotations, embedMeta, fontSize);
       const label = [typeof seg.floorId === 'number' ? `#${seg.floorId}` : `#${idx + 1}`, seg.speaker || ''].filter(Boolean).join(' · ');
       return `<section class='td-fav-merge-seg'><header class='td-fav-merge-seg-head'>${escapeHtml(label)}</header><div class='td-fav-merge-seg-body'>${segSafe}</div></section>`;
     }).join('');
   } else {
     const { html, embeds, mvuData } = applyTavernBeautifyForPreview(rawText, fav);
     const embedMeta = { userName, speaker: fav?.speaker || '', role: fav?.role || 'assistant', message: String(rawText || '') };
-    safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights, embedMeta, fontSize);
+    safeBody = restoreEmbeddedHtmlDocs(sanitizeRenderHtml(html), embeds, mvuData, fav?.floorId, highlights, annotations, embedMeta, fontSize);
   }
 
   return `<!DOCTYPE html><html><head><meta charset='utf-8'><style>
 *{box-sizing:border-box;}
-html,body{margin:0;padding:10px 12px;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:${fontSize}px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
-img{max-width:100%;height:auto;}p{margin:0 0 8px;}p:last-child{margin-bottom:0;}
+html,body{margin:0;padding:${bodyPad};background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:${fontSize}px;line-height:${lineH};word-break:break-word;overflow-wrap:anywhere;}
+img{max-width:100%;height:auto;}p{margin:0 0 ${isReader ? '12px' : '8px'};}p:last-child{margin-bottom:0;}
 pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.92em;background:rgba(128,128,128,0.16);border-radius:4px;}
 pre{padding:8px 10px;overflow-x:auto;}code{padding:1px 4px;}
 details{border:1px solid rgba(128,128,128,0.32);border-radius:8px;padding:6px 10px;margin:6px 0;}
@@ -826,7 +894,7 @@ blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,
 .td-fav-merge-seg:last-child{margin-bottom:0;}
 .td-fav-merge-seg-head{padding:5px 10px;font-size:0.86em;font-weight:700;background:rgba(99,102,241,0.14);border-bottom:1px solid rgba(128,128,128,0.22);opacity:0.92;}
 .td-fav-merge-seg-body{padding:10px 11px;}
-</style>${buildFavBridgeScript(highlights, fontSize)}</head><body>${safeBody}</body></html>`;
+</style>${buildFavBridgeScript(highlights, annotations, fontSize)}</head><body>${safeBody}</body></html>`;
 }
 
 function getAllChatMessagesSafe() {
@@ -862,6 +930,7 @@ function addFavoriteItem({ kind, text, title = '', floorId = null, role = '', sp
     ...(mvuSnapshot ? { mvuSnapshot } : {}),
     ...(renderedCache ? { renderedCache } : {}),
     highlights: [],
+    annotations: [],
     note: String(note || '').trim(),
     tags: Array.isArray(tags) ? tags.filter(Boolean) : [],
     pinned: false,
@@ -989,7 +1058,7 @@ async function jumpToChatFloor(floorId, highlightText = '') {
 
   if (targetMark) {
     targetMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    notify('info', `已定位并高亮楼层 #${floorId} 中的划线词句`);
+    notify('info', `已定位并高亮楼层 #${floorId} 中的收藏词句`);
   } else {
     mesEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     const prevT = mesEl.style.transition, prevS = mesEl.style.boxShadow;
@@ -1010,7 +1079,7 @@ function exportFavoritesArchive(items, format, titleLabel = '收藏夹故事档�
   const dateStr = new Date().toISOString().slice(0, 10);
   if (format === 'txt') {
     const body = items.map((it, i) => {
-      const head = `[${i + 1}] ${it.title || (it.kind === 'message' ? '消息回复' : '划线高亮')}`;
+      const head = `[${i + 1}] ${it.title || (it.kind === 'message' ? '收藏全文' : '收藏词句')}`;
       const meta = [it.charName, typeof it.floorId === 'number' ? `#${it.floorId}` : '', formatTime(it.createdAt)].filter(Boolean).join(' · ');
       const lines = [head, meta ? `来源：${meta}` : '', it.tags?.length ? `标签：${it.tags.join('、')}` : '', '', it.content || ''];
       if (it.note) lines.push('', `备注：${it.note}`);
@@ -1022,8 +1091,8 @@ function exportFavoritesArchive(items, format, titleLabel = '收藏夹故事档�
   }
   if (format === 'html') {
     const cards = items.map((it) => {
-      const meta = [it.kind === 'message' ? '完整回复' : '划线高亮', it.charName, typeof it.floorId === 'number' ? `#${it.floorId}` : '', formatTime(it.createdAt)].filter(Boolean).join(' · ');
-      return `<article class="card"><h2>${escapeHtml(it.title || (it.kind === 'message' ? '消息回复' : '划线高亮'))}</h2><div class="meta">${escapeHtml(meta)}${it.tags?.length ? ` · ${escapeHtml(it.tags.join(' / '))}` : ''}</div><pre>${escapeHtml(it.content || '')}</pre>${it.note ? `<div class="note">备注：${escapeHtml(it.note)}</div>` : ''}</article>`;
+      const meta = [it.kind === 'message' ? '全文' : '词句', it.charName, typeof it.floorId === 'number' ? `#${it.floorId}` : '', formatTime(it.createdAt)].filter(Boolean).join(' · ');
+      return `<article class="card"><h2>${escapeHtml(it.title || (it.kind === 'message' ? '收藏全文' : '收藏词句'))}</h2><div class="meta">${escapeHtml(meta)}${it.tags?.length ? ` · ${escapeHtml(it.tags.join(' / '))}` : ''}</div><pre>${escapeHtml(it.content || '')}</pre>${it.note ? `<div class="note">备注：${escapeHtml(it.note)}</div>` : ''}</article>`;
     }).join('\n');
     const doc = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(titleLabel)}</title><style>body{margin:0;padding:24px;background:#0f121a;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.65;}h1{margin:0 0 6px;font-size:22px;}.sub{color:#94a3b8;font-size:13px;margin-bottom:20px;}.card{background:#181c28;border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:16px 18px;margin-bottom:16px;}h2{margin:0 0 6px;font-size:16px;}.meta{font-size:12px;color:#94a3b8;margin-bottom:10px;}pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:14px;}.note{margin-top:10px;padding:8px 10px;border-radius:8px;background:rgba(99,102,241,.16);color:#c7d2fe;font-size:13px;}</style></head><body><h1>${escapeHtml(titleLabel)}</h1><div class="sub">共 ${items.length} 条 · 导出于 ${dateStr}</div>${cards}</body></html>`;
     downloadTextFile(doc, `${safeBase}-${dateStr}.html`, 'text/html;charset=utf-8');
@@ -1035,9 +1104,9 @@ function exportFavoritesArchive(items, format, titleLabel = '收藏夹故事档�
     `> 共 ${items.length} 条 · 导出时间：${dateStr}`,
     '',
     ...items.map((it, i) => {
-      const meta = [it.kind === 'message' ? '完整回复' : '划线高亮', it.charName, typeof it.floorId === 'number' ? `#${it.floorId}` : '', formatTime(it.createdAt)].filter(Boolean).join(' · ');
+      const meta = [it.kind === 'message' ? '全文' : '词句', it.charName, typeof it.floorId === 'number' ? `#${it.floorId}` : '', formatTime(it.createdAt)].filter(Boolean).join(' · ');
       const parts = [
-        `## ${i + 1}. ${it.title || (it.kind === 'message' ? '消息回复' : '划线高亮')}`,
+        `## ${i + 1}. ${it.title || (it.kind === 'message' ? '收藏全文' : '收藏词句')}`,
         `_${meta}_${it.tags?.length ? ` · 标签：${it.tags.map((t) => `\`${t}\``).join(' ')}` : ''}`,
         '',
         it.content || '',
@@ -1097,8 +1166,8 @@ function handleChatSelectionChange() {
     selQuickBarEl.className = 'td-sel-quickbar';
     selQuickBarEl.innerHTML = `
       <div class='td-sel-qb-row'>
-        <button type='button' class='td-sel-qb-btn primary' data-sel-act='fav'>${ICONS.bookmark} 收藏划线</button>
-        <button type='button' class='td-sel-qb-btn' data-sel-act='favFloor'>${ICONS.layers} 收藏楼层</button>
+        <button type='button' class='td-sel-qb-btn primary' data-sel-act='fav'>${ICONS.bookmark} 收藏词句</button>
+        <button type='button' class='td-sel-qb-btn' data-sel-act='favFloor'>${ICONS.layers} 收藏全文</button>
         <button type='button' class='td-sel-qb-btn' data-sel-act='note'>${ICONS.note} 记笔记</button>
         <button type='button' class='td-sel-qb-btn' data-sel-act='newNote'>${ICONS.plus} 新建笔记</button>
         <button type='button' class='td-sel-qb-close' data-sel-act='close' title='关闭'>×</button>
@@ -1119,7 +1188,7 @@ function handleChatSelectionChange() {
       if (act === 'fav') {
         ensureFavoritesLoaded().then(() => {
           if (addFavoriteItem({ kind: 'highlight', text: info.text, floorId: info.floorId, role: info.role, speaker: info.speaker, meta: info.meta })) {
-            notify('success', `已收藏划线（${info.text.slice(0, 18)}${info.text.length > 18 ? '…' : ''}）`);
+            notify('success', `已收藏词句（${info.text.slice(0, 18)}${info.text.length > 18 ? '…' : ''}）`);
             if (state.panelOpen && state.modal?.type === 'favorites') uiCtx.renderModal();
           }
         });
@@ -1132,7 +1201,7 @@ function handleChatSelectionChange() {
           if (!msg?.message) notify('warning', `未读取到楼层 #${info.floorId} 的消息内容`);
           else ensureFavoritesLoaded().then(() => {
             if (addFavoriteItem({ kind: 'message', title: `${msg.name || (msg.role === 'user' ? '用户' : 'AI')} #${msg.message_id}`, text: msg.message, floorId: msg.message_id, role: msg.role, speaker: msg.name || '', meta: info.meta })) {
-              notify('success', `已收藏楼层 #${msg.message_id} 的完整回复`);
+              notify('success', `已收藏全文 #${msg.message_id}`);
               if (state.panelOpen && state.modal?.type === 'favorites') uiCtx.renderModal();
             }
           });
@@ -1275,6 +1344,22 @@ function onPreviewIframeMessage(ev) {
     const errEl = uiCtx.getPreviewLayer()?.querySelector("[data-role='fav-embed-err']");
     const msg = String(data.message || '').trim();
     if (errEl && msg) { errEl.textContent = `美化脚本运行异常：${msg}`; errEl.style.display = 'block'; }
+    return;
+  }
+  if (data.type === 'annoClick' && data.id) {
+    const fav = favStore.items.find((x) => x.id === pc.favId);
+    const anno = fav ? getNormalizedAnnotations(fav).find((a) => a.id === data.id) : null;
+    if (anno) {
+      state.selectPopup = {
+        type: 'favAnnoEdit',
+        favId: fav.id,
+        annoId: anno.id,
+        quote: anno.text,
+        comment: anno.comment,
+        color: anno.color || 'blue',
+      };
+      uiCtx.renderSelectPopup();
+    }
     return;
   }
   if (data.type !== 'sel') return;
@@ -1448,6 +1533,7 @@ function renderFavoritesModal(m, modalLayerEl) {
         <span class='td-mode-tag multi' data-role='fav-batch-count'>已选 ${selectedSet.size}</span>
         <button type='button' class='td-chip sm' data-action='fav-batch-all'>全选可见 (${filtered.length})</button>
         <button type='button' class='td-chip sm' data-action='fav-batch-none'>清空</button>
+        <button type='button' class='td-btn xs' data-action='fav-batch-tags' ${selectedSet.size === 0 ? 'disabled' : ''}>批量标签</button>
         <button type='button' class='td-btn xs danger' data-action='fav-batch-del' style='margin-left:auto;' ${selectedSet.size === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
       </div>
     </div>` : '';
@@ -1475,7 +1561,7 @@ function renderFavoritesModal(m, modalLayerEl) {
       const fName = it.folderId ? folderById.get(it.folderId) : '';
       const previewText = isMsg ? (extractCleanBody(it.content) || it.content) : it.content;
       const isSameChat = !!(meta.chatId && it.chatId === meta.chatId && typeof it.floorId === 'number');
-      const titleText = it.title || (isMsg ? (it.speaker ? `${it.speaker} 的回复` : '消息回复') : '划线高亮');
+      const titleText = it.title || (isMsg ? (it.speaker ? `${it.speaker} 的全文` : '收藏全文') : '收藏词句');
       const metaTags = [it.charName || '', typeof it.floorId === 'number' ? `#${it.floorId}` : '', formatTime(it.createdAt)].filter(Boolean).join(' · ');
 
       const checked = batchMode && selectedSet.has(it.id);
@@ -1484,7 +1570,7 @@ function renderFavoritesModal(m, modalLayerEl) {
           <div class='td-mgr-row-head is-wrap-head'>
             <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;align-items:center;'>
               ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='fav-batch-check' data-id='${escapeHtml(it.id)}' ${checked ? 'checked' : ''} />` : ''}
-              <span class='td-mode-tag ${isMsg ? 'multi' : 'single'}'>${isMsg ? '回复' : '划线'}</span>
+              <span class='td-mode-tag ${isMsg ? 'multi' : 'single'}'>${isMsg ? '全文' : '词句'}</span>
               ${fName ? `<span class='td-src-badge'>📁 ${escapeHtml(fName)}</span>` : ''}
               ${hasExtra ? "<span class='td-src-badge'>含附加块</span>" : ''}
               ${(it.tags || []).map((t) => `<span class='td-src-badge'>${escapeHtml(t)}</span>`).join('')}
@@ -1512,8 +1598,10 @@ function renderFavoritesModal(m, modalLayerEl) {
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.bookmark} 收藏夹 (${list.length})</div>
         <div class='td-modal-head-actions'>
+          <button type='button' class='td-btn sm primary' data-action='fav-open-reader' title='全屏小说阅读模式' ${filtered.length === 0 ? 'disabled' : ''}>${ICONS.fileText} 阅读</button>
           <button type='button' class='td-btn sm' data-action='open-notes' title='跳转到聊天笔记'>${ICONS.note} 笔记</button>
           <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
+          <button type='button' class='td-icon-btn' data-action='fav-open-snapshots' title='收藏夹快照'>${ICONS.camera}</button>
           <button type='button' class='td-icon-btn' data-action='fav-open-export' title='导出故事档案'>${ICONS.download}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='favorites' title='功能说明'>${ICONS.help}</button>
           <button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
@@ -1524,8 +1612,8 @@ function renderFavoritesModal(m, modalLayerEl) {
         ${folderMgrHtml}
         ${meta.inChat ? `
           <div class='td-dual-btn-row'>
-            <button type='button' class='td-btn sm primary' data-action='fav-save-latest'>${ICONS.bookmark} 收藏最新楼层</button>
-            <button type='button' class='td-btn sm' data-action='fav-open-picker'>${ICONS.list} 批量选取楼层</button>
+            <button type='button' class='td-btn sm primary' data-action='fav-save-latest'>${ICONS.bookmark} 收藏最新全文</button>
+            <button type='button' class='td-btn sm' data-action='fav-open-picker'>${ICONS.list} 批量选取全文</button>
           </div>` : ''}
         <div class='td-search-input-wrap'>
           <input class='td-input' id='td-fav-search' type='text' placeholder='搜索收藏内容、备注、角色或标签...' value='${escapeHtml(m.query || '')}' style='height:32px;font-size:12.5px;border-radius:8px;padding:0 ${m.query ? '26px' : '10px'} 0 10px;' />
@@ -1537,13 +1625,13 @@ function renderFavoritesModal(m, modalLayerEl) {
           <button type='button' class='td-chip sm ${scope === 'all' ? 'active' : ''}' data-action='fav-set-scope' data-scope='all'>全部</button>
           <span style='opacity:0.35;'>|</span>
           <button type='button' class='td-chip sm ${kindFilter === 'all' ? 'active' : ''}' data-action='fav-set-kind' data-kind='all'>全部类型</button>
-          <button type='button' class='td-chip sm ${kindFilter === 'highlight' ? 'active' : ''}' data-action='fav-set-kind' data-kind='highlight'>划线</button>
-          <button type='button' class='td-chip sm ${kindFilter === 'message' ? 'active' : ''}' data-action='fav-set-kind' data-kind='message'>回复</button>
+          <button type='button' class='td-chip sm ${kindFilter === 'highlight' ? 'active' : ''}' data-action='fav-set-kind' data-kind='highlight'>词句</button>
+          <button type='button' class='td-chip sm ${kindFilter === 'message' ? 'active' : ''}' data-action='fav-set-kind' data-kind='message'>全文</button>
         </div>
         ${tagBarHtml}
         ${batchBarHtml}
         <div class='td-picker-list td-scroll'>
-          ${rowsHtml || `<div class='td-group-empty'>${meta.inChat ? '暂无收藏。选中聊天文本可一键划线收藏，或点击上方收藏楼层回复' : '暂无收藏记录'}</div>`}
+          ${rowsHtml || `<div class='td-group-empty'>${meta.inChat ? '暂无收藏。选中聊天文本可一键收藏词句，或点击上方收藏全文' : '暂无收藏记录'}</div>`}
         </div>
       </div>
       <div class='td-modal-foot'>
@@ -1567,6 +1655,174 @@ function renderFavoritesModal(m, modalLayerEl) {
 
 export const favoritesUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'favSnapshots') {
+      const snaps = (state.store?.snapshots || [])
+        .filter((s) => s && s.kind === 'favorites')
+        .slice()
+        .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+      const rowsHtml = snaps.length === 0
+        ? "<div class='td-group-empty'>暂无收藏夹快照，可在上方输入名称创建</div>"
+        : snaps.map((s) => `
+            <div class='td-storage-row' style='padding:8px 10px;'>
+              <div class='td-storage-info'>
+                <div class='td-storage-head-row'>
+                  <span class='td-storage-title'>${escapeHtml(s.name)}</span>
+                  ${s.auto ? "<span class='td-mode-tag single'>自动备份</span>" : ''}
+                  <span class='td-src-badge'>${s.stats?.totalCount ?? 0} 条 · ${s.stats?.folderCount ?? 0} 文件夹</span>
+                </div>
+                <div class='td-storage-sub'>${escapeHtml(formatTime(s.updatedAt || s.createdAt))}</div>
+              </div>
+              <div class='td-storage-actions'>
+                <button type='button' class='td-btn xs primary' data-action='fav-snap-restore' data-snap-id='${escapeHtml(s.id)}'>恢复</button>
+                <button type='button' class='td-btn xs danger' data-action='fav-snap-del' data-snap-id='${escapeHtml(s.id)}'>删除</button>
+              </div>
+            </div>`).join('');
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.camera} 收藏夹快照 (${snaps.length})</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body td-picker-body' style='gap:8px;'>
+            <div style='display:flex;gap:6px;align-items:center;flex-shrink:0;'>
+              <input class='td-input' id='td-fav-snap-name' type='text' placeholder='快照名称（留空自动命名）...' style='flex:1;height:32px;font-size:12.5px;border-radius:8px;' />
+              <button type='button' class='td-btn sm primary' data-action='fav-snap-create' style='height:32px;flex-shrink:0;'>${ICONS.camera} 创建快照</button>
+            </div>
+            <div style='font-size:11.5px;color:var(--td-text-muted);flex-shrink:0;'>当前收藏夹：${favStore.items.length} 条收藏 · ${favStore.folders.length} 个文件夹 · ${favStore.tagList.length} 个标签。恢复前会自动留存一份备份。</div>
+            <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'favBatchTags' && state.modal?.type === 'favorites') {
+      const allTagNames = getAllFavTagsSummary(favStore.items, true).map((x) => x.tag);
+      sp.addTags = Array.isArray(sp.addTags) ? sp.addTags : [];
+      sp.remTags = Array.isArray(sp.remTags) ? sp.remTags : [];
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>批量管理标签 (${sp.count} 条)</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:9px;'>
+            <div class='td-field'>
+              <label class='td-label'>添加标签（可多选）</label>
+              ${renderTagCheckboxesHtml({
+                allTags: allTagNames,
+                selectedTags: sp.addTags,
+                action: 'fav-bt-toggle-add',
+                addInputId: 'td-fav-bt-add-input',
+                addAction: 'fav-bt-add-new',
+              })}
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>移除标签（可多选）</label>
+              ${renderTagCheckboxesHtml({
+                allTags: allTagNames,
+                selectedTags: sp.remTags,
+                action: 'fav-bt-toggle-rem',
+                emptyHint: '暂无可移除的标签',
+              })}
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='fav-batch-tags-confirm'>应用</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'favAnnoEdit') {
+      const activeColor = HL_COLOR_MAP[sp.color] ? sp.color : 'blue';
+      const swatches = HL_COLORS.map((c) => (
+        `<button type='button' class='td-hl-swatch ${c.id === activeColor ? 'is-active' : ''}' data-action='fav-anno-set-color' data-color='${c.id}' style='background:${c.swatch};' title='颜色：${c.label}'></button>`
+      )).join('');
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${sp.annoId ? '编辑划线批注' : '添加划线批注'}</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:8px;'>
+            <div class='td-field'>
+              <label class='td-label'>引用词句</label>
+              <textarea class='td-textarea td-scroll' id='td-fav-anno-quote' style='min-height:56px;height:68px;font-family:inherit;font-size:12.5px;' ${sp.annoId ? 'readonly' : ''} placeholder='输入或粘贴要批注的原文词句...'>${escapeHtml(sp.quote || '')}</textarea>
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>批注颜色</label>
+              <div class='td-hl-swatches'>${swatches}</div>
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>批注内容</label>
+              <textarea class='td-textarea td-scroll' id='td-fav-anno-comment' style='min-height:84px;height:100px;font-family:inherit;font-size:13px;' placeholder='写下你的想法、赏析或批注...'>${escapeHtml(sp.comment || '')}</textarea>
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            ${sp.annoId ? `<button type='button' class='td-btn danger' style='margin-right:auto;' data-action='fav-anno-edit-del'>删除批注</button>` : ''}
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='fav-anno-save'>${ICONS.save} 保存批注</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'favAnnoManager') {
+      const fav = favStore.items.find((x) => x.id === sp.favId);
+      if (!fav) return false;
+      const hlList = getNormalizedHighlights(fav);
+      const annoList = getNormalizedAnnotations(fav);
+      const hlRows = hlList.map((h, idx) => {
+        const bg = HL_COLOR_MAP[h.color] || HL_COLOR_MAP.yellow;
+        return `
+          <div class='td-storage-row' style='padding:6px 9px;'>
+            <span style='flex:1;min-width:0;font-size:12px;border-radius:4px;padding:2px 6px;background:${bg};word-break:break-word;'>${escapeHtml(h.text)}</span>
+            <div style='display:flex;gap:4px;flex-shrink:0;'>
+              <button type='button' class='td-btn xs' data-action='fav-copy-highlight' data-idx='${idx}'>复制</button>
+              <button type='button' class='td-btn xs danger' data-action='fav-mgr-del-hl' data-idx='${idx}'>删除</button>
+            </div>
+          </div>`;
+      }).join('');
+      const annoRows = annoList.map((a) => `
+        <div class='td-mgr-row' style='padding:7px 9px;gap:4px;'>
+          <div style='font-size:11.5px;color:var(--td-text-muted);border-left:2px dashed var(--td-accent);padding-left:7px;word-break:break-word;'>“${escapeHtml(a.text)}”</div>
+          <div style='font-size:12.5px;color:var(--td-text);word-break:break-word;'>${escapeHtml(a.comment || '（无批注文字）')}</div>
+          <div style='display:flex;gap:4px;justify-content:flex-end;'>
+            <button type='button' class='td-btn xs' data-action='fav-anno-open' data-anno-id='${escapeHtml(a.id)}'>编辑</button>
+            <button type='button' class='td-btn xs danger' data-action='fav-mgr-del-anno' data-anno-id='${escapeHtml(a.id)}'>删除</button>
+          </div>
+        </div>`).join('');
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>高亮与批注管理 (${hlList.length + annoList.length})</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body td-scroll' style='gap:10px;'>
+            <div class='td-field'>
+              <label class='td-label'>划线批注 (${annoList.length})</label>
+              <div class='td-storage-sublist'>${annoRows || "<div class='td-group-empty' style='padding:8px;'>暂无批注</div>"}</div>
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>文本高亮 (${hlList.length})</label>
+              <div class='td-storage-sublist'>${hlRows || "<div class='td-group-empty' style='padding:8px;'>暂无高亮</div>"}</div>
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
     if (sp.type === 'favExport') {
       const m = state.modal?.type === 'favorites' ? state.modal : null;
       const scope = sp.scope || 'visible';
@@ -1780,15 +2036,16 @@ export const favoritesUiModule = {
       const hasPrev = navIdx > 0;
       const hasNext = navIdx >= 0 && navIdx < navIds.length - 1;
       const isFs = !!pc.isFullscreen;
+      const fsMode = pc.fsMode === 'edit' ? 'edit' : 'read';
 
       const fontSize = getPreviewFontSize();
       const bodyViewHtml = viewMode === 'render'
-        ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav))}" style='min-height:220px;'></iframe>`
-        : `<textarea class='td-textarea td-scroll' data-role='fav-raw-ta' readonly style='flex:1;min-height:220px;font-size:${fontSize}px;'>${escapeHtml(fav.content)}</textarea>`;
+        ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav, { isReader: isFs && fsMode === 'read' }))}" style='min-height:220px;'></iframe>`
+        : `<textarea class='td-textarea td-scroll' data-role='fav-raw-ta' readonly style='flex:1;min-height:220px;font-size:${fontSize}px;${isFs ? 'padding:16px 18px 100px;line-height:1.85;' : ''}'>${escapeHtml(fav.content)}</textarea>`;
       const hlBarHtml = viewMode === 'render'
         ? `<div data-role='fav-hl-panel' style='display:flex;flex-direction:column;gap:5px;flex-shrink:0;'>${renderFavHlPanelInnerHtml(fav, pc)}</div>`
         : '';
-      const fsSelInner = viewMode === 'render' ? renderFavFsSelBarInnerHtml(pc) : '';
+      const fsSelInner = viewMode === 'render' ? renderFavFsSelBarInnerHtml(fav, pc) : '';
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = isFs
@@ -1803,22 +2060,23 @@ export const favoritesUiModule = {
               <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='-1' title='减小字号'>A-</button>
               <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='1' title='增大字号'>A+</button>
               <button type='button' class='td-btn xs' data-action='fav-detail-mode' data-mode='${viewMode === 'render' ? 'raw' : 'render'}'>${viewMode === 'render' ? '原文' : '渲染'}</button>
+              <button type='button' class='td-btn xs ${fsMode === 'edit' ? 'warn' : ''}' data-action='fav-fs-mode-toggle' title='切换阅读/编辑模式'>${fsMode === 'edit' ? '阅读' : '编辑'}</button>
               <button type='button' class='td-btn xs primary' data-action='fav-detail-fullscreen'>${ICONS.minimize} 退出</button>
             </div>
           </div>`
         : `
           <div class='td-modal td-modal-tall'>
             <div class='td-modal-head'>
-              <div class='td-modal-title'>${ICONS.bookmark} ${escapeHtml(fav.title || (fav.kind === 'message' ? '消息回复收藏' : '划线高亮收藏'))}</div>
+              <div class='td-modal-title'>${ICONS.bookmark} ${escapeHtml(fav.title || (fav.kind === 'message' ? '收藏全文' : '收藏词句'))}</div>
               <div class='td-modal-head-actions'>
+                <button type='button' class='td-btn sm primary' data-action='fav-detail-fullscreen' title='进入全屏阅读模式'>${ICONS.fileText} 阅读</button>
                 <button type='button' class='td-icon-btn' data-action='fav-detail-copy' title='复制原文'>${ICONS.copy}</button>
-                <button type='button' class='td-icon-btn' data-action='fav-detail-fullscreen' title='内容全屏'>${ICONS.maximize}</button>
                 <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
               </div>
             </div>
             <div class='td-modal-body' style='gap:7px;'>
               <div class='td-preview-meta'>
-                <span class='td-meta-tag'>${fav.kind === 'message' ? '完整回复' : '划线高亮'}</span>
+                <span class='td-meta-tag'>${fav.kind === 'message' ? '全文' : '词句'}</span>
                 ${fName ? `<span class='td-meta-tag'>📁 ${escapeHtml(fName)}</span>` : ''}
                 ${fav.charName ? `<span class='td-meta-tag'>${escapeHtml(fav.charName)}</span>` : ''}
                 ${typeof fav.floorId === 'number' ? `<span class='td-meta-tag'>#${fav.floorId}</span>` : ''}
@@ -1838,9 +2096,9 @@ export const favoritesUiModule = {
                   ${canJump ? `<button type='button' class='td-btn xs' data-action='fav-jump' data-floor='${fav.floorId}' data-id='${escapeHtml(fav.id)}'>定位 #${fav.floorId}</button>` : ''}
                 </div>
               </div>
-              ${hlBarHtml}
               <div class='td-attr-warn-banner' data-role='fav-embed-err' style='display:none;padding:5px 8px;font-size:11.5px;'></div>
               <div style='flex:1;min-height:200px;display:flex;flex-direction:column;'>${bodyViewHtml}</div>
+              ${hlBarHtml}
               <details class='td-attr-diff-box' ${pc.editMetaOpen ? 'open' : ''}>
                 <summary class='td-attr-diff-head' data-action='fav-detail-toggle-meta'><span>编辑标题、文件夹、标签与备注</span></summary>
                 <div style='padding:8px 10px;display:flex;flex-direction:column;gap:7px;border-top:1px solid var(--td-border);'>
@@ -1887,7 +2145,7 @@ export const favoritesUiModule = {
               <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-fav-add-title' type='text' placeholder='例如：雨夜告白片段' /></div>
               <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-fav-add-folder' style='flex:none;width:100%;height:36px;'><option value=''>未归类</option>${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${defFid === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
             </div>
-            <div class='td-field'><label class='td-label'>类型</label><select class='td-select' id='td-fav-add-kind' style='flex:none;width:100%;height:36px;'><option value='highlight'>划线 / 金句片段</option><option value='message'>完整回复（含状态栏/小剧场）</option></select></div>
+            <div class='td-field'><label class='td-label'>类型</label><select class='td-select' id='td-fav-add-kind' style='flex:none;width:100%;height:36px;'><option value='highlight'>收藏词句 / 金句片段</option><option value='message'>收藏全文（含状态栏/小剧场）</option></select></div>
             <div class='td-field'><label class='td-label'>标签（可多选）</label>${renderTagCheckboxesHtml({
               allTags: allFavTagNames,
               selectedTags: pc.draftTags,
@@ -2291,6 +2549,248 @@ export const favoritesUiModule = {
       }
     }
 
+    if (state.selectPopup?.type === 'favSnapshots') {
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (action === 'fav-snap-create') {
+        const rawName = String(selectLayerEl?.querySelector('#td-fav-snap-name')?.value || '').trim();
+        const snapId = genId();
+        const payload = {
+          favoritesData: {
+            folders: JSON.parse(JSON.stringify(favStore.folders)),
+            tagList: favStore.tagList.slice(),
+            items: JSON.parse(JSON.stringify(favStore.items)),
+          },
+        };
+        withBtnLoading(actionEl, async () => {
+          const saved = await setSnapshotPayload(snapId, payload);
+          const snap = {
+            id: snapId,
+            kind: 'favorites',
+            name: rawName || `收藏夹 · ${formatTime(Date.now())}`,
+            note: '',
+            pinned: false,
+            auto: false,
+            targetName: '收藏夹',
+            presetName: '收藏夹',
+            mode: 'full',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            payloadBytes: saved.bytes,
+            ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
+            stats: {
+              enabledCount: favStore.items.length,
+              totalCount: favStore.items.length,
+              folderCount: favStore.folders.length,
+            },
+          };
+          state.store.snapshots = state.store.snapshots || [];
+          state.store.snapshots.unshift(snap);
+          saveStore(state.store);
+          uiCtx.renderSelectPopup();
+          uiCtx.renderMain();
+          notify('success', `已创建收藏夹快照「${snap.name}」`);
+        }, '保存中...');
+        return true;
+      }
+      if (action === 'fav-snap-restore') {
+        const sid = actionEl.getAttribute('data-snap-id');
+        const snap = (state.store?.snapshots || []).find((s) => s.id === sid && s.kind === 'favorites');
+        if (!snap) return true;
+        openConfirm({
+          title: '恢复收藏夹快照确认',
+          message: `确定要将收藏夹恢复为快照「${snap.name}」（共 ${snap.stats?.totalCount ?? 0} 条）吗？恢复前会自动创建一份当前状态的备份。`,
+          confirmText: '确认恢复',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            withBtnLoading(actionEl, async () => {
+              const payload = await getSnapshotPayload(snap);
+              const fd = payload?.favoritesData;
+              if (!fd || !Array.isArray(fd.items)) throw new Error('快照载荷缺失或已损坏');
+              const backupId = genId();
+              const backupSaved = await setSnapshotPayload(backupId, {
+                favoritesData: {
+                  folders: JSON.parse(JSON.stringify(favStore.folders)),
+                  tagList: favStore.tagList.slice(),
+                  items: JSON.parse(JSON.stringify(favStore.items)),
+                },
+              });
+              state.store.snapshots.unshift({
+                id: backupId,
+                kind: 'favorites',
+                name: `[自动·恢复前] 收藏夹 · ${formatTime(Date.now())}`,
+                note: '',
+                pinned: false,
+                auto: true,
+                targetName: '收藏夹',
+                presetName: '收藏夹',
+                mode: 'full',
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                payloadBytes: backupSaved.bytes,
+                ...(backupSaved.fileName ? { payloadFile: backupSaved.fileName } : {}),
+                stats: { enabledCount: favStore.items.length, totalCount: favStore.items.length, folderCount: favStore.folders.length },
+              });
+              favStore.items = JSON.parse(JSON.stringify(fd.items));
+              favStore.folders = Array.isArray(fd.folders) ? JSON.parse(JSON.stringify(fd.folders)) : [];
+              favStore.tagList = Array.isArray(fd.tagList) ? fd.tagList.slice() : [];
+              await persistFavoritesToBackend();
+              saveStore(state.store);
+              uiCtx.renderSelectPopup();
+              if (state.modal?.type === 'favorites') uiCtx.renderModal();
+              uiCtx.renderMain();
+              notify('success', `已恢复收藏夹快照「${snap.name}」`);
+            }, '恢复中...').catch((err) => notify('error', err.message || String(err)));
+          },
+        });
+        return true;
+      }
+      if (action === 'fav-snap-del') {
+        const sid = actionEl.getAttribute('data-snap-id');
+        const snap = (state.store?.snapshots || []).find((s) => s.id === sid && s.kind === 'favorites');
+        if (!snap) return true;
+        openConfirm({
+          title: '删除快照确认',
+          message: `确定要删除收藏夹快照「${snap.name}」吗？`,
+          confirmText: '确认删除',
+          onConfirm: () => {
+            deleteSnapshotPayload(snap).then(() => {
+              state.store.snapshots = (state.store.snapshots || []).filter((s) => s.id !== sid);
+              saveStore(state.store);
+              uiCtx.renderSelectPopup();
+              uiCtx.renderMain();
+              notify('info', '已删除收藏夹快照');
+            });
+          },
+        });
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'favBatchTags' && state.modal?.type === 'favorites') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (action === 'fav-bt-toggle-add' || action === 'fav-bt-toggle-rem') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        const key = action === 'fav-bt-toggle-add' ? 'addTags' : 'remTags';
+        const list = Array.isArray(sp[key]) ? sp[key] : (sp[key] = []);
+        const idx = list.indexOf(tag);
+        if (idx >= 0) list.splice(idx, 1); else list.push(tag);
+        actionEl.closest('.td-tag-check-item')?.classList.toggle('checked', idx < 0);
+        return true;
+      }
+      if (action === 'fav-bt-add-new') {
+        const inp = selectLayerEl?.querySelector('#td-fav-bt-add-input');
+        const names = parseTagsInput(inp?.value || '');
+        if (names.length === 0) return true;
+        registerFavTags(names);
+        sp.addTags = Array.from(new Set([...(sp.addTags || []), ...names]));
+        persistFavoritesToBackend();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-batch-tags-confirm') {
+        const pending = parseTagsInput(selectLayerEl?.querySelector('#td-fav-bt-add-input')?.value || '');
+        const addTags = Array.from(new Set([...(sp.addTags || []), ...pending]));
+        const remSet = new Set(Array.isArray(sp.remTags) ? sp.remTags : []);
+        registerFavTags(addTags);
+        const selSet = state.modal.selectedIds instanceof Set ? state.modal.selectedIds : new Set();
+        let cnt = 0;
+        favStore.items.forEach((it) => {
+          if (!selSet.has(it.id)) return;
+          const prev = Array.isArray(it.tags) ? it.tags : [];
+          it.tags = Array.from(new Set([...prev.filter((t) => !remSet.has(t)), ...addTags]));
+          cnt++;
+        });
+        persistFavoritesToBackend();
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        notify('success', `已批量更新 ${cnt} 条收藏的标签`);
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'favAnnoEdit') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      const fav = favStore.items.find((x) => x.id === sp.favId);
+      if (action === 'fav-anno-set-color') {
+        const c = actionEl.getAttribute('data-color') || 'blue';
+        sp.color = HL_COLOR_MAP[c] ? c : 'blue';
+        sp.quote = selectLayerEl?.querySelector('#td-fav-anno-quote')?.value ?? sp.quote;
+        sp.comment = selectLayerEl?.querySelector('#td-fav-anno-comment')?.value ?? sp.comment;
+        selectLayerEl?.querySelectorAll("[data-action='fav-anno-set-color']").forEach((btn) => {
+          btn.classList.toggle('is-active', btn.getAttribute('data-color') === sp.color);
+        });
+        return true;
+      }
+      if (action === 'fav-anno-save' && fav) {
+        const quote = String(selectLayerEl?.querySelector('#td-fav-anno-quote')?.value ?? sp.quote ?? '').trim();
+        const comment = String(selectLayerEl?.querySelector('#td-fav-anno-comment')?.value ?? sp.comment ?? '').trim();
+        if (!quote) { notify('warning', '引用词句不能为空'); return true; }
+        const list = getNormalizedAnnotations(fav);
+        if (sp.annoId) {
+          const hit = list.find((a) => a.id === sp.annoId);
+          if (hit) { hit.comment = comment; hit.color = sp.color || hit.color; }
+        } else {
+          list.unshift({ id: genId(), text: quote, comment, color: sp.color || 'blue', createdAt: Date.now() });
+        }
+        fav.annotations = list;
+        persistFavoritesToBackend();
+        if (state.previewCtx?.type === 'favDetail' && state.previewCtx.favId === fav.id) {
+          state.previewCtx.selectedText = '';
+          postToPreviewIframe({ type: 'setAnnotations', annotations: list });
+          postToPreviewIframe({ type: 'clearSelection' });
+          syncFavSelectionUi(fav, state.previewCtx);
+        }
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        notify('success', sp.annoId ? '已更新批注' : '已添加划线批注');
+        return true;
+      }
+      if (action === 'fav-anno-edit-del' && fav && sp.annoId) {
+        const list = getNormalizedAnnotations(fav).filter((a) => a.id !== sp.annoId);
+        fav.annotations = list;
+        persistFavoritesToBackend();
+        if (state.previewCtx?.type === 'favDetail' && state.previewCtx.favId === fav.id) {
+          postToPreviewIframe({ type: 'setAnnotations', annotations: list });
+          syncFavSelectionUi(fav, state.previewCtx);
+        }
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        notify('info', '已删除批注');
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'favAnnoManager') {
+      const sp = state.selectPopup;
+      const fav = favStore.items.find((x) => x.id === sp.favId);
+      if (fav && action === 'fav-mgr-del-hl') {
+        const idx = Number(actionEl.getAttribute('data-idx'));
+        const list = getNormalizedHighlights(fav);
+        if (idx >= 0 && idx < list.length) {
+          list.splice(idx, 1);
+          fav.highlights = list;
+          persistFavoritesToBackend();
+          postToPreviewIframe({ type: 'setHighlights', highlights: list });
+          if (state.previewCtx?.type === 'favDetail') syncFavSelectionUi(fav, state.previewCtx);
+          uiCtx.renderSelectPopup();
+        }
+        return true;
+      }
+      if (fav && action === 'fav-mgr-del-anno') {
+        const aid = actionEl.getAttribute('data-anno-id');
+        const list = getNormalizedAnnotations(fav).filter((a) => a.id !== aid);
+        fav.annotations = list;
+        persistFavoritesToBackend();
+        postToPreviewIframe({ type: 'setAnnotations', annotations: list });
+        if (state.previewCtx?.type === 'favDetail') syncFavSelectionUi(fav, state.previewCtx);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+    }
+
     if (state.selectPopup?.type === 'favMoveFolder' && action === 'fav-move-pick') {
       const fav = favStore.items.find((x) => x.id === state.selectPopup.favId);
       const nextFid = actionEl.getAttribute('data-folder-id') || '';
@@ -2319,6 +2819,22 @@ export const favoritesUiModule = {
 
     if (state.modal?.type === 'favorites') {
       const m = state.modal;
+      if (action === 'fav-open-snapshots') { state.selectPopup = { type: 'favSnapshots' }; uiCtx.renderSelectPopup(); return true; }
+      if (action === 'fav-open-reader') {
+        const ids = Array.isArray(m._lastVisibleIds) && m._lastVisibleIds.length > 0 ? m._lastVisibleIds.slice() : favStore.items.map((x) => x.id);
+        if (ids.length === 0) { notify('info', '当前暂无可阅读的收藏'); return true; }
+        state.previewKey = null; state.snapshotDetailId = null;
+        state.previewCtx = { type: 'favDetail', favId: ids[0], navIds: ids, viewMode: '', editMetaOpen: false, isFullscreen: true, fsMode: 'read' };
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'fav-batch-tags') {
+        const selSize = m.selectedIds instanceof Set ? m.selectedIds.size : 0;
+        if (selSize === 0) return true;
+        state.selectPopup = { type: 'favBatchTags', count: selSize, addTags: [], remTags: [] };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
       if (action === 'fav-open-export') { state.selectPopup = { type: 'favExport', scope: 'visible' }; uiCtx.renderSelectPopup(); return true; }
       if (action === 'fav-set-folder') { m.folderFilter = actionEl.getAttribute('data-folder') || 'all'; uiCtx.renderModal(); return true; }
       if (action === 'fav-open-folder-mgr') { state.selectPopup = { type: 'favFolderManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
@@ -2438,7 +2954,7 @@ export const favoritesUiModule = {
           if (!lastAi?.message) { notify('warning', '当前聊天暂无可收藏的消息'); return; }
           addFavoriteItem({ kind: 'message', title: `${lastAi.name || (lastAi.role === 'user' ? '用户' : 'AI')} #${lastAi.message_id}`, text: lastAi.message, floorId: lastAi.message_id, role: lastAi.role, speaker: lastAi.name || '', folderId: getActiveFolderId(m) });
           uiCtx.renderModal();
-          notify('success', `已收藏楼层 #${lastAi.message_id} 的完整回复`);
+          notify('success', `已收藏全文 #${lastAi.message_id}`);
         });
         return true;
       }
@@ -2506,7 +3022,61 @@ export const favoritesUiModule = {
         });
         return true;
       }
-      if (action === 'fav-detail-fullscreen') { pc.isFullscreen = !pc.isFullscreen; uiCtx.renderPreviewModal(); return true; }
+      if (action === 'fav-detail-fullscreen') {
+        pc.isFullscreen = !pc.isFullscreen;
+        if (pc.isFullscreen && !pc.fsMode) pc.fsMode = 'read';
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'fav-fs-mode-toggle') {
+        pc.fsMode = pc.fsMode === 'edit' ? 'read' : 'edit';
+        uiCtx.renderPreviewModal();
+        return true;
+      }
+      if (action === 'fav-open-anno-mgr') {
+        state.selectPopup = { type: 'favAnnoManager', favId: fav.id };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-add-annotation') {
+        const quote = String(pc.selectedText || '').trim();
+        state.selectPopup = {
+          type: 'favAnnoEdit',
+          favId: fav.id,
+          annoId: '',
+          quote,
+          comment: '',
+          color: HL_COLOR_MAP[pc.hlColor] ? pc.hlColor : 'blue',
+        };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-anno-open') {
+        const aid = actionEl.getAttribute('data-anno-id');
+        const anno = getNormalizedAnnotations(fav).find((a) => a.id === aid);
+        if (anno) {
+          state.selectPopup = {
+            type: 'favAnnoEdit',
+            favId: fav.id,
+            annoId: anno.id,
+            quote: anno.text,
+            comment: anno.comment,
+            color: anno.color || 'blue',
+          };
+          uiCtx.renderSelectPopup();
+        }
+        return true;
+      }
+      if (action === 'fav-anno-del') {
+        const aid = actionEl.getAttribute('data-anno-id');
+        const list = getNormalizedAnnotations(fav).filter((a) => a.id !== aid);
+        fav.annotations = list;
+        persistFavoritesToBackend();
+        postToPreviewIframe({ type: 'setAnnotations', annotations: list });
+        syncFavSelectionUi(fav, pc);
+        notify('info', '已移除批注');
+        return true;
+      }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
       if (action === 'fav-detail-mode') { pc.viewMode = actionEl.getAttribute('data-mode') || 'raw'; pc.selectedText = ''; uiCtx.renderPreviewModal(); return true; }
       if (action === 'fav-add-highlight') {
@@ -2551,7 +3121,7 @@ export const favoritesUiModule = {
           postToPreviewIframe({ type: 'clearSelection' });
           syncFavSelectionUi(fav, pc);
           if (state.modal?.type === 'favorites') uiCtx.renderModal();
-          notify('success', '已将选中词句转为划线收藏');
+          notify('success', '已将选中内容存为收藏词句');
         }
         return true;
       }
@@ -2724,7 +3294,7 @@ export const favoritesUiModule = {
           chosen.slice().reverse().forEach((msg) => {
             addFavoriteItem({ kind: 'message', folderId, title: `${msg.name || (msg.role === 'user' ? '用户' : 'AI')} #${msg.message_id}`, text: msg.message, floorId: msg.message_id, role: msg.role, speaker: msg.name || '' });
           });
-          notify('success', `已逐条收藏 ${chosen.length} 条消息回复`);
+          notify('success', `已逐条收藏 ${chosen.length} 条全文`);
         }
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
         return true;
