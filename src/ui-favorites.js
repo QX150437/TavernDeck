@@ -3821,11 +3821,10 @@ export const favoritesUiModule = {
         const ruleName = makeDefaultBodyRuleName(startTag, endTag);
         const newRule = { id: genId(), name: ruleName, startTag, endTag };
         cfg.rules.push(newRule);
-        cfg.activeId = newRule.id;
         saveFavBodyExtractConfig(cfg);
         pc.selectedText = '';
         uiCtx.renderPreviewModal();
-        notify('success', `已新增并应用规则「${ruleName}」`);
+        notify('success', `已新增规则「${ruleName}」`);
         return true;
       }
       if (action === 'fav-open-body-rule-mgr') {
