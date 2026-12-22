@@ -1520,7 +1520,9 @@ export const presetsUiModule = {
       const file = target.files?.[0];
       target.value = '';
       if (!file) return true;
-      file.text().then(async (rawText) => {
+      const importBtn = uiCtx.getModalLayer()?.querySelector("[data-action='pm-trigger-import']");
+      withBtnLoading(importBtn, async () => {
+        const rawText = await file.text();
         let parsed;
         try { parsed = JSON.parse(rawText); } catch (err) { throw new Error('JSON 文件解析失败'); }
         const candName = String(file.name || '导入预设').replace(/\.json$/i, '').trim() || '导入预设';
@@ -1554,16 +1556,20 @@ export const presetsUiModule = {
                 onConfirm: (rawName) => {
                   const nextName = String(rawName || '').trim();
                   if (!nextName) return;
-                  doImport(nextName).catch((err) => { logError('导入预设失败', err); notify('error', err.message || String(err)); });
+                  const curBtn = uiCtx.getModalLayer()?.querySelector("[data-action='pm-trigger-import']");
+                  withBtnLoading(curBtn, () => doImport(nextName), '导入中...')
+                    .catch((err) => { logError('导入预设失败', err); notify('error', err.message || String(err)); });
                 },
               });
             },
           },
           onConfirm: () => {
-            doImport(dup.primaryMatch).catch((err) => { logError('覆盖导入预设失败', err); notify('error', err.message || String(err)); });
+            const curBtn = uiCtx.getModalLayer()?.querySelector("[data-action='pm-trigger-import']");
+            withBtnLoading(curBtn, () => doImport(dup.primaryMatch), '导入中...')
+              .catch((err) => { logError('覆盖导入预设失败', err); notify('error', err.message || String(err)); });
           },
         });
-      }).catch((err) => { logError('导入预设失败', err); notify('error', err.message || String(err)); });
+      }, '导入中...').catch((err) => { logError('导入预设失败', err); notify('error', err.message || String(err)); });
       return true;
     }
 

@@ -1735,10 +1735,10 @@ export const toolsUiModule = {
         title: '确认导入配置', message: `将以「${m.impMode === 'overwrite' ? '覆盖模式' : '合并模式'}」导入所选配置数据，是否继续？`,
         confirmText: '确认导入', confirmClass: m.impMode === 'overwrite' ? 'danger' : 'primary',
         onConfirm: () => {
-          importStoreData(m.importPreview, { mode: m.impMode, importSchemes: !!m.impSchemes, importSnapshots: !!m.impSnapshots, importSettings: !!m.impSettings })
+          withBtnLoading(actionEl, () => importStoreData(m.importPreview, { mode: m.impMode, importSchemes: !!m.impSchemes, importSnapshots: !!m.impSnapshots, importSettings: !!m.impSettings })
             .then(() => {
               state.modal = null; uiCtx.renderModal(); uiCtx.renderOrb(); uiCtx.syncExtensionButton(); uiCtx.syncTopBarUI(); syncNativePresetCollapse(); syncNativeToastHook(); uiCtx.renderMain(); notify('success', '配置导入成功');
-            })
+            }), '导入中...')
             .catch((err) => { logError('执行导入配置失败', err); notify('error', `导入失败: ${err.message || err}`); });
         },
       });
@@ -1767,15 +1767,19 @@ export const toolsUiModule = {
     const target = e.target;
     if (!target) return false;
     if (target.id === 'td-io-file-input' && state.modal?.type === 'ioCenter') {
-      const file = target.files?.[0]; if (!file) return true;
-      file.text().then((txt) => {
+      const file = target.files?.[0];
+      target.value = '';
+      if (!file) return true;
+      const pickBtn = uiCtx.getModalLayer()?.querySelector("[data-action='trigger-io-file']");
+      withBtnLoading(pickBtn, async () => {
+        const txt = await file.text();
         state.modal.rawText = txt;
         const parsed = JSON.parse(txt);
         if (!parsed || parsed.app !== APP_NAME) throw new Error('非 TavernDeck 备份文件');
         state.modal.importPreview = parsed; state.modal.impSchemes = Array.isArray(parsed.schemes);
         state.modal.impSnapshots = Array.isArray(parsed.snapshots); state.modal.impSettings = !!parsed.settings;
         uiCtx.renderModal();
-      }).catch((err) => { logError('读取导入文件失败', err); notify('error', `读取文件失败: ${err.message || err}`); });
+      }, '读取中...').catch((err) => { logError('读取导入文件失败', err); notify('error', `读取文件失败: ${err.message || err}`); });
       return true;
     }
     return false;

@@ -996,6 +996,124 @@ blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,
 </style>${buildFavBridgeScript(highlights, annotations, fontSize, false)}</head><body class='${isReader ? 'td-is-reader' : ''}'>${safeBody}</body></html>`;
 }
 
+function getFavBodyExtractConfig() {
+  const cfg = state.store?.extensions?.favBodyExtractTags;
+  return {
+    startTag: typeof cfg?.startTag === 'string' ? cfg.startTag : '',
+    endTag: typeof cfg?.endTag === 'string' ? cfg.endTag : '',
+  };
+}
+
+function saveFavBodyExtractConfig(startTag, endTag) {
+  state.store.extensions = state.store.extensions || {};
+  const s = String(startTag || '').trim();
+  const e = String(endTag || '').trim();
+  if (!s && !e) {
+    delete state.store.extensions.favBodyExtractTags;
+  } else {
+    state.store.extensions.favBodyExtractTags = { startTag: s, endTag: e };
+  }
+  saveStore(state.store);
+}
+
+function escapeRegExpStr(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractBodyByTags(rawText, startTag, endTag) {
+  const src = String(rawText || '');
+  const s = String(startTag || '').trim();
+  const e = String(endTag || '').trim();
+  if (!src) return { text: '', matched: false, mode: 'empty', count: 0 };
+  if (!s && !e) {
+    return { text: extractCleanBody(src) || src, matched: false, mode: 'auto', count: 0 };
+  }
+
+  let re = null;
+  if (s && !e) {
+    const xmlOpen = s.match(/^<([A-Za-z0-9_\u4e00-\u9fa5-]+)(?:\s[^>]*)?>$/);
+    const bracketOpen = s.match(/^\[([^\[\]]+)\]$/);
+    if (xmlOpen) {
+      const name = escapeRegExpStr(xmlOpen[1]);
+      re = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'gi');
+    } else if (bracketOpen) {
+      const name = escapeRegExpStr(bracketOpen[1].trim());
+      re = new RegExp(`\\[${name}\\]([\\s\\S]*?)\\[\\/${name}\\]`, 'gi');
+    } else if (!/[<>[\]]/.test(s)) {
+      const name = escapeRegExpStr(s);
+      re = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'gi');
+    } else {
+      const esc = escapeRegExpStr(s);
+      re = new RegExp(`${esc}([\\s\\S]*?)${esc}`, 'gi');
+    }
+  } else if (s && e) {
+    const xmlOpen = s.match(/^<([A-Za-z0-9_\u4e00-\u9fa5-]+)>$/);
+    const xmlClose = e.match(/^<\/([A-Za-z0-9_\u4e00-\u9fa5-]+)>$/);
+    if (xmlOpen && xmlClose && xmlOpen[1].toLowerCase() === xmlClose[1].toLowerCase()) {
+      const name = escapeRegExpStr(xmlOpen[1]);
+      re = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'gi');
+    } else {
+      re = new RegExp(`${escapeRegExpStr(s)}([\\s\\S]*?)${escapeRegExpStr(e)}`, 'gi');
+    }
+  } else if (!s && e) {
+    const idx = src.toLowerCase().indexOf(e.toLowerCase());
+    if (idx >= 0) {
+      const hit = src.slice(0, idx).trim();
+      if (hit) return { text: hit, matched: true, mode: 'tag', count: 1 };
+    }
+    return { text: extractCleanBody(src) || src, matched: false, mode: 'fallback', count: 0 };
+  }
+
+  const hits = [];
+  if (re) {
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const piece = String(m[1] || '').trim();
+      if (piece) hits.push(piece);
+    }
+  }
+  if (hits.length > 0) {
+    return { text: hits.join('\n\n'), matched: true, mode: 'tag', count: hits.length };
+  }
+  return { text: extractCleanBody(src) || src, matched: false, mode: 'fallback', count: 0 };
+}
+
+function buildPlainTextPreviewSrcdoc(plainText, fav = null, opts = {}) {
+  const highlights = getNormalizedHighlights(fav);
+  const annotations = getNormalizedAnnotations(fav);
+  const fontSize = getPreviewFontSize();
+  const isReader = !!opts.isReader;
+  const isRaw = !!opts.isRaw;
+  const bodySegments = Array.isArray(opts.segments) && opts.segments.length >= 2 ? opts.segments : null;
+  const theme = state.store?.settings?.theme || 'dark';
+  const isLight = theme === 'light' || theme === 'parchment';
+  const fg = isLight ? '#0f172a' : '#f1f5f9';
+  const bg = theme === 'parchment' ? '#ede0c2' : (theme === 'light' ? '#f8fafc' : '#0b0d14');
+  const bodyPad = isReader ? '18px 18px 110px' : '12px 12px 18px';
+  const lineH = isReader ? '1.85' : (isRaw ? '1.58' : '1.78');
+  const fontFamily = isRaw
+    ? "ui-monospace,Menlo,Consolas,'PingFang SC','Microsoft YaHei',monospace"
+    : "-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
+
+  const bodyHtml = bodySegments
+    ? bodySegments.map((seg, idx) => {
+        const label = [typeof seg.floorId === 'number' ? `#${seg.floorId}` : `#${idx + 1}`, seg.speaker || ''].filter(Boolean).join(' · ');
+        return `<section class='td-fav-merge-seg'><header class='td-fav-merge-seg-head'>${escapeHtml(label)}</header><div class='td-fav-merge-seg-body td-plain-text'>${escapeHtml(seg.text || '')}</div></section>`;
+      }).join('')
+    : `<div class='td-plain-text'>${escapeHtml(plainText || '')}</div>`;
+
+  return `<!DOCTYPE html><html><head><meta charset='utf-8'><style>
+*{box-sizing:border-box;}
+:root{color-scheme:${isLight ? 'light' : 'dark'};}
+html,body{margin:0;padding:${bodyPad};background:${bg};color:${fg};font-family:${fontFamily};font-size:${fontSize}px;line-height:${lineH};word-break:break-word;overflow-wrap:anywhere;}
+.td-plain-text{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;}
+.td-fav-merge-seg{border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:0 0 12px;overflow:hidden;}
+.td-fav-merge-seg:last-child{margin-bottom:0;}
+.td-fav-merge-seg-head{padding:5px 10px;font-size:0.86em;font-weight:700;background:rgba(99,102,241,0.14);border-bottom:1px solid rgba(128,128,128,0.22);opacity:0.92;}
+.td-fav-merge-seg-body{padding:10px 11px;}
+</style>${buildFavBridgeScript(highlights, annotations, fontSize, false)}</head><body class='${isReader ? 'td-is-reader' : ''}'>${bodyHtml}</body></html>`;
+}
+
 function getAllChatMessagesSafe() {
   if (!hasTH('getChatMessages')) return [];
   try {
@@ -2168,7 +2286,7 @@ export const favoritesUiModule = {
       const fav = favStore.items.find((x) => x.id === pc.favId);
       if (!fav) { state.previewCtx = null; return false; }
       const rawMode = pc.viewMode || (fav.kind === 'message' ? 'render' : 'raw');
-      const viewMode = rawMode === 'raw' ? 'raw' : 'render';
+      const viewMode = (rawMode === 'raw' || rawMode === 'body') ? rawMode : 'render';
       const hasExtra = hasExtraBlocks(fav.content);
       const meta = getCurrentChatMeta();
       const canJump = !!(meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number');
@@ -2185,29 +2303,66 @@ export const favoritesUiModule = {
       const hasNext = navIdx >= 0 && navIdx < navIds.length - 1;
       const isFs = !!pc.isFullscreen;
       const fsMode = pc.fsMode === 'edit' ? 'edit' : 'read';
-
+      const isReader = isFs && fsMode === 'read';
       const fontSize = getPreviewFontSize();
-      const bodyViewHtml = viewMode === 'render'
-        ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav, { isReader: isFs && fsMode === 'read' }))}" style='min-height:220px;'></iframe>`
-        : `<textarea class='td-textarea td-scroll' data-role='fav-raw-ta' readonly style='flex:1;min-height:220px;font-size:${fontSize}px;${isFs ? 'padding:16px 18px 100px;line-height:1.85;' : ''}'>${escapeHtml(fav.content)}</textarea>`;
-      const hlBarHtml = viewMode === 'render'
-        ? `<div data-role='fav-hl-panel' style='display:flex;flex-direction:column;gap:5px;flex-shrink:0;'>${renderFavHlPanelInnerHtml(fav, pc)}</div>`
-        : '';
-      const fsSelInner = viewMode === 'render' ? renderFavFsSelBarInnerHtml(fav, pc) : '';
+      const tagCfg = getFavBodyExtractConfig();
+
+      let bodySrcdoc = '';
+      let bodyExtractHint = '';
+      if (viewMode === 'render') {
+        bodySrcdoc = buildPreviewSrcdoc(fav.content, fav, { isReader });
+      } else if (viewMode === 'body') {
+        const mergedSegs = parseMergedFavSegments(fav);
+        if (mergedSegs && mergedSegs.length >= 2) {
+          let hitSegs = 0;
+          const extractedSegs = mergedSegs.map((seg) => {
+            const res = extractBodyByTags(seg.content || '', tagCfg.startTag, tagCfg.endTag);
+            if (res.matched) hitSegs++;
+            return { floorId: seg.floorId, speaker: seg.speaker, text: res.text };
+          });
+          bodySrcdoc = buildPlainTextPreviewSrcdoc('', fav, { isReader, isRaw: false, segments: extractedSegs });
+          bodyExtractHint = (tagCfg.startTag || tagCfg.endTag)
+            ? (hitSegs > 0 ? `已按标签提取 ${hitSegs}/${mergedSegs.length} 段` : '未匹配到标签，已自动过滤附加块')
+            : '未设置标签，当前自动过滤附加块';
+        } else {
+          const res = extractBodyByTags(fav.content || '', tagCfg.startTag, tagCfg.endTag);
+          bodySrcdoc = buildPlainTextPreviewSrcdoc(res.text, fav, { isReader, isRaw: false });
+          bodyExtractHint = res.mode === 'tag'
+            ? `已按标签提取 ${res.count} 段`
+            : (res.mode === 'fallback' ? '未匹配到标签，已自动过滤附加块' : '未设置标签，当前自动过滤附加块');
+        }
+      } else {
+        bodySrcdoc = buildPlainTextPreviewSrcdoc(fav.content || '', fav, { isReader, isRaw: true });
+      }
+
+      const bodyViewHtml = `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(bodySrcdoc)}" style='min-height:220px;'></iframe>`;
+      const hlBarHtml = `<div data-role='fav-hl-panel' style='display:flex;flex-direction:column;gap:5px;flex-shrink:0;'>${renderFavHlPanelInnerHtml(fav, pc)}</div>`;
+      const fsSelInner = renderFavFsSelBarInnerHtml(fav, pc);
+      const nextFsMode = viewMode === 'render' ? 'body' : (viewMode === 'body' ? 'raw' : 'render');
+      const curFsModeLabel = viewMode === 'render' ? '渲染' : (viewMode === 'body' ? '正文' : '原文');
+      const nextFsModeLabel = nextFsMode === 'render' ? '渲染' : (nextFsMode === 'body' ? '正文' : '原文');
+      const bodyTagBarHtml = viewMode === 'body' ? `
+        <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 8px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-shrink:0;'>
+          <input class='td-input' id='td-fav-body-tag-start' type='text' value='${escapeHtml(tagCfg.startTag)}' placeholder='起始标签（如 <content> 或 正文）' style='flex:1;min-width:118px;height:28px;font-size:12px;border-radius:7px;' />
+          <input class='td-input' id='td-fav-body-tag-end' type='text' value='${escapeHtml(tagCfg.endTag)}' placeholder='结束标签（可留空自动闭合）' style='flex:1;min-width:118px;height:28px;font-size:12px;border-radius:7px;' />
+          <button type='button' class='td-btn xs primary' data-action='fav-body-tag-apply'>应用</button>
+          ${(tagCfg.startTag || tagCfg.endTag) ? `<button type='button' class='td-btn xs' data-action='fav-body-tag-clear'>清空</button>` : ''}
+          <span class='td-src-badge' style='width:100%;font-size:11px;'>${escapeHtml(bodyExtractHint)}</span>
+        </div>` : '';
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = isFs
         ? `
           <div class='td-modal td-modal-tall td-preview-fullscreen'>
             <div class='td-modal-body'>${bodyViewHtml}</div>
-            ${viewMode === 'render' ? `<div class='td-fav-fs-sel-bar ${fsSelInner ? 'is-open' : ''}' data-role='fav-fs-sel-bar'>${fsSelInner}</div>` : ''}
+            <div class='td-fav-fs-sel-bar ${fsSelInner ? 'is-open' : ''}' data-role='fav-fs-sel-bar'>${fsSelInner}</div>
             <div class='td-fs-float-bar'>
               <button type='button' class='td-btn xs' data-action='fav-detail-step' data-dir='-1' ${hasPrev ? '' : 'disabled'} title='上一条'>‹</button>
               <button type='button' class='td-btn xs' data-action='fav-fs-open-list' title='打开收藏列表切换'>${navIdx >= 0 ? `${navIdx + 1}/${navIds.length}` : '1/1'} ▾</button>
               <button type='button' class='td-btn xs' data-action='fav-detail-step' data-dir='1' ${hasNext ? '' : 'disabled'} title='下一条'>›</button>
               <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='-1' title='减小字号'>A-</button>
               <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='1' title='增大字号'>A+</button>
-              <button type='button' class='td-btn xs' data-action='fav-detail-mode' data-mode='${viewMode === 'render' ? 'raw' : 'render'}'>${viewMode === 'render' ? '原文' : '渲染'}</button>
+              <button type='button' class='td-btn xs' data-action='fav-detail-mode' data-mode='${nextFsMode}' title='当前：${curFsModeLabel}，点击切换至${nextFsModeLabel}'>${curFsModeLabel}</button>
               <button type='button' class='td-btn xs ${fsMode === 'edit' ? 'warn' : ''}' data-action='fav-fs-mode-toggle' title='切换阅读/编辑模式'>${fsMode === 'edit' ? '阅读' : '编辑'}</button>
               <button type='button' class='td-btn xs primary' data-action='fav-detail-fullscreen'>${ICONS.minimize} 退出</button>
             </div>
@@ -2233,6 +2388,7 @@ export const favoritesUiModule = {
               <div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;'>
                 <div class='td-pv-seg'>
                   <button type='button' class='td-pv-seg-btn ${viewMode === 'render' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='render'>渲染预览</button>
+                  <button type='button' class='td-pv-seg-btn ${viewMode === 'body' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='body'>正文</button>
                   <button type='button' class='td-pv-seg-btn ${viewMode === 'raw' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='raw'>原文${hasExtra ? '(含附加块)' : ''}</button>
                 </div>
                 <div style='display:flex;align-items:center;gap:5px;'>
@@ -2244,6 +2400,7 @@ export const favoritesUiModule = {
                   ${canJump ? `<button type='button' class='td-btn xs' data-action='fav-jump' data-floor='${fav.floorId}' data-id='${escapeHtml(fav.id)}'>定位 #${fav.floorId}</button>` : ''}
                 </div>
               </div>
+              ${bodyTagBarHtml}
               <div class='td-attr-warn-banner' data-role='fav-embed-err' style='display:none;padding:5px 8px;font-size:11.5px;'></div>
               <div style='flex:1;min-height:200px;display:flex;flex-direction:column;'>${bodyViewHtml}</div>
               ${hlBarHtml}
@@ -3264,6 +3421,22 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
       if (action === 'fav-detail-mode') { pc.viewMode = actionEl.getAttribute('data-mode') || 'raw'; pc.selectedText = ''; uiCtx.renderPreviewModal(); return true; }
+      if (action === 'fav-body-tag-apply') {
+        const startTag = previewLayerEl?.querySelector('#td-fav-body-tag-start')?.value || '';
+        const endTag = previewLayerEl?.querySelector('#td-fav-body-tag-end')?.value || '';
+        saveFavBodyExtractConfig(startTag, endTag);
+        pc.selectedText = '';
+        uiCtx.renderPreviewModal();
+        notify('success', (startTag.trim() || endTag.trim()) ? '已保存正文提取标签' : '已清除标签，恢复自动过滤');
+        return true;
+      }
+      if (action === 'fav-body-tag-clear') {
+        saveFavBodyExtractConfig('', '');
+        pc.selectedText = '';
+        uiCtx.renderPreviewModal();
+        notify('info', '已清空正文提取标签');
+        return true;
+      }
       if (action === 'fav-add-highlight') {
         const pushHighlight = (rawPhrase) => {
           const phrase = String(rawPhrase || '').trim();
