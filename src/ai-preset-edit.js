@@ -177,27 +177,31 @@ export async function fetchModelsForApiTarget(apiValue) {
     const activePx = !cc?.reverse_proxy && cc?.proxy_preset && cc.proxy_preset.toLowerCase() !== 'none'
       ? proxies.find((p) => p.name === cc.proxy_preset)
       : null;
-    if (cc?.reverse_proxy && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', { apiurl: cc.reverse_proxy, key: cc.proxy_password || '' }));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    } else if (activePx?.url && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', { apiurl: activePx.url, key: activePx.password || '' }));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    } else if (src === 'custom' && cc?.custom_url && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', { apiurl: cc.custom_url, key: '' }));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    }
     try {
       const curM = st?.getChatCompletionModel?.();
       if (curM) addModels([curM]);
     } catch (e) {}
     addModels(collectDomModels(src));
+
+    const remoteTarget = cc?.reverse_proxy
+      ? { apiurl: cc.reverse_proxy, key: String(cc.proxy_password || '').trim() }
+      : (activePx?.url
+        ? { apiurl: activePx.url, key: String(activePx.password || '').trim() }
+        : (src === 'custom' && cc?.custom_url
+          ? { apiurl: cc.custom_url, key: '' }
+          : null));
+
+    if (remoteTarget?.apiurl && remoteTarget.key && hasTH('getModelList')) {
+      try {
+        addModels(await callTH('getModelList', remoteTarget));
+        fetchedRemote = true;
+      } catch (e) { lastErr = e; }
+    } else if (remoteTarget?.apiurl && models.length === 0 && hasTH('getModelList')) {
+      try {
+        addModels(await callTH('getModelList', remoteTarget));
+        fetchedRemote = true;
+      } catch (e) { lastErr = e; }
+    }
   }
 
   if (models.length === 0 && lastErr) throw lastErr;
