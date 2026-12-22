@@ -631,6 +631,45 @@ export async function fetchCustomApiModels(apiId) {
   return fetchModelsByEndpoint(api.baseUrl, key);
 }
 
+function extractChoiceText(obj) {
+  const choice = obj?.choices?.[0];
+  if (!choice) return '';
+  const content = choice.delta?.content ?? choice.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map((part) => (typeof part === 'string' ? part : (part?.text || ''))).join('');
+  }
+  return typeof choice.text === 'string' ? choice.text : '';
+}
+
+function parseSseTextToContent(rawText) {
+  let content = '';
+  let streamErr = '';
+  let sawChunk = false;
+  const lines = String(rawText || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line.startsWith('data:')) continue;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(dataStr);
+      if (parsed?.error?.message || (typeof parsed?.error === 'string' && parsed.error)) {
+        streamErr = parsed.error?.message || parsed.error;
+        continue;
+      }
+      sawChunk = true;
+      content += extractChoiceText(parsed);
+    } catch (e) {}
+  }
+  if (!content && streamErr) {
+    const err = new Error(redactSecrets(`API 流式返回错误: ${streamErr}`).slice(0, 600));
+    err.rawReply = redactSecrets(rawText);
+    throw err;
+  }
+  return { content, sawChunk };
+}
+
 export async function sendCustomApiRequest({ apiId, messages, modelOverride = '', maxTokens = 8192, signal = null }) {
   const api = getCustomApiById(apiId);
   if (!api) throw new Error('未找到指定的插件 API 配置');
@@ -644,22 +683,39 @@ export async function sendCustomApiRequest({ apiId, messages, modelOverride = ''
   const model = String(modelOverride || api.model || '').trim();
   if (!model) throw new Error(`API「${api.name}」未设置默认模型，请先拉取或指定模型`);
 
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream, application/json',
+  };
   if (key) headers.Authorization = `Bearer ${key}`;
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    ...(signal ? { signal } : {}),
-    body: JSON.stringify({
-      model,
-      messages: Array.isArray(messages) ? messages : [],
-      max_tokens: Number(maxTokens) || 8192,
-      stream: false,
-    }),
-  });
-  const rawText = await res.text().catch(() => '');
+  const startedAt = Date.now();
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers,
+      ...(signal ? { signal } : {}),
+      body: JSON.stringify({
+        model,
+        messages: Array.isArray(messages) ? messages : [],
+        max_tokens: Number(maxTokens) || 8192,
+        stream: true,
+      }),
+    });
+  } catch (err) {
+    if (err?.isAiAborted || err?.name === 'AbortError' || signal?.aborted) throw err;
+    const elapsedSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+    const hint = elapsedSec >= 30
+      ? `连接在 ${elapsedSec}s 后中断（可能是网关/反代超时或网络波动）`
+      : `请求在 ${elapsedSec}s 内失败（可能是跨域 CORS 拦截、HTTPS/HTTP 混合内容或接口地址不可达）`;
+    const wrapped = new Error(redactSecrets(`网络请求失败：${err?.message || err}。${hint}`));
+    wrapped.cause = err;
+    throw wrapped;
+  }
+
   if (!res.ok) {
+    const rawText = await res.text().catch(() => '');
     let errMsg = rawText || `HTTP ${res.status}`;
     try {
       const errJson = JSON.parse(rawText);
@@ -669,16 +725,83 @@ export async function sendCustomApiRequest({ apiId, messages, modelOverride = ''
     err.rawReply = redactSecrets(rawText);
     throw err;
   }
+
+  const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('text/event-stream') && res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let content = '';
+    let rawDump = '';
+    let streamErr = '';
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunkText = decoder.decode(value, { stream: true });
+        rawDump += chunkText;
+        buffer += chunkText;
+        const parts = buffer.split(/\r?\n/);
+        buffer = parts.pop() || '';
+        for (let i = 0; i < parts.length; i++) {
+          const line = parts[i].trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (parsed?.error?.message || (typeof parsed?.error === 'string' && parsed.error)) {
+              streamErr = parsed.error?.message || parsed.error;
+              continue;
+            }
+            content += extractChoiceText(parsed);
+          } catch (e) {}
+        }
+      }
+      const tail = decoder.decode();
+      if (tail) {
+        rawDump += tail;
+        buffer += tail;
+      }
+      const lastLine = buffer.trim();
+      if (lastLine.startsWith('data:')) {
+        const dataStr = lastLine.slice(5).trim();
+        if (dataStr && dataStr !== '[DONE]') {
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (parsed?.error?.message || (typeof parsed?.error === 'string' && parsed.error)) {
+              streamErr = parsed.error?.message || parsed.error;
+            } else {
+              content += extractChoiceText(parsed);
+            }
+          } catch (e) {}
+        }
+      }
+    } catch (err) {
+      if (err?.isAiAborted || err?.name === 'AbortError' || signal?.aborted) throw err;
+      const elapsedSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+      const wrapped = new Error(redactSecrets(`流式接收在 ${elapsedSec}s 后中断：${err?.message || err}`));
+      if (content || rawDump) wrapped.rawReply = redactSecrets(content || rawDump);
+      throw wrapped;
+    }
+    if (!content && streamErr) {
+      const err = new Error(redactSecrets(`API 流式返回错误: ${streamErr}`).slice(0, 600));
+      err.rawReply = redactSecrets(rawDump);
+      throw err;
+    }
+    return content;
+  }
+
+  const rawText = await res.text().catch(() => '');
+  if (/^\s*data:/m.test(rawText)) {
+    const sse = parseSseTextToContent(rawText);
+    if (sse.sawChunk || sse.content) return sse.content;
+  }
   let parsed = null;
   try { parsed = JSON.parse(rawText); } catch (e) {
     const err = new Error('API 返回内容不是有效 JSON');
     err.rawReply = redactSecrets(rawText);
     throw err;
   }
-  const content = parsed?.choices?.[0]?.message?.content;
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content.map((part) => (typeof part === 'string' ? part : (part?.text || ''))).join('');
-  }
-  return parsed?.choices?.[0]?.text || '';
+  return extractChoiceText(parsed);
 }
