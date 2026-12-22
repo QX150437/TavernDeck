@@ -996,24 +996,99 @@ blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,
 </style>${buildFavBridgeScript(highlights, annotations, fontSize, false)}</head><body class='${isReader ? 'td-is-reader' : ''}'>${safeBody}</body></html>`;
 }
 
+function makeDefaultBodyRuleName(startTag, endTag) {
+  const s = String(startTag || '').trim();
+  const e = String(endTag || '').trim();
+  if (s && e) return `${s}…${e}`.slice(0, 20);
+  return (s || e || '规则').slice(0, 20);
+}
+
 function getFavBodyExtractConfig() {
   const cfg = state.store?.extensions?.favBodyExtractTags;
+  if (!cfg || typeof cfg !== 'object') {
+    return { activeId: 'auto', rules: [] };
+  }
+  if (Array.isArray(cfg.rules)) {
+    const rules = cfg.rules
+      .map((r) => {
+        if (!r || typeof r !== 'object') return null;
+        const startTag = String(r.startTag || '').trim();
+        const endTag = String(r.endTag || '').trim();
+        if (!startTag && !endTag) return null;
+        return {
+          id: String(r.id || genId()),
+          name: String(r.name || '').trim() || makeDefaultBodyRuleName(startTag, endTag),
+          startTag,
+          endTag,
+        };
+      })
+      .filter(Boolean);
+    const activeId = (cfg.activeId && cfg.activeId !== 'auto' && rules.some((r) => r.id === cfg.activeId))
+      ? cfg.activeId
+      : 'auto';
+    return { activeId, rules };
+  }
+  const s = String(cfg.startTag || '').trim();
+  const e = String(cfg.endTag || '').trim();
+  if (!s && !e) return { activeId: 'auto', rules: [] };
   return {
-    startTag: typeof cfg?.startTag === 'string' ? cfg.startTag : '',
-    endTag: typeof cfg?.endTag === 'string' ? cfg.endTag : '',
+    activeId: 'auto',
+    rules: [{
+      id: 'legacy-1',
+      name: makeDefaultBodyRuleName(s, e),
+      startTag: s,
+      endTag: e,
+    }],
   };
 }
 
-function saveFavBodyExtractConfig(startTag, endTag) {
+function saveFavBodyExtractConfig(cfg) {
   state.store.extensions = state.store.extensions || {};
-  const s = String(startTag || '').trim();
-  const e = String(endTag || '').trim();
-  if (!s && !e) {
+  const rules = Array.isArray(cfg?.rules)
+    ? cfg.rules
+        .map((r) => {
+          const startTag = String(r?.startTag || '').trim();
+          const endTag = String(r?.endTag || '').trim();
+          if (!startTag && !endTag) return null;
+          return {
+            id: String(r?.id || genId()),
+            name: String(r?.name || '').trim() || makeDefaultBodyRuleName(startTag, endTag),
+            startTag,
+            endTag,
+          };
+        })
+        .filter(Boolean)
+    : [];
+  if (rules.length === 0) {
     delete state.store.extensions.favBodyExtractTags;
   } else {
-    state.store.extensions.favBodyExtractTags = { startTag: s, endTag: e };
+    const activeId = (cfg?.activeId && cfg.activeId !== 'auto' && rules.some((r) => r.id === cfg.activeId))
+      ? cfg.activeId
+      : 'auto';
+    state.store.extensions.favBodyExtractTags = { activeId, rules };
   }
   saveStore(state.store);
+}
+
+function extractBodyWithRules(rawText, tagCfg) {
+  const rules = Array.isArray(tagCfg?.rules) ? tagCfg.rules : [];
+  if (rules.length === 0) {
+    return Object.assign(extractBodyByTags(rawText, '', ''), { ruleName: '' });
+  }
+  if (tagCfg.activeId && tagCfg.activeId !== 'auto') {
+    const activeRule = rules.find((r) => r.id === tagCfg.activeId);
+    if (activeRule) {
+      return Object.assign(extractBodyByTags(rawText, activeRule.startTag, activeRule.endTag), { ruleName: activeRule.name });
+    }
+  }
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    const res = extractBodyByTags(rawText, r.startTag, r.endTag);
+    if (res.matched) {
+      return Object.assign(res, { ruleName: r.name });
+    }
+  }
+  return { text: extractCleanBody(rawText) || String(rawText || ''), matched: false, mode: 'fallback', count: 0, ruleName: '' };
 }
 
 function escapeRegExpStr(str) {
@@ -2306,6 +2381,9 @@ export const favoritesUiModule = {
       const isReader = isFs && fsMode === 'read';
       const fontSize = getPreviewFontSize();
       const tagCfg = getFavBodyExtractConfig();
+      const activeRule = tagCfg.activeId !== 'auto'
+        ? (tagCfg.rules.find((r) => r.id === tagCfg.activeId) || null)
+        : null;
 
       let bodySrcdoc = '';
       let bodyExtractHint = '';
@@ -2315,21 +2393,30 @@ export const favoritesUiModule = {
         const mergedSegs = parseMergedFavSegments(fav);
         if (mergedSegs && mergedSegs.length >= 2) {
           let hitSegs = 0;
+          const hitRuleNames = new Set();
           const extractedSegs = mergedSegs.map((seg) => {
-            const res = extractBodyByTags(seg.content || '', tagCfg.startTag, tagCfg.endTag);
-            if (res.matched) hitSegs++;
+            const res = extractBodyWithRules(seg.content || '', tagCfg);
+            if (res.matched) {
+              hitSegs++;
+              if (res.ruleName) hitRuleNames.add(res.ruleName);
+            }
             return { floorId: seg.floorId, speaker: seg.speaker, text: res.text };
           });
           bodySrcdoc = buildPlainTextPreviewSrcdoc('', fav, { isReader, isRaw: false, segments: extractedSegs });
-          bodyExtractHint = (tagCfg.startTag || tagCfg.endTag)
-            ? (hitSegs > 0 ? `已按标签提取 ${hitSegs}/${mergedSegs.length} 段` : '未匹配到标签，已自动过滤附加块')
-            : '未设置标签，当前自动过滤附加块';
+          if (tagCfg.rules.length === 0) {
+            bodyExtractHint = '未设置提取规则，当前自动过滤附加块';
+          } else if (hitSegs > 0) {
+            const nameText = hitRuleNames.size > 0 ? `（${Array.from(hitRuleNames).join('、')}）` : '';
+            bodyExtractHint = `${tagCfg.activeId === 'auto' ? '自动匹配' : '按规则'}命中 ${hitSegs}/${mergedSegs.length} 段${nameText}`;
+          } else {
+            bodyExtractHint = '未匹配到已保存规则，已自动过滤附加块';
+          }
         } else {
-          const res = extractBodyByTags(fav.content || '', tagCfg.startTag, tagCfg.endTag);
+          const res = extractBodyWithRules(fav.content || '', tagCfg);
           bodySrcdoc = buildPlainTextPreviewSrcdoc(res.text, fav, { isReader, isRaw: false });
           bodyExtractHint = res.mode === 'tag'
-            ? `已按标签提取 ${res.count} 段`
-            : (res.mode === 'fallback' ? '未匹配到标签，已自动过滤附加块' : '未设置标签，当前自动过滤附加块');
+            ? `${tagCfg.activeId === 'auto' ? '自动命中' : '已按'}「${res.ruleName}」，提取 ${res.count} 段`
+            : (res.mode === 'fallback' ? '未匹配到已保存规则，已自动过滤附加块' : '未设置提取规则，当前自动过滤附加块');
         }
       } else {
         bodySrcdoc = buildPlainTextPreviewSrcdoc(fav.content || '', fav, { isReader, isRaw: true });
@@ -2342,11 +2429,23 @@ export const favoritesUiModule = {
       const curFsModeLabel = viewMode === 'render' ? '渲染' : (viewMode === 'body' ? '正文' : '原文');
       const nextFsModeLabel = nextFsMode === 'render' ? '渲染' : (nextFsMode === 'body' ? '正文' : '原文');
       const bodyTagBarHtml = viewMode === 'body' ? `
-        <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 8px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-shrink:0;'>
-          <input class='td-input' id='td-fav-body-tag-start' type='text' value='${escapeHtml(tagCfg.startTag)}' placeholder='起始标签（如 <content> 或 正文）' style='flex:1;min-width:118px;height:28px;font-size:12px;border-radius:7px;' />
-          <input class='td-input' id='td-fav-body-tag-end' type='text' value='${escapeHtml(tagCfg.endTag)}' placeholder='结束标签（可留空自动闭合）' style='flex:1;min-width:118px;height:28px;font-size:12px;border-radius:7px;' />
-          <button type='button' class='td-btn xs primary' data-action='fav-body-tag-apply'>应用</button>
-          ${(tagCfg.startTag || tagCfg.endTag) ? `<button type='button' class='td-btn xs' data-action='fav-body-tag-clear'>清空</button>` : ''}
+        <div style='display:flex;flex-direction:column;gap:5px;padding:6px 8px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-shrink:0;'>
+          <div class='td-filter-bar' style='gap:4px;overflow-x:auto;'>
+            <button type='button' class='td-chip sm ${tagCfg.activeId === 'auto' ? 'active' : ''}' data-action='fav-body-tag-select' data-rule-id='auto' title='按顺序自动尝试全部已保存规则，使用首个命中规则'>自动匹配 (${tagCfg.rules.length})</button>
+            ${tagCfg.rules.map((r) => (
+              `<button type='button' class='td-chip sm ${tagCfg.activeId === r.id ? 'active' : ''}' data-action='fav-body-tag-select' data-rule-id='${escapeHtml(r.id)}' title='${escapeHtml(`${r.name}: ${r.startTag}${r.endTag ? ` … ${r.endTag}` : ''}`)}'>${escapeHtml(r.name)}</button>`
+            )).join('')}
+          </div>
+          <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+            <input class='td-input' id='td-fav-body-tag-name' type='text' value='${escapeHtml(activeRule ? activeRule.name : '')}' placeholder='规则名（如预设名，可选）' style='flex:0 1 132px;min-width:100px;height:28px;font-size:12px;border-radius:7px;' />
+            <input class='td-input' id='td-fav-body-tag-start' type='text' value='${escapeHtml(activeRule ? activeRule.startTag : '')}' placeholder='起始标签（如 <content>）' style='flex:1;min-width:112px;height:28px;font-size:12px;border-radius:7px;' />
+            <input class='td-input' id='td-fav-body-tag-end' type='text' value='${escapeHtml(activeRule ? activeRule.endTag : '')}' placeholder='结束标签（可留空）' style='flex:1;min-width:104px;height:28px;font-size:12px;border-radius:7px;' />
+            ${activeRule
+              ? `<button type='button' class='td-btn xs primary' data-action='fav-body-tag-apply' data-mode='update'>更新</button>
+                 <button type='button' class='td-btn xs' data-action='fav-body-tag-apply' data-mode='new'>另存</button>
+                 <button type='button' class='td-btn xs danger' data-action='fav-body-tag-del'>删除</button>`
+              : `<button type='button' class='td-btn xs primary' data-action='fav-body-tag-apply' data-mode='new'>${ICONS.plus} 保存规则</button>`}
+          </div>
           <span class='td-src-badge' style='width:100%;font-size:11px;'>${escapeHtml(bodyExtractHint)}</span>
         </div>` : '';
 
@@ -3421,20 +3520,66 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
       if (action === 'fav-detail-mode') { pc.viewMode = actionEl.getAttribute('data-mode') || 'raw'; pc.selectedText = ''; uiCtx.renderPreviewModal(); return true; }
-      if (action === 'fav-body-tag-apply') {
-        const startTag = previewLayerEl?.querySelector('#td-fav-body-tag-start')?.value || '';
-        const endTag = previewLayerEl?.querySelector('#td-fav-body-tag-end')?.value || '';
-        saveFavBodyExtractConfig(startTag, endTag);
+      if (action === 'fav-body-tag-select') {
+        const ruleId = actionEl.getAttribute('data-rule-id') || 'auto';
+        const cfg = getFavBodyExtractConfig();
+        cfg.activeId = ruleId;
+        saveFavBodyExtractConfig(cfg);
         pc.selectedText = '';
         uiCtx.renderPreviewModal();
-        notify('success', (startTag.trim() || endTag.trim()) ? '已保存正文提取标签' : '已清除标签，恢复自动过滤');
         return true;
       }
-      if (action === 'fav-body-tag-clear') {
-        saveFavBodyExtractConfig('', '');
+      if (action === 'fav-body-tag-apply') {
+        const mode = actionEl.getAttribute('data-mode') || 'new';
+        const name = (previewLayerEl?.querySelector('#td-fav-body-tag-name')?.value || '').trim();
+        const startTag = (previewLayerEl?.querySelector('#td-fav-body-tag-start')?.value || '').trim();
+        const endTag = (previewLayerEl?.querySelector('#td-fav-body-tag-end')?.value || '').trim();
+        if (!startTag && !endTag) {
+          notify('warning', '请至少填写起始标签或结束标签');
+          return true;
+        }
+        const cfg = getFavBodyExtractConfig();
+        const ruleName = name || makeDefaultBodyRuleName(startTag, endTag);
+        if (mode === 'update' && cfg.activeId !== 'auto') {
+          const hit = cfg.rules.find((r) => r.id === cfg.activeId);
+          if (hit) {
+            hit.name = ruleName;
+            hit.startTag = startTag;
+            hit.endTag = endTag;
+            saveFavBodyExtractConfig(cfg);
+            pc.selectedText = '';
+            uiCtx.renderPreviewModal();
+            notify('success', `已更新规则「${ruleName}」`);
+            return true;
+          }
+        }
+        const newRule = { id: genId(), name: ruleName, startTag, endTag };
+        cfg.rules.push(newRule);
+        cfg.activeId = newRule.id;
+        saveFavBodyExtractConfig(cfg);
         pc.selectedText = '';
         uiCtx.renderPreviewModal();
-        notify('info', '已清空正文提取标签');
+        notify('success', `已保存规则「${ruleName}」`);
+        return true;
+      }
+      if (action === 'fav-body-tag-del') {
+        const cfg = getFavBodyExtractConfig();
+        const target = cfg.activeId !== 'auto' ? cfg.rules.find((r) => r.id === cfg.activeId) : null;
+        if (!target) return true;
+        confirmBySetting('deleteData', {
+          title: '删除提取规则确认',
+          message: `确定要删除正文提取规则「${target.name}」吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            cfg.rules = cfg.rules.filter((r) => r.id !== target.id);
+            cfg.activeId = 'auto';
+            saveFavBodyExtractConfig(cfg);
+            pc.selectedText = '';
+            uiCtx.renderPreviewModal();
+            notify('info', `已删除规则「${target.name}」`);
+          },
+        });
         return true;
       }
       if (action === 'fav-add-highlight') {
