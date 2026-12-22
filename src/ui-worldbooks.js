@@ -1032,7 +1032,9 @@ export const worldbooksUiModule = {
     const file = target.files?.[0];
     target.value = '';
     if (!file) return true;
-    file.text().then(async (rawText) => {
+    const importBtn = uiCtx.getModalLayer()?.querySelector("[data-action='wbm-trigger-import']");
+    withBtnLoading(importBtn, async () => {
+      const rawText = await file.text();
       let parsed;
       try { parsed = JSON.parse(rawText); } catch (err) { throw new Error('JSON 文件解析失败'); }
       const rawName = (parsed && !Array.isArray(parsed) && typeof parsed.name === 'string' && parsed.name.trim())
@@ -1068,16 +1070,20 @@ export const worldbooksUiModule = {
               onConfirm: (nextRaw) => {
                 const nextName = String(nextRaw || '').trim();
                 if (!nextName) return;
-                doImport(nextName).catch((err) => { logError('导入世界书失败', err); notify('error', err.message || String(err)); });
+                const curBtn = uiCtx.getModalLayer()?.querySelector("[data-action='wbm-trigger-import']");
+                withBtnLoading(curBtn, () => doImport(nextName), '导入中...')
+                  .catch((err) => { logError('导入世界书失败', err); notify('error', err.message || String(err)); });
               },
             });
           },
         },
         onConfirm: () => {
-          doImport(dup.primaryMatch).catch((err) => { logError('覆盖导入世界书失败', err); notify('error', err.message || String(err)); });
+          const curBtn = uiCtx.getModalLayer()?.querySelector("[data-action='wbm-trigger-import']");
+          withBtnLoading(curBtn, () => doImport(dup.primaryMatch), '导入中...')
+            .catch((err) => { logError('覆盖导入世界书失败', err); notify('error', err.message || String(err)); });
         },
       });
-    }).catch((err) => { logError('导入世界书失败', err); notify('error', err.message || String(err)); });
+    }, '导入中...').catch((err) => { logError('导入世界书失败', err); notify('error', err.message || String(err)); });
     return true;
   },
 };

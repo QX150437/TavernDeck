@@ -501,7 +501,7 @@ function captureRenderedCache(rawText, role, charName, mvuData) {
   return text;
 }
 
-function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13) {
+function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13, isEmbed = false) {
   const normHl = (Array.isArray(highlights) ? highlights : []).map(normalizeHighlightItem).filter(Boolean);
   const normAn = (Array.isArray(annotations) ? annotations : []).map(normalizeAnnotationItem).filter(Boolean);
   const hlJson = escapeJsonForScript(normHl);
@@ -510,7 +510,7 @@ function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13) 
   const swMapJson = escapeJsonForScript(Object.fromEntries(HL_COLORS.map((c) => [c.id, c.swatch])));
   const fsNum = (!Number.isNaN(Number(fontSize)) && Number(fontSize) >= 11 && Number(fontSize) <= 24) ? Math.round(Number(fontSize)) : 13;
   return `<style>.td-fav-mark{background:rgba(250,204,21,0.48);color:inherit;border-radius:3px;padding:0 2px;cursor:pointer;}.td-fav-anno{border-bottom:2px dashed #38bdf8;background:rgba(56,189,248,0.16);border-radius:2px;padding:0 2px;cursor:pointer;}body.td-is-reader{padding:18px 18px 110px!important;line-height:1.85!important;}body.td-is-reader p{margin:0 0 12px!important;}@keyframes tdFavPulse{0%,100%{box-shadow:0 0 0 2px rgba(99,102,241,0.85);}50%{box-shadow:0 0 0 6px rgba(99,102,241,0.25);}}.td-fav-pulse{animation:tdFavPulse 0.9s ease-in-out 2;}</style><script>(function(){
-  var __HL=${hlJson},__AN=${anJson},__CM=${cmapJson},__SW=${swMapJson};
+  var __HL=${hlJson},__AN=${anJson},__CM=${cmapJson},__SW=${swMapJson},__IS_EMBED=${isEmbed ? 'true' : 'false'};
   function __clearMarks(){
     var ms=document.querySelectorAll('mark.td-fav-mark,span.td-fav-anno');
     for(var i=0;i<ms.length;i++){
@@ -573,9 +573,53 @@ function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13) 
     var fs=document.querySelectorAll('iframe.td-fav-embed-frame');
     for(var i=0;i<fs.length;i++){try{if(fs[i].contentWindow)fs[i].contentWindow.postMessage(msg,'*');}catch(e){}}
   }
-  __applyFontSize(${fsNum});
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){__applyFontSize(${fsNum});__applyMarks();});else __applyMarks();
+  if(!__IS_EMBED)__applyFontSize(${fsNum});
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){if(!__IS_EMBED)__applyFontSize(${fsNum});__applyMarks();});else __applyMarks();
   setTimeout(__applyMarks,180);
+  if(__IS_EMBED){
+    var __lastEmbedH=0,__ehTimer=null;
+    function __measureEmbedH(){
+      var body=document.body;if(!body)return 0;
+      var bTop=body.getBoundingClientRect().top,maxB=0,cs=null;
+      try{cs=window.getComputedStyle(body);}catch(e){}
+      var padB=cs?(parseFloat(cs.paddingBottom)||0):0,kids=body.children;
+      for(var i=0;i<kids.length;i++){
+        var el=kids[i];if(!el||el.tagName==='SCRIPT'||el.tagName==='STYLE'||el.tagName==='NOSCRIPT')continue;
+        var ecs=null;try{ecs=window.getComputedStyle(el);}catch(e){}
+        if(ecs&&(ecs.display==='none'||ecs.position==='fixed'))continue;
+        var r=el.getBoundingClientRect(),mb=ecs?(parseFloat(ecs.marginBottom)||0):0;
+        if(r.height>0||r.bottom>bTop){var bot=r.bottom-bTop+mb;if(bot>maxB)maxB=bot;}
+      }
+      var h=Math.ceil(maxB+padB);
+      if(h<36){var sh=body.scrollHeight||0;if(sh>h)h=Math.ceil(sh);}
+      return Math.max(36,Math.min(h+4,8000));
+    }
+    function __postEmbedH(force){
+      var h=__measureEmbedH();if(!h)return;
+      if(!force&&Math.abs(h-__lastEmbedH)<2)return;
+      __lastEmbedH=h;
+      try{window.parent.postMessage({source:'td-fav-preview',type:'embedHeight',height:h},'*');}catch(e){}
+    }
+    function __schedEmbedH(delay){
+      if(__ehTimer)clearTimeout(__ehTimer);
+      __ehTimer=setTimeout(function(){__ehTimer=null;__postEmbedH(false);},delay||40);
+    }
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){__postEmbedH(true);__schedEmbedH(160);});
+    else{__postEmbedH(true);__schedEmbedH(160);}
+    window.addEventListener('load',function(){__postEmbedH(true);__schedEmbedH(240);});
+    document.addEventListener('toggle',function(){__schedEmbedH(20);setTimeout(function(){__postEmbedH(false);},220);},true);
+    document.addEventListener('click',function(){__schedEmbedH(60);setTimeout(function(){__postEmbedH(false);},280);},true);
+    document.addEventListener('transitionend',function(){__schedEmbedH(30);},true);
+    document.addEventListener('animationend',function(){__schedEmbedH(30);},true);
+    if(typeof ResizeObserver==='function'){
+      try{var __ro=new ResizeObserver(function(){__schedEmbedH(40);});if(document.body)__ro.observe(document.body);else document.addEventListener('DOMContentLoaded',function(){if(document.body)__ro.observe(document.body);});}catch(e){}
+    }
+    if(typeof MutationObserver==='function'){
+      try{var __mo=new MutationObserver(function(){__schedEmbedH(60);});var __startMo=function(){if(document.body)__mo.observe(document.body,{childList:true,subtree:true,attributes:true});};if(document.body)__startMo();else document.addEventListener('DOMContentLoaded',__startMo);}catch(e){}
+    }
+    setTimeout(function(){__postEmbedH(false);},600);
+    setTimeout(function(){__postEmbedH(false);},1400);
+  }
   function __scrollToText(needle){
     var t=String(needle||'').trim();if(!t)return false;
     var els=document.querySelectorAll('mark.td-fav-mark,span.td-fav-anno');
@@ -630,6 +674,16 @@ function buildFavBridgeScript(highlights = [], annotations = [], fontSize = 13) 
   },{passive:true});
   window.addEventListener('message',function(ev){
     var d=ev.data;if(!d)return;
+    if(d.source==='td-fav-preview'&&d.type==='embedHeight'&&!__IS_EMBED){
+      var fs=document.querySelectorAll('iframe.td-fav-embed-frame'),nh=Math.ceil(Number(d.height)||0);
+      if(nh>0){
+        var clamped=Math.max(36,Math.min(nh,8000));
+        for(var i=0;i<fs.length;i++){
+          if(fs[i].contentWindow===ev.source){fs[i].style.height=clamped+'px';break;}
+        }
+      }
+      return;
+    }
     if(d.source==='td-fav-preview'&&(d.type==='sel'||d.type==='err'||d.type==='swipe'||d.type==='annoClick'||d.type==='hlClick')){try{window.parent.postMessage(d,'*');}catch(e){}}
     else if(d.source==='td-fav-host'){
       if(d.type==='setHighlights'){__HL=Array.isArray(d.highlights)?d.highlights:[];__applyMarks();__relayToChildren(d);}
@@ -738,11 +792,48 @@ function buildMvuShimScript(mvuData, floorId, embedMeta = null) {
 }
 
 function prepareEmbedDocHtml(rawDoc, mvuData, floorId, highlights, annotations, embedMeta = null, fontSize = 13) {
-  const shim = `${buildMvuShimScript(mvuData, floorId, embedMeta)}${buildFavBridgeScript(highlights, annotations, fontSize)}`;
+  const theme = state.store?.settings?.theme || 'dark';
+  const isLight = theme === 'light' || theme === 'parchment';
+  const fg = isLight ? '#0f172a' : '#f1f5f9';
+  const baseCss = `<style>:root{color-scheme:${isLight ? 'light' : 'dark'};}html,body{margin:0;padding:0;background:transparent;color:${fg};height:auto;}</style>`;
+  const shim = `${baseCss}${buildMvuShimScript(mvuData, floorId, embedMeta)}${buildFavBridgeScript(highlights, annotations, fontSize, true)}`;
   const doc = String(rawDoc || '');
   if (/<head\b[^>]*>/i.test(doc)) return doc.replace(/<head\b[^>]*>/i, (m) => `${m}${shim}`);
   if (/<html\b[^>]*>/i.test(doc)) return doc.replace(/<html\b[^>]*>/i, (m) => `${m}<head>${shim}</head>`);
   return `<!DOCTYPE html><html><head><meta charset='utf-8'>${shim}</head><body>${doc}</body></html>`;
+}
+
+function shouldExtractFencedHtml(lang, inner) {
+  const s = String(inner || '').trim();
+  if (!s) return false;
+  if (/<!doctype\s+html|<html[\s>]/i.test(s)) return true;
+  const isHtmlLang = /^(html?|xml|svg)$/i.test(String(lang || '').trim());
+  const hasBlockTag = /<(?:div|section|article|main|header|footer|aside|table|details|form|svg|canvas|style|script)\b/i.test(s);
+  const hasClosing = /<\/[a-z][a-z0-9-]*\s*>/i.test(s) || /<svg\b[\s\S]*\/>/i.test(s);
+  if (isHtmlLang) return hasBlockTag && hasClosing;
+  return /<(?:style|script)\b/i.test(s) && /<(?:div|section|article|table|details|span|p|button|input|canvas|svg)\b/i.test(s);
+}
+
+function normalizeRawHtmlIndent(text) {
+  const lines = String(text || '').split('\n');
+  let inFence = false;
+  let htmlDepth = 0;
+  const openTagRe = /<(div|section|article|main|header|footer|aside|table|thead|tbody|tfoot|tr|td|th|ul|ol|li|details|summary|style|form|fieldset)\b[^>]*>/gi;
+  const closeTagRe = /<\/(div|section|article|main|header|footer|aside|table|thead|tbody|tfoot|tr|td|th|ul|ol|li|details|summary|style|form|fieldset)\s*>/gi;
+  return lines.map((line) => {
+    const trimmedStart = line.trimStart();
+    if (/^```/.test(trimmedStart)) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence) return line;
+    const out = htmlDepth > 0 ? trimmedStart : line;
+    const opens = (trimmedStart.match(openTagRe) || []).length;
+    const closes = (trimmedStart.match(closeTagRe) || []).length;
+    const selfCloses = (trimmedStart.match(/<(div|section|article|main|header|footer|aside|table|details|style|form|fieldset)\b[^>]*\/>/gi) || []).length;
+    htmlDepth = Math.max(0, htmlDepth + opens - closes - selfCloses);
+    return out;
+  }).join('\n');
 }
 
 function extractEmbeddedHtmlDocs(text) {
@@ -752,8 +843,8 @@ function extractEmbeddedHtmlDocs(text) {
     embeds.push(String(docHtml || '').trim());
     return `\n\nTDEMBEDSLOT${idx}END\n\n`;
   };
-  let out = String(text || '').replace(/```(?:html|htm)?\s*([\s\S]*?)```/gi, (match, inner) => (
-    /<!doctype\s+html|<html[\s>]/i.test(inner) ? makePlaceholder(inner) : match
+  let out = String(text || '').replace(/```([a-zA-Z0-9_-]*)[ \t]*\r?\n?([\s\S]*?)```/g, (match, lang, inner) => (
+    shouldExtractFencedHtml(lang, inner) ? makePlaceholder(inner) : match
   ));
   out = out.replace(/<!doctype\s+html[\s\S]*?(?:<\/html>|$)/gi, (match) => makePlaceholder(match));
   out = out.replace(/<html\b[^>]*>[\s\S]*?(?:<\/html>|$)/gi, (match) => makePlaceholder(match));
@@ -801,13 +892,14 @@ function applyTavernBeautifyForPreview(rawText, fav = null) {
     }
   }
   const extracted = extractEmbeddedHtmlDocs(text);
+  const normalizedText = normalizeRawHtmlIndent(extracted.text);
   let html = '';
   try {
     html = getTH()?.builtin?.renderMarkdown
-      ? getTH().builtin.renderMarkdown(extracted.text)
-      : escapeHtml(extracted.text).replace(/\n/g, '<br>');
+      ? getTH().builtin.renderMarkdown(normalizedText)
+      : escapeHtml(normalizedText).replace(/\n/g, '<br>');
   } catch (e) {
-    html = escapeHtml(extracted.text).replace(/\n/g, '<br>');
+    html = escapeHtml(normalizedText).replace(/\n/g, '<br>');
   }
   return { html, embeds: extracted.embeds, mvuData };
 }
@@ -888,6 +980,7 @@ function buildPreviewSrcdoc(rawText, fav = null, opts = {}) {
 
   return `<!DOCTYPE html><html><head><meta charset='utf-8'><style>
 *{box-sizing:border-box;}
+:root{color-scheme:${isLight ? 'light' : 'dark'};}
 html,body{margin:0;padding:${bodyPad};background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:${fontSize}px;line-height:${lineH};word-break:break-word;overflow-wrap:anywhere;}
 img{max-width:100%;height:auto;}p{margin:0 0 ${isReader ? '12px' : '8px'};}p:last-child{margin-bottom:0;}
 pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.92em;background:rgba(128,128,128,0.16);border-radius:4px;}
@@ -895,12 +988,205 @@ pre{padding:8px 10px;overflow-x:auto;}code{padding:1px 4px;}
 details{border:1px solid rgba(128,128,128,0.32);border-radius:8px;padding:6px 10px;margin:6px 0;}
 summary{cursor:pointer;font-weight:700;}hr{border:none;border-top:1px solid rgba(128,128,128,0.3);margin:8px 0;}
 blockquote{margin:4px 0;padding-left:10px;border-left:3px solid rgba(99,102,241,0.55);opacity:0.9;}
-.td-fav-embed-frame{display:block;width:100%;min-height:360px;border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:8px 0;background:transparent;}
+.td-fav-embed-frame{display:block;width:100%;height:72px;min-height:36px;border:none;border-radius:10px;margin:8px 0;background:transparent;color-scheme:${isLight ? 'light' : 'dark'};transition:height 0.12s ease;}
 .td-fav-merge-seg{border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:0 0 12px;overflow:hidden;}
 .td-fav-merge-seg:last-child{margin-bottom:0;}
 .td-fav-merge-seg-head{padding:5px 10px;font-size:0.86em;font-weight:700;background:rgba(99,102,241,0.14);border-bottom:1px solid rgba(128,128,128,0.22);opacity:0.92;}
 .td-fav-merge-seg-body{padding:10px 11px;}
-</style>${buildFavBridgeScript(highlights, annotations, fontSize)}</head><body class='${isReader ? 'td-is-reader' : ''}'>${safeBody}</body></html>`;
+</style>${buildFavBridgeScript(highlights, annotations, fontSize, false)}</head><body class='${isReader ? 'td-is-reader' : ''}'>${safeBody}</body></html>`;
+}
+
+function makeDefaultBodyRuleName(startTag, endTag) {
+  const s = String(startTag || '').trim();
+  const e = String(endTag || '').trim();
+  if (s && e) return `${s}…${e}`.slice(0, 20);
+  return (s || e || '规则').slice(0, 20);
+}
+
+function getFavBodyExtractConfig() {
+  const cfg = state.store?.extensions?.favBodyExtractTags;
+  if (!cfg || typeof cfg !== 'object') {
+    return { activeId: 'auto', rules: [] };
+  }
+  if (Array.isArray(cfg.rules)) {
+    const rules = cfg.rules
+      .map((r) => {
+        if (!r || typeof r !== 'object') return null;
+        const startTag = String(r.startTag || '').trim();
+        const endTag = String(r.endTag || '').trim();
+        if (!startTag && !endTag) return null;
+        return {
+          id: String(r.id || genId()),
+          name: String(r.name || '').trim() || makeDefaultBodyRuleName(startTag, endTag),
+          startTag,
+          endTag,
+        };
+      })
+      .filter(Boolean);
+    const activeId = (cfg.activeId && cfg.activeId !== 'auto' && rules.some((r) => r.id === cfg.activeId))
+      ? cfg.activeId
+      : 'auto';
+    return { activeId, rules };
+  }
+  const s = String(cfg.startTag || '').trim();
+  const e = String(cfg.endTag || '').trim();
+  if (!s && !e) return { activeId: 'auto', rules: [] };
+  return {
+    activeId: 'auto',
+    rules: [{
+      id: 'legacy-1',
+      name: makeDefaultBodyRuleName(s, e),
+      startTag: s,
+      endTag: e,
+    }],
+  };
+}
+
+function saveFavBodyExtractConfig(cfg) {
+  state.store.extensions = state.store.extensions || {};
+  const rules = Array.isArray(cfg?.rules)
+    ? cfg.rules
+        .map((r) => {
+          const startTag = String(r?.startTag || '').trim();
+          const endTag = String(r?.endTag || '').trim();
+          if (!startTag && !endTag) return null;
+          return {
+            id: String(r?.id || genId()),
+            name: String(r?.name || '').trim() || makeDefaultBodyRuleName(startTag, endTag),
+            startTag,
+            endTag,
+          };
+        })
+        .filter(Boolean)
+    : [];
+  if (rules.length === 0) {
+    delete state.store.extensions.favBodyExtractTags;
+  } else {
+    const activeId = (cfg?.activeId && cfg.activeId !== 'auto' && rules.some((r) => r.id === cfg.activeId))
+      ? cfg.activeId
+      : 'auto';
+    state.store.extensions.favBodyExtractTags = { activeId, rules };
+  }
+  saveStore(state.store);
+}
+
+function extractBodyWithRules(rawText, tagCfg) {
+  const rules = Array.isArray(tagCfg?.rules) ? tagCfg.rules : [];
+  if (rules.length === 0) {
+    return Object.assign(extractBodyByTags(rawText, '', ''), { ruleName: '' });
+  }
+  if (tagCfg.activeId && tagCfg.activeId !== 'auto') {
+    const activeRule = rules.find((r) => r.id === tagCfg.activeId);
+    if (activeRule) {
+      return Object.assign(extractBodyByTags(rawText, activeRule.startTag, activeRule.endTag), { ruleName: activeRule.name });
+    }
+  }
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    const res = extractBodyByTags(rawText, r.startTag, r.endTag);
+    if (res.matched) {
+      return Object.assign(res, { ruleName: r.name });
+    }
+  }
+  return { text: extractCleanBody(rawText) || String(rawText || ''), matched: false, mode: 'fallback', count: 0, ruleName: '' };
+}
+
+function escapeRegExpStr(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractBodyByTags(rawText, startTag, endTag) {
+  const src = String(rawText || '');
+  const s = String(startTag || '').trim();
+  const e = String(endTag || '').trim();
+  if (!src) return { text: '', matched: false, mode: 'empty', count: 0 };
+  if (!s && !e) {
+    return { text: extractCleanBody(src) || src, matched: false, mode: 'auto', count: 0 };
+  }
+
+  let re = null;
+  if (s && !e) {
+    const xmlOpen = s.match(/^<([A-Za-z0-9_\u4e00-\u9fa5-]+)(?:\s[^>]*)?>$/);
+    const bracketOpen = s.match(/^\[([^\[\]]+)\]$/);
+    if (xmlOpen) {
+      const name = escapeRegExpStr(xmlOpen[1]);
+      re = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'gi');
+    } else if (bracketOpen) {
+      const name = escapeRegExpStr(bracketOpen[1].trim());
+      re = new RegExp(`\\[${name}\\]([\\s\\S]*?)\\[\\/${name}\\]`, 'gi');
+    } else if (!/[<>[\]]/.test(s)) {
+      const name = escapeRegExpStr(s);
+      re = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'gi');
+    } else {
+      const esc = escapeRegExpStr(s);
+      re = new RegExp(`${esc}([\\s\\S]*?)${esc}`, 'gi');
+    }
+  } else if (s && e) {
+    const xmlOpen = s.match(/^<([A-Za-z0-9_\u4e00-\u9fa5-]+)>$/);
+    const xmlClose = e.match(/^<\/([A-Za-z0-9_\u4e00-\u9fa5-]+)>$/);
+    if (xmlOpen && xmlClose && xmlOpen[1].toLowerCase() === xmlClose[1].toLowerCase()) {
+      const name = escapeRegExpStr(xmlOpen[1]);
+      re = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'gi');
+    } else {
+      re = new RegExp(`${escapeRegExpStr(s)}([\\s\\S]*?)${escapeRegExpStr(e)}`, 'gi');
+    }
+  } else if (!s && e) {
+    const idx = src.toLowerCase().indexOf(e.toLowerCase());
+    if (idx >= 0) {
+      const hit = src.slice(0, idx).trim();
+      if (hit) return { text: hit, matched: true, mode: 'tag', count: 1 };
+    }
+    return { text: extractCleanBody(src) || src, matched: false, mode: 'fallback', count: 0 };
+  }
+
+  const hits = [];
+  if (re) {
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const piece = String(m[1] || '').trim();
+      if (piece) hits.push(piece);
+    }
+  }
+  if (hits.length > 0) {
+    return { text: hits.join('\n\n'), matched: true, mode: 'tag', count: hits.length };
+  }
+  return { text: extractCleanBody(src) || src, matched: false, mode: 'fallback', count: 0 };
+}
+
+function buildPlainTextPreviewSrcdoc(plainText, fav = null, opts = {}) {
+  const highlights = getNormalizedHighlights(fav);
+  const annotations = getNormalizedAnnotations(fav);
+  const fontSize = getPreviewFontSize();
+  const isReader = !!opts.isReader;
+  const isRaw = !!opts.isRaw;
+  const bodySegments = Array.isArray(opts.segments) && opts.segments.length >= 2 ? opts.segments : null;
+  const theme = state.store?.settings?.theme || 'dark';
+  const isLight = theme === 'light' || theme === 'parchment';
+  const fg = isLight ? '#0f172a' : '#f1f5f9';
+  const bg = theme === 'parchment' ? '#ede0c2' : (theme === 'light' ? '#f8fafc' : '#0b0d14');
+  const bodyPad = isReader ? '18px 18px 110px' : '12px 12px 18px';
+  const lineH = isReader ? '1.85' : (isRaw ? '1.58' : '1.78');
+  const fontFamily = isRaw
+    ? "ui-monospace,Menlo,Consolas,'PingFang SC','Microsoft YaHei',monospace"
+    : "-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
+
+  const bodyHtml = bodySegments
+    ? bodySegments.map((seg, idx) => {
+        const label = [typeof seg.floorId === 'number' ? `#${seg.floorId}` : `#${idx + 1}`, seg.speaker || ''].filter(Boolean).join(' · ');
+        return `<section class='td-fav-merge-seg'><header class='td-fav-merge-seg-head'>${escapeHtml(label)}</header><div class='td-fav-merge-seg-body td-plain-text'>${escapeHtml(seg.text || '')}</div></section>`;
+      }).join('')
+    : `<div class='td-plain-text'>${escapeHtml(plainText || '')}</div>`;
+
+  return `<!DOCTYPE html><html><head><meta charset='utf-8'><style>
+*{box-sizing:border-box;}
+:root{color-scheme:${isLight ? 'light' : 'dark'};}
+html,body{margin:0;padding:${bodyPad};background:${bg};color:${fg};font-family:${fontFamily};font-size:${fontSize}px;line-height:${lineH};word-break:break-word;overflow-wrap:anywhere;}
+.td-plain-text{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;}
+.td-fav-merge-seg{border:1px solid rgba(128,128,128,0.28);border-radius:10px;margin:0 0 12px;overflow:hidden;}
+.td-fav-merge-seg:last-child{margin-bottom:0;}
+.td-fav-merge-seg-head{padding:5px 10px;font-size:0.86em;font-weight:700;background:rgba(99,102,241,0.14);border-bottom:1px solid rgba(128,128,128,0.22);opacity:0.92;}
+.td-fav-merge-seg-body{padding:10px 11px;}
+</style>${buildFavBridgeScript(highlights, annotations, fontSize, false)}</head><body class='${isReader ? 'td-is-reader' : ''}'>${bodyHtml}</body></html>`;
 }
 
 function getAllChatMessagesSafe() {
@@ -1878,6 +2164,107 @@ export const favoritesUiModule = {
       return true;
     }
 
+    if (sp.type === 'favBodyRuleEdit') {
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${sp.ruleId ? '编辑提取规则' : '新增提取规则'}</div>
+            <button type='button' class='td-icon-btn' data-action='fav-bre-close'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:8px;'>
+            <div class='td-field'>
+              <label class='td-label'>规则名称（如预设名，可选）</label>
+              <input class='td-input' id='td-fav-bre-name' type='text' value='${escapeHtml(sp.name || '')}' placeholder='留空将自动按标签生成名称' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>起始标签</label>
+              <input class='td-input' id='td-fav-bre-start' type='text' value='${escapeHtml(sp.startTag || '')}' placeholder='例如：<content>、[正文] 或 正文' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>结束标签（可留空自动闭合）</label>
+              <input class='td-input' id='td-fav-bre-end' type='text' value='${escapeHtml(sp.endTag || '')}' placeholder='留空时自动匹配对应闭合标签' />
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            ${sp.ruleId ? `<button type='button' class='td-btn danger' style='margin-right:auto;' data-action='fav-bre-del'>删除规则</button>` : ''}
+            <button type='button' class='td-btn' data-action='fav-bre-close'>取消</button>
+            <button type='button' class='td-btn primary' data-action='fav-bre-save'>${ICONS.save} 保存规则</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'favBodyRuleManager') {
+      const cfg = getFavBodyExtractConfig();
+      const rules = cfg.rules;
+      const batchMode = !!sp.batchMode;
+      if (!(sp.selectedIds instanceof Set)) sp.selectedIds = new Set();
+      const selSize = sp.selectedIds.size;
+
+      const batchBarHtml = batchMode ? `
+        <div class='td-char-batch-bar'>
+          <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+            <span class='td-mode-tag multi'>已选 ${selSize}</span>
+            <button type='button' class='td-chip sm' data-action='fav-brm-batch-all'>全选 (${rules.length})</button>
+            <button type='button' class='td-chip sm' data-action='fav-brm-batch-none'>清空</button>
+            <button type='button' class='td-btn xs danger' data-action='fav-brm-batch-del' style='margin-left:auto;' ${selSize === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
+          </div>
+        </div>` : '';
+
+      const rowsHtml = rules.length === 0
+        ? "<div class='td-group-empty'>暂无正文提取规则，点击上方「新增规则」添加</div>"
+        : rules.map((r, idx) => {
+            const isActive = cfg.activeId === r.id;
+            const checked = batchMode && sp.selectedIds.has(r.id);
+            return `
+              <div class='td-mgr-row ${isActive || checked ? 'is-active' : ''}' style='padding:7px 9px;gap:5px;'>
+                <div class='td-mgr-row-head is-wrap-head' style='gap:6px;'>
+                  <div class='td-mgr-row-left' style='align-items:center;gap:5px;flex-wrap:wrap;'>
+                    ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='fav-brm-batch-check' data-rule-id='${escapeHtml(r.id)}' ${checked ? 'checked' : ''} />` : ''}
+                    <span class='td-idx-badge'>#${idx + 1}</span>
+                    <span class='td-mgr-row-title is-wrap'>${escapeHtml(r.name)}</span>
+                    ${isActive ? "<span class='td-mode-tag ok'>当前使用</span>" : ''}
+                  </div>
+                </div>
+                <div style='font-size:11.5px;color:var(--td-text-muted);word-break:break-all;'>起始：${escapeHtml(r.startTag || '（空）')} · 结束：${escapeHtml(r.endTag || '（自动闭合）')}</div>
+                ${batchMode ? '' : `
+                  <div class='td-mgr-row-actions'>
+                    <button type='button' class='td-btn xs ${isActive ? 'warn' : 'primary'}' data-action='fav-brm-set-active' data-rule-id='${isActive ? 'auto' : escapeHtml(r.id)}'>${isActive ? '切回自动' : '使用'}</button>
+                    ${idx > 0 ? `<button type='button' class='td-btn xs icon-only' data-action='fav-brm-move' data-rule-id='${escapeHtml(r.id)}' data-dir='-1' title='上移（自动匹配优先级更高）'>↑</button>` : ''}
+                    ${idx < rules.length - 1 ? `<button type='button' class='td-btn xs icon-only' data-action='fav-brm-move' data-rule-id='${escapeHtml(r.id)}' data-dir='1' title='下移（自动匹配优先级更低）'>↓</button>` : ''}
+                    <button type='button' class='td-btn xs' data-action='fav-brm-edit' data-rule-id='${escapeHtml(r.id)}'>编辑</button>
+                    <button type='button' class='td-btn xs danger' data-action='fav-brm-del' data-rule-id='${escapeHtml(r.id)}'>删除</button>
+                  </div>`}
+              </div>`;
+          }).join('');
+
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.sliders} 正文提取规则管理 (${rules.length})</div>
+            <div class='td-modal-head-actions'>
+              ${rules.length > 0 ? `<button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-brm-toggle-batch'>${batchMode ? '退出' : '批量'}</button>` : ''}
+              <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+            </div>
+          </div>
+          <div class='td-modal-body td-picker-body' style='gap:8px;'>
+            <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0;'>
+              <button type='button' class='td-chip sm ${cfg.activeId === 'auto' ? 'active' : ''}' data-action='fav-brm-set-active' data-rule-id='auto' title='按顺序尝试全部规则，命中首个即停'>自动匹配</button>
+              <span style='font-size:11.5px;color:var(--td-text-muted);flex:1;min-width:120px;'>自动模式下按 #1 → #${Math.max(1, rules.length)} 顺序匹配</span>
+              <button type='button' class='td-btn sm primary' data-action='fav-brm-add'>${ICONS.plus} 新增规则</button>
+            </div>
+            ${batchBarHtml}
+            <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
     if (sp.type === 'favExport') {
       const m = state.modal?.type === 'favorites' ? state.modal : null;
       const scope = sp.scope || 'visible';
@@ -2075,7 +2462,7 @@ export const favoritesUiModule = {
       const fav = favStore.items.find((x) => x.id === pc.favId);
       if (!fav) { state.previewCtx = null; return false; }
       const rawMode = pc.viewMode || (fav.kind === 'message' ? 'render' : 'raw');
-      const viewMode = rawMode === 'raw' ? 'raw' : 'render';
+      const viewMode = (rawMode === 'raw' || rawMode === 'body') ? rawMode : 'render';
       const hasExtra = hasExtraBlocks(fav.content);
       const meta = getCurrentChatMeta();
       const canJump = !!(meta.chatId && fav.chatId === meta.chatId && typeof fav.floorId === 'number');
@@ -2092,29 +2479,83 @@ export const favoritesUiModule = {
       const hasNext = navIdx >= 0 && navIdx < navIds.length - 1;
       const isFs = !!pc.isFullscreen;
       const fsMode = pc.fsMode === 'edit' ? 'edit' : 'read';
-
+      const isReader = isFs && fsMode === 'read';
       const fontSize = getPreviewFontSize();
-      const bodyViewHtml = viewMode === 'render'
-        ? `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(buildPreviewSrcdoc(fav.content, fav, { isReader: isFs && fsMode === 'read' }))}" style='min-height:220px;'></iframe>`
-        : `<textarea class='td-textarea td-scroll' data-role='fav-raw-ta' readonly style='flex:1;min-height:220px;font-size:${fontSize}px;${isFs ? 'padding:16px 18px 100px;line-height:1.85;' : ''}'>${escapeHtml(fav.content)}</textarea>`;
-      const hlBarHtml = viewMode === 'render'
-        ? `<div data-role='fav-hl-panel' style='display:flex;flex-direction:column;gap:5px;flex-shrink:0;'>${renderFavHlPanelInnerHtml(fav, pc)}</div>`
-        : '';
-      const fsSelInner = viewMode === 'render' ? renderFavFsSelBarInnerHtml(fav, pc) : '';
+      const tagCfg = getFavBodyExtractConfig();
+      const activeRule = tagCfg.activeId !== 'auto'
+        ? (tagCfg.rules.find((r) => r.id === tagCfg.activeId) || null)
+        : null;
+
+      let bodySrcdoc = '';
+      let bodyExtractHint = '';
+      if (viewMode === 'render') {
+        bodySrcdoc = buildPreviewSrcdoc(fav.content, fav, { isReader });
+      } else if (viewMode === 'body') {
+        const mergedSegs = parseMergedFavSegments(fav);
+        if (mergedSegs && mergedSegs.length >= 2) {
+          let hitSegs = 0;
+          const hitRuleNames = new Set();
+          const extractedSegs = mergedSegs.map((seg) => {
+            const res = extractBodyWithRules(seg.content || '', tagCfg);
+            if (res.matched) {
+              hitSegs++;
+              if (res.ruleName) hitRuleNames.add(res.ruleName);
+            }
+            return { floorId: seg.floorId, speaker: seg.speaker, text: res.text };
+          });
+          bodySrcdoc = buildPlainTextPreviewSrcdoc('', fav, { isReader, isRaw: false, segments: extractedSegs });
+          if (tagCfg.rules.length === 0) {
+            bodyExtractHint = '未设置提取规则，当前自动过滤附加块';
+          } else if (hitSegs > 0) {
+            const nameText = hitRuleNames.size > 0 ? `（${Array.from(hitRuleNames).join('、')}）` : '';
+            bodyExtractHint = `${tagCfg.activeId === 'auto' ? '自动匹配' : '按规则'}命中 ${hitSegs}/${mergedSegs.length} 段${nameText}`;
+          } else {
+            bodyExtractHint = '未匹配到已保存规则，已自动过滤附加块';
+          }
+        } else {
+          const res = extractBodyWithRules(fav.content || '', tagCfg);
+          bodySrcdoc = buildPlainTextPreviewSrcdoc(res.text, fav, { isReader, isRaw: false });
+          bodyExtractHint = res.mode === 'tag'
+            ? `${tagCfg.activeId === 'auto' ? '自动命中' : '已按'}「${res.ruleName}」，提取 ${res.count} 段`
+            : (res.mode === 'fallback' ? '未匹配到已保存规则，已自动过滤附加块' : '未设置提取规则，当前自动过滤附加块');
+        }
+      } else {
+        bodySrcdoc = buildPlainTextPreviewSrcdoc(fav.content || '', fav, { isReader, isRaw: true });
+      }
+
+      const bodyViewHtml = `<iframe class='td-regex-render-frame' sandbox='allow-scripts allow-forms allow-modals' referrerpolicy='no-referrer' srcdoc="${escapeHtml(bodySrcdoc)}" style='min-height:220px;'></iframe>`;
+      const hlBarHtml = `<div data-role='fav-hl-panel' style='display:flex;flex-direction:column;gap:5px;flex-shrink:0;'>${renderFavHlPanelInnerHtml(fav, pc)}</div>`;
+      const fsSelInner = renderFavFsSelBarInnerHtml(fav, pc);
+      const nextFsMode = viewMode === 'render' ? 'body' : (viewMode === 'body' ? 'raw' : 'render');
+      const curFsModeLabel = viewMode === 'render' ? '渲染' : (viewMode === 'body' ? '正文' : '原文');
+      const nextFsModeLabel = nextFsMode === 'render' ? '渲染' : (nextFsMode === 'body' ? '正文' : '原文');
+      const bodyTagBarHtml = viewMode === 'body' ? `
+        <div style='display:flex;flex-direction:column;gap:5px;padding:6px 8px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-shrink:0;'>
+          <div style='display:flex;align-items:center;gap:5px;'>
+            <input class='td-input' id='td-fav-body-quick-start' type='text' placeholder='起始标签（如 <content>）' style='flex:1;min-width:0;height:28px;font-size:12px;border-radius:7px;' />
+            <input class='td-input' id='td-fav-body-quick-end' type='text' placeholder='结束标签（可留空）' style='flex:1;min-width:0;height:28px;font-size:12px;border-radius:7px;' />
+            <button type='button' class='td-btn xs primary' data-action='fav-body-rule-quick-add' style='flex-shrink:0;'>${ICONS.plus} 新增规则</button>
+          </div>
+          <div class='td-fav-hl-bar' style='flex-wrap:wrap;gap:6px;'>
+            <span class='td-mode-tag ${tagCfg.activeId === 'auto' ? 'multi' : 'ok'}'>${tagCfg.activeId === 'auto' ? '自动匹配' : escapeHtml(activeRule?.name || '规则')}</span>
+            <span style='font-size:11.5px;color:var(--td-text-muted);flex:1;min-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(bodyExtractHint)}'>${escapeHtml(bodyExtractHint)}</span>
+            <button type='button' class='td-btn xs' data-action='fav-open-body-rule-mgr' title='管理、新增、排序或批量删除正文提取规则'>${ICONS.list} 管理规则 (${tagCfg.rules.length})</button>
+          </div>
+        </div>` : '';
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = isFs
         ? `
           <div class='td-modal td-modal-tall td-preview-fullscreen'>
             <div class='td-modal-body'>${bodyViewHtml}</div>
-            ${viewMode === 'render' ? `<div class='td-fav-fs-sel-bar ${fsSelInner ? 'is-open' : ''}' data-role='fav-fs-sel-bar'>${fsSelInner}</div>` : ''}
+            <div class='td-fav-fs-sel-bar ${fsSelInner ? 'is-open' : ''}' data-role='fav-fs-sel-bar'>${fsSelInner}</div>
             <div class='td-fs-float-bar'>
               <button type='button' class='td-btn xs' data-action='fav-detail-step' data-dir='-1' ${hasPrev ? '' : 'disabled'} title='上一条'>‹</button>
               <button type='button' class='td-btn xs' data-action='fav-fs-open-list' title='打开收藏列表切换'>${navIdx >= 0 ? `${navIdx + 1}/${navIds.length}` : '1/1'} ▾</button>
               <button type='button' class='td-btn xs' data-action='fav-detail-step' data-dir='1' ${hasNext ? '' : 'disabled'} title='下一条'>›</button>
               <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='-1' title='减小字号'>A-</button>
               <button type='button' class='td-btn xs' data-action='fav-font-step' data-step='1' title='增大字号'>A+</button>
-              <button type='button' class='td-btn xs' data-action='fav-detail-mode' data-mode='${viewMode === 'render' ? 'raw' : 'render'}'>${viewMode === 'render' ? '原文' : '渲染'}</button>
+              <button type='button' class='td-btn xs' data-action='fav-detail-mode' data-mode='${nextFsMode}' title='当前：${curFsModeLabel}，点击切换至${nextFsModeLabel}'>${curFsModeLabel}</button>
               <button type='button' class='td-btn xs ${fsMode === 'edit' ? 'warn' : ''}' data-action='fav-fs-mode-toggle' title='切换阅读/编辑模式'>${fsMode === 'edit' ? '阅读' : '编辑'}</button>
               <button type='button' class='td-btn xs primary' data-action='fav-detail-fullscreen'>${ICONS.minimize} 退出</button>
             </div>
@@ -2140,6 +2581,7 @@ export const favoritesUiModule = {
               <div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;'>
                 <div class='td-pv-seg'>
                   <button type='button' class='td-pv-seg-btn ${viewMode === 'render' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='render'>渲染预览</button>
+                  <button type='button' class='td-pv-seg-btn ${viewMode === 'body' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='body'>正文</button>
                   <button type='button' class='td-pv-seg-btn ${viewMode === 'raw' ? 'active' : ''}' data-action='fav-detail-mode' data-mode='raw'>原文${hasExtra ? '(含附加块)' : ''}</button>
                 </div>
                 <div style='display:flex;align-items:center;gap:5px;'>
@@ -2151,6 +2593,7 @@ export const favoritesUiModule = {
                   ${canJump ? `<button type='button' class='td-btn xs' data-action='fav-jump' data-floor='${fav.floorId}' data-id='${escapeHtml(fav.id)}'>定位 #${fav.floorId}</button>` : ''}
                 </div>
               </div>
+              ${bodyTagBarHtml}
               <div class='td-attr-warn-banner' data-role='fav-embed-err' style='display:none;padding:5px 8px;font-size:11.5px;'></div>
               <div style='flex:1;min-height:200px;display:flex;flex-direction:column;'>${bodyViewHtml}</div>
               ${hlBarHtml}
@@ -2847,6 +3290,201 @@ export const favoritesUiModule = {
       }
     }
 
+    if (state.selectPopup?.type === 'favBodyRuleEdit') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      const backToMgr = () => {
+        state.selectPopup = { type: 'favBodyRuleManager', batchMode: false, selectedIds: new Set() };
+        uiCtx.renderSelectPopup();
+      };
+      if (action === 'fav-bre-close') {
+        backToMgr();
+        return true;
+      }
+      if (action === 'fav-bre-save') {
+        const name = (selectLayerEl?.querySelector('#td-fav-bre-name')?.value || '').trim();
+        const startTag = (selectLayerEl?.querySelector('#td-fav-bre-start')?.value || '').trim();
+        const endTag = (selectLayerEl?.querySelector('#td-fav-bre-end')?.value || '').trim();
+        if (!startTag && !endTag) {
+          notify('warning', '请至少填写起始标签或结束标签');
+          return true;
+        }
+        const cfg = getFavBodyExtractConfig();
+        const ruleName = name || makeDefaultBodyRuleName(startTag, endTag);
+        if (sp.ruleId) {
+          const hit = cfg.rules.find((r) => r.id === sp.ruleId);
+          if (hit) {
+            hit.name = ruleName;
+            hit.startTag = startTag;
+            hit.endTag = endTag;
+          }
+          notify('success', `已更新规则「${ruleName}」`);
+        } else {
+          cfg.rules.push({ id: genId(), name: ruleName, startTag, endTag });
+          notify('success', `已新增规则「${ruleName}」`);
+        }
+        saveFavBodyExtractConfig(cfg);
+        if (state.previewCtx?.type === 'favDetail') {
+          state.previewCtx.selectedText = '';
+          uiCtx.renderPreviewModal();
+        }
+        backToMgr();
+        return true;
+      }
+      if (action === 'fav-bre-del' && sp.ruleId) {
+        const cfg = getFavBodyExtractConfig();
+        const target = cfg.rules.find((r) => r.id === sp.ruleId);
+        if (!target) { backToMgr(); return true; }
+        confirmBySetting('deleteData', {
+          title: '删除提取规则确认',
+          message: `确定要删除正文提取规则「${target.name}」吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            cfg.rules = cfg.rules.filter((r) => r.id !== target.id);
+            if (cfg.activeId === target.id) cfg.activeId = 'auto';
+            saveFavBodyExtractConfig(cfg);
+            if (state.previewCtx?.type === 'favDetail') {
+              state.previewCtx.selectedText = '';
+              uiCtx.renderPreviewModal();
+            }
+            backToMgr();
+            notify('info', `已删除规则「${target.name}」`);
+          },
+        });
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'favBodyRuleManager') {
+      const sp = state.selectPopup;
+      if (action === 'fav-brm-add') {
+        state.selectPopup = { type: 'favBodyRuleEdit', ruleId: '', name: '', startTag: '', endTag: '' };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-edit') {
+        const rid = actionEl.getAttribute('data-rule-id') || '';
+        const rule = getFavBodyExtractConfig().rules.find((r) => r.id === rid);
+        if (!rule) return true;
+        state.selectPopup = {
+          type: 'favBodyRuleEdit',
+          ruleId: rule.id,
+          name: rule.name,
+          startTag: rule.startTag,
+          endTag: rule.endTag,
+        };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-set-active') {
+        const rid = actionEl.getAttribute('data-rule-id') || 'auto';
+        const cfg = getFavBodyExtractConfig();
+        cfg.activeId = rid;
+        saveFavBodyExtractConfig(cfg);
+        if (state.previewCtx?.type === 'favDetail') {
+          state.previewCtx.selectedText = '';
+          uiCtx.renderPreviewModal();
+        }
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-move') {
+        const rid = actionEl.getAttribute('data-rule-id') || '';
+        const dir = Number(actionEl.getAttribute('data-dir')) || 0;
+        const cfg = getFavBodyExtractConfig();
+        const idx = cfg.rules.findIndex((r) => r.id === rid);
+        const targetIdx = idx + dir;
+        if (idx >= 0 && targetIdx >= 0 && targetIdx < cfg.rules.length) {
+          const [moved] = cfg.rules.splice(idx, 1);
+          cfg.rules.splice(targetIdx, 0, moved);
+          saveFavBodyExtractConfig(cfg);
+          if (state.previewCtx?.type === 'favDetail') {
+            state.previewCtx.selectedText = '';
+            uiCtx.renderPreviewModal();
+          }
+          uiCtx.renderSelectPopup();
+        }
+        return true;
+      }
+      if (action === 'fav-brm-del') {
+        const rid = actionEl.getAttribute('data-rule-id') || '';
+        const cfg = getFavBodyExtractConfig();
+        const target = cfg.rules.find((r) => r.id === rid);
+        if (!target) return true;
+        confirmBySetting('deleteData', {
+          title: '删除提取规则确认',
+          message: `确定要删除正文提取规则「${target.name}」吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            cfg.rules = cfg.rules.filter((r) => r.id !== rid);
+            if (cfg.activeId === rid) cfg.activeId = 'auto';
+            saveFavBodyExtractConfig(cfg);
+            if (sp.selectedIds instanceof Set) sp.selectedIds.delete(rid);
+            if (state.previewCtx?.type === 'favDetail') {
+              state.previewCtx.selectedText = '';
+              uiCtx.renderPreviewModal();
+            }
+            uiCtx.renderSelectPopup();
+            notify('info', `已删除规则「${target.name}」`);
+          },
+        });
+        return true;
+      }
+      if (action === 'fav-brm-toggle-batch') {
+        sp.batchMode = !sp.batchMode;
+        sp.selectedIds = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-batch-check') {
+        const rid = actionEl.getAttribute('data-rule-id') || '';
+        if (!rid) return true;
+        if (!(sp.selectedIds instanceof Set)) sp.selectedIds = new Set();
+        if (sp.selectedIds.has(rid)) sp.selectedIds.delete(rid);
+        else sp.selectedIds.add(rid);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-batch-all') {
+        sp.selectedIds = new Set(getFavBodyExtractConfig().rules.map((r) => r.id));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-batch-none') {
+        sp.selectedIds = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-batch-del') {
+        const ids = Array.from(sp.selectedIds instanceof Set ? sp.selectedIds : []);
+        if (ids.length === 0) return true;
+        confirmBySetting('deleteData', {
+          title: `批量删除提取规则 (${ids.length} 条)`,
+          message: `确定要删除选中的 ${ids.length} 条正文提取规则吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const delSet = new Set(ids);
+            const cfg = getFavBodyExtractConfig();
+            cfg.rules = cfg.rules.filter((r) => !delSet.has(r.id));
+            if (delSet.has(cfg.activeId)) cfg.activeId = 'auto';
+            saveFavBodyExtractConfig(cfg);
+            sp.selectedIds = new Set();
+            sp.batchMode = false;
+            if (state.previewCtx?.type === 'favDetail') {
+              state.previewCtx.selectedText = '';
+              uiCtx.renderPreviewModal();
+            }
+            uiCtx.renderSelectPopup();
+            notify('info', `已批量删除 ${ids.length} 条提取规则`);
+          },
+        });
+        return true;
+      }
+    }
+
     if (state.selectPopup?.type === 'favMoveFolder' && action === 'fav-move-pick') {
       const fav = favStore.items.find((x) => x.id === state.selectPopup.favId);
       const nextFid = actionEl.getAttribute('data-folder-id') || '';
@@ -3171,6 +3809,33 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
       if (action === 'fav-detail-mode') { pc.viewMode = actionEl.getAttribute('data-mode') || 'raw'; pc.selectedText = ''; uiCtx.renderPreviewModal(); return true; }
+      if (action === 'fav-body-rule-quick-add') {
+        const startTag = (previewLayerEl?.querySelector('#td-fav-body-quick-start')?.value || '').trim();
+        const endTag = (previewLayerEl?.querySelector('#td-fav-body-quick-end')?.value || '').trim();
+        if (!startTag && !endTag) {
+          notify('warning', '请至少填写起始标签或结束标签');
+          previewLayerEl?.querySelector('#td-fav-body-quick-start')?.focus();
+          return true;
+        }
+        const cfg = getFavBodyExtractConfig();
+        const ruleName = makeDefaultBodyRuleName(startTag, endTag);
+        const newRule = { id: genId(), name: ruleName, startTag, endTag };
+        cfg.rules.push(newRule);
+        saveFavBodyExtractConfig(cfg);
+        pc.selectedText = '';
+        uiCtx.renderPreviewModal();
+        notify('success', `已新增规则「${ruleName}」`);
+        return true;
+      }
+      if (action === 'fav-open-body-rule-mgr') {
+        state.selectPopup = {
+          type: 'favBodyRuleManager',
+          batchMode: false,
+          selectedIds: new Set(),
+        };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
       if (action === 'fav-add-highlight') {
         const pushHighlight = (rawPhrase) => {
           const phrase = String(rawPhrase || '').trim();

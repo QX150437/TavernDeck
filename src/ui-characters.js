@@ -2150,16 +2150,16 @@ export const charactersUiModule = {
       const file = target.files?.[0];
       target.value = '';
       if (!file) return true;
-      importCharacterFile(file)
-        .then(() => syncNativeWorldInfoUi(''))
-        .then(syncAllCharsAndCatalogs)
-        .then(() => {
-          state.selectPopup = null;
-          uiCtx.renderSelectPopup();
-          uiCtx.renderModal();
-          notify('success', `已导入角色卡「${file.name}」`);
-        })
-        .catch((err) => { logError('导入角色卡失败', err); notify('error', err.message || String(err)); });
+      const importBtn = uiCtx.getSelectLayer()?.querySelector("[data-action='char-trigger-import']");
+      withBtnLoading(importBtn, async () => {
+        await importCharacterFile(file);
+        await syncNativeWorldInfoUi('');
+        await syncAllCharsAndCatalogs();
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        notify('success', `已导入角色卡「${file.name}」`);
+      }, '导入中...').catch((err) => { logError('导入角色卡失败', err); notify('error', err.message || String(err)); });
       return true;
     }
     if (target.id === 'td-cd-avatar-input' && state.previewCtx?.type === 'charDetail') {
