@@ -26,6 +26,7 @@ import {
   getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport,
   getHostLogs, clearHostLogs, formatHostLogsReport, formatSingleHostLogReport, setHostLogCaptureEnabled,
 } from './dev-tools.js';
+import { resetAllApiSecrets } from './api-manager.js';
 import { ICONS, uiCtx, formatByteSize, openConfirm, confirmBySetting, withBtnLoading } from './ui-common.js';
 
 const LOG_REMIND_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -397,6 +398,13 @@ export const toolsUiModule = {
                     <div class='td-storage-sub'>${escapeHtml(bk.notesMeta?.fileName || 'taverndeck_notes.json')}${bk.notesMeta?.bytes ? ` · ${formatByteSize(bk.notesMeta.bytes)}` : ''}</div>
                   </div>
                   ${bk.notesMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-notes'>清空</button>` : ''}
+                </div>
+                <div class='td-storage-row'>
+                  <div class='td-storage-info'>
+                    <div class='td-storage-title'>插件 API 密钥 (${bk.apiSecretsMeta ? (bk.apiSecretsMeta.encrypted ? '已加密' : '未加密') : '暂无'})</div>
+                    <div class='td-storage-sub'>${escapeHtml(bk.apiSecretsMeta?.fileName || 'taverndeck_api_secrets.json')}${bk.apiSecretsMeta?.bytes ? ` · ${formatByteSize(bk.apiSecretsMeta.bytes)}` : ''}</div>
+                  </div>
+                  ${bk.apiSecretsMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-api-secrets'>清空</button>` : ''}
                 </div>
               </div>
               </div>
@@ -1623,6 +1631,22 @@ export const toolsUiModule = {
             uiCtx.renderModal();
             notify('info', `已清空 ${cnt} 条聊天笔记`);
           }).catch((err) => { logError('清空聊天笔记失败', err); notify('error', err.message || String(err)); });
+        },
+      });
+      return true;
+    }
+    if (action === 'storage-clear-api-secrets') {
+      confirmBySetting('clearAndTrash', {
+        title: '清空插件 API 密钥确认',
+        message: '确定要删除酒馆后端保存的 taverndeck_api_secrets.json 密钥文件，并同时清空当前会话密钥与主密码锁定吗？此操作不可撤销（API 名称与 URL 会保留）。',
+        confirmText: '确认清空',
+        confirmClass: 'danger',
+        onConfirm: () => {
+          resetAllApiSecrets().then(() => {
+            uiCtx.renderModal();
+            if (state.previewCtx) uiCtx.renderPreviewModal();
+            notify('info', '已清空插件 API 密钥文件与主密码');
+          }).catch((err) => { logError('清空插件 API 密钥失败', err); notify('error', err.message || String(err)); });
         },
       });
       return true;

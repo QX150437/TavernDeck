@@ -257,7 +257,7 @@ export function clearAllMergeDrafts() {
 
 export const DEFAULT_TOOLS_LAYOUT = {
   common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
-  tools: ['snapshots', 'presetMerge', 'wbMerge'],
+  tools: ['snapshots', 'presetMerge', 'wbMerge', 'apiManager'],
   system: ['storageManager', 'logs'],
 };
 
@@ -471,7 +471,7 @@ export function loadStore() {
     );
     const oldAi = (raw.settings && raw.settings.aiEditConfig) || {};
     settings.aiEditConfig = {
-      proxyPreset: '',
+      proxyPreset: (typeof oldAi.proxyPreset === 'string' && oldAi.proxyPreset.startsWith('custom:')) ? oldAi.proxyPreset : '',
       jailbreakPreset: typeof oldAi.jailbreakPreset === 'string' ? oldAi.jailbreakPreset : '',
       model: typeof oldAi.model === 'string' ? oldAi.model : '',
     };
@@ -1160,14 +1160,17 @@ export function getStorageDiagnostics(devLogCount = 0) {
 
   const favMeta = extObj.favoritesMeta && typeof extObj.favoritesMeta === 'object' ? extObj.favoritesMeta : null;
   const noteMeta = extObj.notesMeta && typeof extObj.notesMeta === 'object' ? extObj.notesMeta : null;
+  const apiSecretsMeta = extObj.apiSecretsMeta && typeof extObj.apiSecretsMeta === 'object' ? extObj.apiSecretsMeta : null;
   const favoritesBytes = Number(favMeta?.bytes) || 0;
   const notesBytes = Number(noteMeta?.bytes) || 0;
+  const apiSecretsBytes = Number(apiSecretsMeta?.bytes) || 0;
 
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
     'quickTemplates', 'ignoredPresetVars', 'backendLogDays',
     'backendHostLogDays', 'backendLogRemindAckAt',
     'favoritesMeta', 'notesMeta',
+    'customApis', 'apiSecretsMeta', 'apiSecurity',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(
@@ -1324,7 +1327,13 @@ export function getStorageDiagnostics(devLogCount = 0) {
         bytes: notesBytes,
         updatedAt: Number(noteMeta.updatedAt) || 0,
       } : null,
-      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes,
+      apiSecretsMeta: apiSecretsMeta ? {
+        fileName: normalizeBackendFileName(apiSecretsMeta.fileName) || 'taverndeck_api_secrets.json',
+        encrypted: !!apiSecretsMeta.encrypted,
+        bytes: apiSecretsBytes,
+        updatedAt: Number(apiSecretsMeta.updatedAt) || 0,
+      } : null,
+      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes,
       items: backendItems,
       logItems: Object.values(backendLogMetaMap)
         .filter((it) => it && it.date)
@@ -1388,7 +1397,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
       orphanCount: orphanPayloadIds.length,
       missingPayloadCount: missingPayloadSnaps.length,
     },
-    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + tdLocalStorageBytes,
+    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes + tdLocalStorageBytes,
   };
 }
 

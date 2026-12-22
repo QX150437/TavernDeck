@@ -11,6 +11,7 @@ let hostLogCaptureEnabled = true;
 let currentUiContext = '主面板';
 let persistLogHandler = null;
 let persistHostLogHandler = null;
+let secretRedactor = null;
 
 const OWN_BASE_URL = (() => {
   try {
@@ -30,7 +31,7 @@ const OWN_FILES = [
   'ui-settings.js', 'ui-tools.js', 'ui-help.js', 'ui-snippets.js', 'ui-editor-search.js',
   'edit-draft.js', 'ui-personas.js', 'ui-ai-ref.js', 'ui-regex-test.js',
   'storage-backend.js', 'storage-diag.js', 'ui-favorites.js', 'ui-notes.js',
-  'character-manager.js', 'ui-characters.js',
+  'character-manager.js', 'ui-characters.js', 'api-manager.js', 'ui-api-manager.js',
 ];
 
 function isOwnSource(text) {
@@ -116,6 +117,16 @@ export function setHostLogCaptureEnabled(enabled) {
   hostLogCaptureEnabled = enabled !== false;
 }
 
+export function setDevSecretRedactor(fn) {
+  secretRedactor = typeof fn === 'function' ? fn : null;
+}
+
+function applySecretRedaction(txt) {
+  const s = String(txt ?? '');
+  if (!s || !secretRedactor) return s;
+  try { return secretRedactor(s); } catch (e) { return s; }
+}
+
 function extractHostSourceLabel(text, stackOrFile = '') {
   const sf = String(stackOrFile || '');
   const extMatch = sf.match(/extensions\/(?:third-party\/)?([^/?#:\s]+)/i);
@@ -135,8 +146,8 @@ export function pushHostLog(level, message, extra = {}) {
     ts: now.getTime(),
     level: level || 'INFO',
     source: extra.source || extractHostSourceLabel(message, extra.stack || ''),
-    message: String(message || '').slice(0, 1200),
-    stack: extra.stack ? String(extra.stack).slice(0, 800) : '',
+    message: applySecretRedaction(String(message || '')).slice(0, 1200),
+    stack: extra.stack ? applySecretRedaction(String(extra.stack)).slice(0, 800) : '',
   };
   if ((entry.level === 'WARN' || entry.level === 'ERR') && persistHostLogHandler && !extra.skipPersist) {
     try { persistHostLogHandler(Object.assign({}, entry)); } catch (e) {}
@@ -199,7 +210,7 @@ export function pushDevLog(level, message, extra = {}) {
     time,
     ts,
     level: lv,
-    message: stripAppPrefix(message),
+    message: applySecretRedaction(stripAppPrefix(message)),
     uiContext: '',
     step: '',
     trail: '',
@@ -213,7 +224,7 @@ export function pushDevLog(level, message, extra = {}) {
     entry.trail = extra.trail || opStepBuffer.slice(0, 5)
       .map((s) => `[${s.time}] ${s.ui ? `${s.ui} -> ` : ''}${s.step}${s.detail ? ` (${s.detail})` : ''}`)
       .join('\n');
-    entry.stack = extra.stack || '';
+    entry.stack = extra.stack ? applySecretRedaction(extra.stack) : '';
     if (persistLogHandler && !extra.skipPersist) {
       try { persistLogHandler(Object.assign({}, entry)); } catch (e) {}
     }

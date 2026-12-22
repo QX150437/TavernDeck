@@ -4,6 +4,7 @@ import {
 import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { runAiPersonaEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
+import { redactSecrets } from './api-manager.js';
 import {
   ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, editHistory,
   readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
@@ -1132,8 +1133,8 @@ export const personasUiModule = {
             const d = new Date();
             const pad = (n) => (n < 10 ? `0${n}` : String(n));
             ai.lastError = {
-              message: err?.message || String(err),
-              rawReply: typeof err?.rawReply === 'string' ? err.rawReply : '',
+              message: redactSecrets(err?.message || String(err)),
+              rawReply: typeof err?.rawReply === 'string' ? redactSecrets(err.rawReply) : '',
               time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
             };
             if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();

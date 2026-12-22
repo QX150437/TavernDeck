@@ -1,5 +1,6 @@
 import { callTH, hasTH, getST, logWarn, formatKeysInput } from './utils.js';
 import { recordOpStep } from './dev-tools.js';
+import { CUSTOM_API_PREFIX, fetchCustomApiModels, sendCustomApiRequest } from './api-manager.js';
 
 const SOURCE_SELECT_IDS = {
   openai: 'model_openai_select',
@@ -21,7 +22,7 @@ const SOURCE_SELECT_IDS = {
 export function normalizeApiTargetValue(raw) {
   const s = String(raw || '').trim();
   if (!s || s.toLowerCase() === 'none' || s === 'proxy:None' || s === 'proxy:none') return '';
-  if (s.startsWith('profile:') || s.startsWith('proxy:')) return s;
+  if (s.startsWith(CUSTOM_API_PREFIX) || s.startsWith('profile:') || s.startsWith('proxy:')) return s;
   return `proxy:${s}`;
 }
 
@@ -124,6 +125,10 @@ export async function fetchModelsForApiTarget(apiValue) {
   const st = getST();
   const normalized = normalizeApiTargetValue(apiValue);
   recordOpStep('拉取 AI 模型列表', normalized || '跟随当前连接');
+  if (normalized.startsWith(CUSTOM_API_PREFIX)) {
+    const models = await fetchCustomApiModels(normalized.slice(CUSTOM_API_PREFIX.length));
+    return { models, fetchedRemote: true };
+  }
   const { profiles, proxies } = getAvailableApiTargets();
   const models = [];
   const addModels = (list) => {
@@ -172,27 +177,31 @@ export async function fetchModelsForApiTarget(apiValue) {
     const activePx = !cc?.reverse_proxy && cc?.proxy_preset && cc.proxy_preset.toLowerCase() !== 'none'
       ? proxies.find((p) => p.name === cc.proxy_preset)
       : null;
-    if (cc?.reverse_proxy && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', { apiurl: cc.reverse_proxy, key: cc.proxy_password || '' }));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    } else if (activePx?.url && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', { apiurl: activePx.url, key: activePx.password || '' }));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    } else if (src === 'custom' && cc?.custom_url && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', { apiurl: cc.custom_url, key: '' }));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    }
     try {
       const curM = st?.getChatCompletionModel?.();
       if (curM) addModels([curM]);
     } catch (e) {}
     addModels(collectDomModels(src));
+
+    const remoteTarget = cc?.reverse_proxy
+      ? { apiurl: cc.reverse_proxy, key: String(cc.proxy_password || '').trim() }
+      : (activePx?.url
+        ? { apiurl: activePx.url, key: String(activePx.password || '').trim() }
+        : (src === 'custom' && cc?.custom_url
+          ? { apiurl: cc.custom_url, key: '' }
+          : null));
+
+    if (remoteTarget?.apiurl && remoteTarget.key && hasTH('getModelList')) {
+      try {
+        addModels(await callTH('getModelList', remoteTarget));
+        fetchedRemote = true;
+      } catch (e) { lastErr = e; }
+    } else if (remoteTarget?.apiurl && models.length === 0 && hasTH('getModelList')) {
+      try {
+        addModels(await callTH('getModelList', remoteTarget));
+        fetchedRemote = true;
+      } catch (e) { lastErr = e; }
+    }
   }
 
   if (models.length === 0 && lastErr) throw lastErr;
@@ -254,6 +263,26 @@ async function runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, api
   if (signal?.aborted) throw createAiAbortError();
   const apiVal = normalizeApiTargetValue(apiCfg?.proxyPreset);
   const overrideModel = String(apiCfg?.model || '').trim();
+
+  if (apiVal.startsWith(CUSTOM_API_PREFIX)) {
+    const st = getST();
+    const messages = [
+      ...(jbPrompts || []),
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ];
+    const maxTokens = Number(st?.chatCompletionSettings?.openai_max_tokens) || 8192;
+    return await raceWithAbortSignal(
+      sendCustomApiRequest({
+        apiId: apiVal.slice(CUSTOM_API_PREFIX.length),
+        messages,
+        modelOverride: overrideModel,
+        maxTokens,
+        signal,
+      }),
+      signal,
+    );
+  }
 
   if (apiVal.startsWith('profile:')) {
     const profileId = apiVal.slice(8);
