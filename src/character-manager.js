@@ -589,6 +589,49 @@ export async function batchBindWorldbook(items, bookName) {
   return ok;
 }
 
+async function validateCharacterImportResult(res, fallbackMsg = '') {
+  if (res === false) {
+    const err = new Error(fallbackMsg || '角色卡导入失败');
+    err._serverRejected = true;
+    throw err;
+  }
+  if (!res || typeof res !== 'object') return res || true;
+
+  if ('ok' in res) {
+    const rawText = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
+    let parsed = null;
+    if (rawText) {
+      try { parsed = JSON.parse(rawText); } catch (e) {}
+    }
+    if (!res.ok) {
+      const detail = parsed?.error ? `error: ${parsed.error}` : (rawText || `HTTP ${res.status}`);
+      const err = new Error(`导入角色卡失败：${detail}`);
+      err._serverRejected = true;
+      throw err;
+    }
+    if (parsed && parsed.error) {
+      const reason = parsed.error === true ? '角色卡文件无效或缺少有效元数据' : String(parsed.error);
+      const err = new Error(`服务端返回错误（${reason}）`);
+      err._serverRejected = true;
+      throw err;
+    }
+    if (parsed && typeof parsed === 'object' && 'file_name' in parsed && !parsed.file_name) {
+      const err = new Error('服务端未返回有效角色卡文件名，导入失败');
+      err._serverRejected = true;
+      throw err;
+    }
+    return parsed || true;
+  }
+
+  if (res.error) {
+    const reason = res.error === true ? '角色卡文件无效或缺少有效元数据' : String(res.error);
+    const err = new Error(`服务端返回错误（${reason}）`);
+    err._serverRejected = true;
+    throw err;
+  }
+  return res;
+}
+
 export async function importCharacterFile(file) {
   if (!file) throw new Error('未选择文件');
   const rawName = String(file.name || 'character.png');
@@ -612,17 +655,12 @@ export async function importCharacterFile(file) {
       headers,
       body: formData,
     });
-    if (res.ok) return true;
-    const errText = await res.text().catch(() => '');
-    throw new Error(errText || `HTTP ${res.status}`);
+    return await validateCharacterImportResult(res);
   } catch (apiErr) {
+    if (apiErr?._serverRejected) throw apiErr;
     if (hasTH('importRawCharacter')) {
       const res = await callTH('importRawCharacter', baseName, file);
-      if (res && typeof res === 'object' && 'ok' in res && !res.ok) {
-        const txt = await res.text?.().catch(() => '');
-        throw new Error(txt || apiErr.message || `导入失败 (HTTP ${res.status})`);
-      }
-      return true;
+      return await validateCharacterImportResult(res, apiErr.message || '导入失败');
     }
     throw apiErr;
   }

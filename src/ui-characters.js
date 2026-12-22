@@ -362,6 +362,8 @@ function renderCharacterListModal(m, modalLayerEl) {
       </div>
     </div>`;
   uiCtx.syncOverlayBounds();
+  const pendingTop = Number(m._pendingScrollTop) || 0;
+  m._pendingScrollTop = 0;
   const restoreBars = () => {
     Object.keys(savedScrolls).forEach((key) => {
       const left = savedScrolls[key];
@@ -370,6 +372,10 @@ function renderCharacterListModal(m, modalLayerEl) {
         if (el) el.scrollLeft = left;
       }
     });
+    if (pendingTop > 0) {
+      const listEl = modalLayerEl.querySelector('.td-picker-list');
+      if (listEl) listEl.scrollTop = pendingTop;
+    }
   };
   restoreBars();
   requestAnimationFrame(restoreBars);
@@ -1069,6 +1075,9 @@ export const charactersUiModule = {
       const bookName = String(actionEl.getAttribute('data-book') || '').trim();
       const fromDetail = actionEl.getAttribute('data-from-detail') === '1';
       if (!bookName) return true;
+      const modalLayerEl = uiCtx.getModalLayer();
+      const returnModal = state.modal?.type === 'characterManager' ? state.modal : null;
+      const returnModalScrollTop = returnModal ? (modalLayerEl?.querySelector('.td-picker-list')?.scrollTop || 0) : 0;
       const doOpenWb = () => withBtnLoading(actionEl, async () => {
         let allBooks = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
         if (!allBooks.includes(bookName)) {
@@ -1078,6 +1087,13 @@ export const charactersUiModule = {
         if (!allBooks.includes(bookName)) {
           notify('warning', `未找到世界书「${bookName}」，请确认该世界书已导入`);
           return;
+        }
+        if (fromDetail && state.previewCtx?.type === 'charDetail') {
+          syncDetailDraftFromDom(state.previewCtx, previewLayerEl);
+        }
+        const returnPreviewCtx = (fromDetail && state.previewCtx?.type === 'charDetail') ? state.previewCtx : null;
+        if (returnModal) {
+          returnModal._pendingScrollTop = returnModalScrollTop;
         }
         const entries = await callTH('getWorldbook', bookName);
         const clonedEntries = (entries || []).map(cloneWorldbookEntry);
@@ -1095,6 +1111,9 @@ export const charactersUiModule = {
           batchMode: false,
           selectedIdx: new Set(),
           prevManagerState: { filter: 'all', query: '' },
+          returnModal,
+          returnPreviewCtx,
+          returnLabel: returnPreviewCtx ? '返回角色卡编辑' : (returnModal ? '返回角色卡管理' : ''),
         };
         uiCtx.renderPreviewModal();
         uiCtx.renderModal();
@@ -1105,7 +1124,7 @@ export const charactersUiModule = {
       if (fromDetail) {
         confirmBySetting('discardDraft', {
           title: '跳转世界书管理',
-          message: `确定要跳转到世界书「${bookName}」吗？当前未保存的角色卡编辑将会关闭。`,
+          message: `确定要跳转到世界书「${bookName}」吗？当前编辑草稿会暂存，点击右上角「返回」可回到此编辑界面。`,
           confirmText: '跳转',
           confirmClass: 'primary',
           onConfirm: doOpenWb,

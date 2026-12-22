@@ -358,7 +358,7 @@ export const worldbooksUiModule = {
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'>
             <div class='td-modal-title' title='${escapeHtml(wbDetailTitle)}'>${escapeHtml(wbDetailTitle)}</div>
-            <div class='td-modal-head-actions'><button class='td-btn sm' data-action='wbd-open-snapshots'>${ICONS.camera} 快照</button><button class='td-btn sm' data-action='wbd-back-list'>返回</button><button class='td-icon-btn' data-action='open-help' data-help-key='worldbookDetail' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div>
+            <div class='td-modal-head-actions'><button class='td-btn sm' data-action='wbd-open-snapshots'>${ICONS.camera} 快照</button><button class='td-btn sm' data-action='wbd-back-list'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button><button class='td-icon-btn' data-action='open-help' data-help-key='worldbookDetail' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div>
           </div>
           <div class='td-modal-body td-picker-body'>
             <div class='td-compact-bar'>
@@ -383,7 +383,7 @@ export const worldbooksUiModule = {
             </div>
             <div class='td-picker-list td-scroll'>${rows || "<div class='td-group-empty'>暂无匹配的世界书条目</div>"}</div>
           </div>
-          <div class='td-modal-foot'><span data-role='wbd-dirty-label' style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>${isDirty ? '有未保存修改' : '已同步'}</span><button class='td-btn' data-action='wbd-back-list'>返回</button><button class='td-btn primary' data-action='wbd-save-book'>${ICONS.save} 保存世界书</button></div>
+          <div class='td-modal-foot'><span data-role='wbd-dirty-label' style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>${isDirty ? '有未保存修改' : '已同步'}</span><button class='td-btn' data-action='wbd-back-list'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button><button class='td-btn primary' data-action='wbd-save-book'>${ICONS.save} 保存世界书</button></div>
         </div>`;
       uiCtx.syncOverlayBounds();
       return true;
@@ -745,7 +745,18 @@ export const worldbooksUiModule = {
     }
     if (action === 'wbd-back-list' && state.modal?.type === 'worldbookDetail') {
       const prev = state.modal.prevManagerState;
+      const returnModal = state.modal.returnModal;
+      const returnPreviewCtx = state.modal.returnPreviewCtx;
       confirmDiscardDirtyModal(() => {
+        if (returnModal) {
+          state.modal = returnModal;
+          if (returnPreviewCtx) {
+            state.previewCtx = returnPreviewCtx;
+            uiCtx.renderPreviewModal();
+          }
+          uiCtx.renderModal();
+          return;
+        }
         state.modal = {
           type: 'worldbookManager',
           filter: prev?.filter || 'all',
