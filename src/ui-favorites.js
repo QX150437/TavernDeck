@@ -2530,10 +2530,17 @@ export const favoritesUiModule = {
       const curFsModeLabel = viewMode === 'render' ? '渲染' : (viewMode === 'body' ? '正文' : '原文');
       const nextFsModeLabel = nextFsMode === 'render' ? '渲染' : (nextFsMode === 'body' ? '正文' : '原文');
       const bodyTagBarHtml = viewMode === 'body' ? `
-        <div class='td-fav-hl-bar' style='padding:5px 8px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-wrap:wrap;gap:6px;'>
-          <span class='td-mode-tag ${tagCfg.activeId === 'auto' ? 'multi' : 'ok'}'>${tagCfg.activeId === 'auto' ? '自动匹配' : escapeHtml(activeRule?.name || '规则')}</span>
-          <span style='font-size:11.5px;color:var(--td-text-muted);flex:1;min-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(bodyExtractHint)}'>${escapeHtml(bodyExtractHint)}</span>
-          <button type='button' class='td-btn xs' data-action='fav-open-body-rule-mgr' title='管理、新增、排序或批量删除正文提取规则'>${ICONS.list} 管理规则 (${tagCfg.rules.length})</button>
+        <div style='display:flex;flex-direction:column;gap:5px;padding:6px 8px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-shrink:0;'>
+          <div style='display:flex;align-items:center;gap:5px;'>
+            <input class='td-input' id='td-fav-body-quick-start' type='text' placeholder='起始标签（如 <content>）' style='flex:1;min-width:0;height:28px;font-size:12px;border-radius:7px;' />
+            <input class='td-input' id='td-fav-body-quick-end' type='text' placeholder='结束标签（可留空）' style='flex:1;min-width:0;height:28px;font-size:12px;border-radius:7px;' />
+            <button type='button' class='td-btn xs primary' data-action='fav-body-rule-quick-add' style='flex-shrink:0;'>${ICONS.plus} 新增规则</button>
+          </div>
+          <div class='td-fav-hl-bar' style='flex-wrap:wrap;gap:6px;'>
+            <span class='td-mode-tag ${tagCfg.activeId === 'auto' ? 'multi' : 'ok'}'>${tagCfg.activeId === 'auto' ? '自动匹配' : escapeHtml(activeRule?.name || '规则')}</span>
+            <span style='font-size:11.5px;color:var(--td-text-muted);flex:1;min-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(bodyExtractHint)}'>${escapeHtml(bodyExtractHint)}</span>
+            <button type='button' class='td-btn xs' data-action='fav-open-body-rule-mgr' title='管理、新增、排序或批量删除正文提取规则'>${ICONS.list} 管理规则 (${tagCfg.rules.length})</button>
+          </div>
         </div>` : '';
 
       previewLayerEl.classList.add('is-open');
@@ -3802,6 +3809,25 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
       if (action === 'fav-detail-mode') { pc.viewMode = actionEl.getAttribute('data-mode') || 'raw'; pc.selectedText = ''; uiCtx.renderPreviewModal(); return true; }
+      if (action === 'fav-body-rule-quick-add') {
+        const startTag = (previewLayerEl?.querySelector('#td-fav-body-quick-start')?.value || '').trim();
+        const endTag = (previewLayerEl?.querySelector('#td-fav-body-quick-end')?.value || '').trim();
+        if (!startTag && !endTag) {
+          notify('warning', '请至少填写起始标签或结束标签');
+          previewLayerEl?.querySelector('#td-fav-body-quick-start')?.focus();
+          return true;
+        }
+        const cfg = getFavBodyExtractConfig();
+        const ruleName = makeDefaultBodyRuleName(startTag, endTag);
+        const newRule = { id: genId(), name: ruleName, startTag, endTag };
+        cfg.rules.push(newRule);
+        cfg.activeId = newRule.id;
+        saveFavBodyExtractConfig(cfg);
+        pc.selectedText = '';
+        uiCtx.renderPreviewModal();
+        notify('success', `已新增并应用规则「${ruleName}」`);
+        return true;
+      }
       if (action === 'fav-open-body-rule-mgr') {
         state.selectPopup = {
           type: 'favBodyRuleManager',
