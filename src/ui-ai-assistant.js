@@ -8,6 +8,10 @@ import { buildDefaultWorldbookEntry } from './worldbook-manager.js';
 import {
   fetchModelsForApiTarget, runAiPresetEdit, runAiWorldbookEdit, stopAiGenerationRequest,
 } from './ai-preset-edit.js';
+import {
+  CUSTOM_API_PREFIX, getCustomApiList, getCustomApiById,
+  isApiSecretsLocked, ensureApiSecretsLoaded, redactSecrets,
+} from './api-manager.js';
 import { ICONS, uiCtx, openConfirm, confirmBySetting } from './ui-common.js';
 import {
   getAllSavedPresetNames, getAllWorldbookNames, getPresetRefItems, getWorldbookRefItemsSync,
@@ -217,8 +221,8 @@ function presentCompletedAiJob(job) {
 
 function formatAiErrorCopyText(errInfo) {
   if (!errInfo) return '';
-  const parts = [`【报错信息 (${errInfo.time || ''})】\n${errInfo.message || '未知错误'}`];
-  parts.push(`【AI 返回内容】\n${errInfo.rawReply ? errInfo.rawReply : '（AI 未返回任何文本内容）'}`);
+  const parts = [`【报错信息 (${errInfo.time || ''})】\n${redactSecrets(errInfo.message || '未知错误')}`];
+  parts.push(`【AI 返回内容】\n${errInfo.rawReply ? redactSecrets(errInfo.rawReply) : '（AI 未返回任何文本内容）'}`);
   return parts.join('\n\n');
 }
 
@@ -437,16 +441,40 @@ function ensureAiSetupDefaults(ai) {
 function renderSharedAiApiFieldsHtml() {
   const cfg = state.store.settings.aiEditConfig || { proxyPreset: '', jailbreakPreset: '', model: '' };
   const presetList = hasTH('getPresetNames') ? (callTH('getPresetNames') || []).filter((n) => n && n !== 'in_use') : [];
+  const customApis = getCustomApiList();
+  const rawTarget = String(cfg.proxyPreset || '');
+  const selectedApi = rawTarget.startsWith(CUSTOM_API_PREFIX)
+    ? getCustomApiById(rawTarget.slice(CUSTOM_API_PREFIX.length))
+    : null;
+  const isCustom = !!selectedApi;
+  const isLocked = isCustom && selectedApi.keyStorage === 'backend' && isApiSecretsLocked();
+
   let curModel = '';
-  try { curModel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
+  if (isCustom) {
+    curModel = String(selectedApi.model || '').trim();
+  } else {
+    try { curModel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
+  }
 
   const fetched = Array.isArray(state.aiFetchedModels) ? state.aiFetchedModels.slice() : [];
   if (curModel && !fetched.includes(curModel)) fetched.unshift(curModel);
   if (cfg.model && !fetched.includes(cfg.model)) fetched.unshift(cfg.model);
   const fetching = !!state.aiFetchingModels;
 
+  const apiOpts = [
+    `<option value='' ${!isCustom ? 'selected' : ''}>跟随酒馆当前连接</option>`,
+    ...customApis.map((api) => {
+      const val = `${CUSTOM_API_PREFIX}${api.id}`;
+      const suffix = api.keyStorage === 'session' ? ' (临时)' : (isApiSecretsLocked() ? ' [已锁定]' : '');
+      return `<option value='${escapeHtml(val)}' ${val === rawTarget ? 'selected' : ''}>${escapeHtml(api.name + suffix)}</option>`;
+    }),
+  ].join('');
+
+  const defaultModelText = isCustom
+    ? (curModel ? `跟随配置默认 (${curModel})` : '未设置默认模型')
+    : (curModel ? `跟随酒馆 (${curModel})` : '跟随酒馆当前模型');
   const modelOpts = [
-    `<option value=''>${escapeHtml(curModel ? `跟随酒馆 (${curModel})` : '跟随酒馆当前模型')}</option>`,
+    `<option value=''>${escapeHtml(defaultModelText)}</option>`,
     ...fetched.map((m) => `<option value='${escapeHtml(m)}' ${m === cfg.model ? 'selected' : ''}>${escapeHtml(m)}</option>`),
   ].join('');
 
@@ -456,10 +484,15 @@ function renderSharedAiApiFieldsHtml() {
   ].join('');
 
   return `
+    ${isLocked ? `
+      <div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;'>
+        <span>所选插件 API 密钥已锁定，请先解锁后再发送请求。</span>
+        <button type='button' class='td-btn xs primary' data-action='ai-open-api-unlock' style='flex-shrink:0;'>输入密码解锁</button>
+      </div>` : ''}
     <div class='td-form-grid'>
       <div class='td-field'>
         <span class='td-label' style='font-size:11.5px;'>API 连接</span>
-        <div class='td-input' style='height:34px;display:flex;align-items:center;font-size:12.5px;color:var(--td-text-muted);'>跟随酒馆当前连接</div>
+        <select class='td-select' id='td-ai-api-select' style='width:100%;min-width:0;height:34px;font-size:12.5px;'>${apiOpts}</select>
       </div>
       <div class='td-field'>
         <span class='td-label' style='font-size:11.5px;'>模型名</span>
@@ -477,7 +510,13 @@ function renderSharedAiApiFieldsHtml() {
 
 export function saveSharedAiApiFieldsFromPreview(previewLayerEl) {
   const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
-  cfg.proxyPreset = '';
+  const apiEl = previewLayerEl?.querySelector('#td-ai-api-select');
+  if (apiEl) {
+    const v = String(apiEl.value || '');
+    cfg.proxyPreset = v.startsWith(CUSTOM_API_PREFIX) ? v : '';
+  } else if (cfg.proxyPreset && !String(cfg.proxyPreset).startsWith(CUSTOM_API_PREFIX)) {
+    cfg.proxyPreset = '';
+  }
   const modelEl = previewLayerEl?.querySelector('#td-ai-model-select');
   if (modelEl) cfg.model = modelEl.value;
   const jbEl = previewLayerEl?.querySelector('#td-ai-jailbreak-preset');
@@ -521,13 +560,21 @@ export function syncAiPreviewDraftInputs(previewLayerEl) {
 
 function getSharedAiSummaryText() {
   const cfg = state.store.settings.aiEditConfig || { proxyPreset: '', jailbreakPreset: '', model: '' };
+  const rawTarget = String(cfg.proxyPreset || '');
+  const customApi = rawTarget.startsWith(CUSTOM_API_PREFIX)
+    ? getCustomApiById(rawTarget.slice(CUSTOM_API_PREFIX.length))
+    : null;
   let modelLabel = String(cfg.model || '').trim();
   if (!modelLabel) {
-    try { modelLabel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
+    if (customApi) modelLabel = String(customApi.model || '').trim();
+    else { try { modelLabel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {} }
   }
-  if (!modelLabel) modelLabel = '当前模型';
+  if (!modelLabel) modelLabel = customApi ? '未设模型' : '当前模型';
+  const sourceLabel = customApi
+    ? `${customApi.name}${customApi.keyStorage === 'backend' && isApiSecretsLocked() ? ' [已锁定]' : ''}`
+    : '跟随酒馆';
   const jbName = String(cfg.jailbreakPreset || '').trim();
-  return jbName ? `跟随酒馆 · ${modelLabel} · ${jbName}` : `跟随酒馆 · ${modelLabel}`;
+  return jbName ? `${sourceLabel} · ${modelLabel} · ${jbName}` : `${sourceLabel} · ${modelLabel}`;
 }
 
 export function renderCollapsibleAiApiBoxHtml(ai) {
@@ -1150,20 +1197,32 @@ export const aiAssistantUiModule = {
       return true;
     }
 
+    if (action === 'ai-open-api-unlock' && state.previewCtx) {
+      saveSharedAiApiFieldsFromPreview(previewLayerEl);
+      syncAiPreviewDraftInputs(previewLayerEl);
+      state.selectPopup = { type: 'apiUnlock', errorMsg: '' };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
     if (action === 'ai-toggle-api-box' && state.previewCtx) {
       saveSharedAiApiFieldsFromPreview(previewLayerEl);
       syncAiPreviewDraftInputs(previewLayerEl);
       state.previewCtx.apiExpanded = !state.previewCtx.apiExpanded;
       uiCtx.renderPreviewModal();
+      if (state.previewCtx.apiExpanded) {
+        ensureApiSecretsLoaded(false).then(() => {
+          if (state.panelOpen && state.previewCtx?.apiExpanded) uiCtx.renderPreviewModal();
+        });
+      }
       return true;
     }
     if (action === 'ai-fetch-models' && state.previewCtx) {
-      saveSharedAiApiFieldsFromPreview(previewLayerEl);
+      const cfg = saveSharedAiApiFieldsFromPreview(previewLayerEl);
       syncAiPreviewDraftInputs(previewLayerEl);
       if (state.aiFetchingModels) return true;
       state.aiFetchingModels = true;
       uiCtx.renderPreviewModal();
-      fetchModelsForApiTarget('')
+      fetchModelsForApiTarget(cfg.proxyPreset || '')
         .then(({ models, fetchedRemote }) => {
           state.aiFetchingModels = false;
           state.aiFetchedModels = Array.isArray(models) ? models : [];
@@ -1398,8 +1457,8 @@ export const aiAssistantUiModule = {
           const d = new Date();
           const pad = (n) => (n < 10 ? `0${n}` : String(n));
           ai.lastError = {
-            message: err?.message || String(err),
-            rawReply: typeof err?.rawReply === 'string' ? err.rawReply : '',
+            message: redactSecrets(err?.message || String(err)),
+            rawReply: typeof err?.rawReply === 'string' ? redactSecrets(err.rawReply) : '',
             time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
           };
           if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
@@ -1772,6 +1831,20 @@ export const aiAssistantUiModule = {
     const id = target.id || '';
 
     if (handleAiRefChange(target, { syncDraftInputs: syncAiPreviewDraftInputs })) {
+      return true;
+    }
+    if (id === 'td-ai-api-select') {
+      const previewLayerEl = uiCtx.getPreviewLayer();
+      const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
+      const prevTarget = cfg.proxyPreset || '';
+      saveSharedAiApiFieldsFromPreview(previewLayerEl);
+      syncAiPreviewDraftInputs(previewLayerEl);
+      if (prevTarget !== (cfg.proxyPreset || '')) {
+        cfg.model = '';
+        state.aiFetchedModels = [];
+        saveStore(state.store);
+      }
+      uiCtx.renderPreviewModal();
       return true;
     }
     if (id === 'td-ai-jailbreak-preset' || id === 'td-ai-model-select') {

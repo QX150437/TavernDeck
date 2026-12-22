@@ -257,7 +257,7 @@ export function clearAllMergeDrafts() {
 
 export const DEFAULT_TOOLS_LAYOUT = {
   common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
-  tools: ['snapshots', 'presetMerge', 'wbMerge'],
+  tools: ['snapshots', 'presetMerge', 'wbMerge', 'apiManager'],
   system: ['storageManager', 'logs'],
 };
 
@@ -471,7 +471,7 @@ export function loadStore() {
     );
     const oldAi = (raw.settings && raw.settings.aiEditConfig) || {};
     settings.aiEditConfig = {
-      proxyPreset: '',
+      proxyPreset: (typeof oldAi.proxyPreset === 'string' && oldAi.proxyPreset.startsWith('custom:')) ? oldAi.proxyPreset : '',
       jailbreakPreset: typeof oldAi.jailbreakPreset === 'string' ? oldAi.jailbreakPreset : '',
       model: typeof oldAi.model === 'string' ? oldAi.model : '',
     };
@@ -1168,6 +1168,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
     'quickTemplates', 'ignoredPresetVars', 'backendLogDays',
     'backendHostLogDays', 'backendLogRemindAckAt',
     'favoritesMeta', 'notesMeta',
+    'customApis', 'apiSecretsMeta', 'apiSecurity',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(
