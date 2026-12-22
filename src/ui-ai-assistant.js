@@ -8,7 +8,7 @@ import { buildDefaultWorldbookEntry } from './worldbook-manager.js';
 import {
   fetchModelsForApiTarget, runAiPresetEdit, runAiWorldbookEdit, stopAiGenerationRequest,
 } from './ai-preset-edit.js';
-import { ICONS, uiCtx, openConfirm } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting } from './ui-common.js';
 import {
   getAllSavedPresetNames, getAllWorldbookNames, getPresetRefItems, getWorldbookRefItemsSync,
   hydrateSelectedRefData, resolveAllSelectedReferenceItems, ensureAiRefDefaults,
@@ -1190,19 +1190,35 @@ export const aiAssistantUiModule = {
       return true;
     }
     if (action === 'ai-clear-instruction' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
-      syncAiPreviewDraftInputs(previewLayerEl);
-      state.previewCtx.instruction = '';
-      const ta = previewLayerEl?.querySelector('#td-ai-instruction');
-      if (ta) { ta.value = ''; ta.focus(); }
-      actionEl.disabled = true;
-      persistAiEditDraft(state.previewCtx);
+      confirmBySetting('clearAiInputs', {
+        title: '清空指令确认',
+        message: '确定要清空当前的修改/生成指令文本吗？',
+        confirmText: '确认清空',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          syncAiPreviewDraftInputs(previewLayerEl);
+          state.previewCtx.instruction = '';
+          const ta = previewLayerEl?.querySelector('#td-ai-instruction');
+          if (ta) { ta.value = ''; ta.focus(); }
+          actionEl.disabled = true;
+          persistAiEditDraft(state.previewCtx);
+        },
+      });
       return true;
     }
     if (action === 'ai-clear-selected' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
-      syncAiPreviewDraftInputs(previewLayerEl);
-      state.previewCtx.selectedKeys.clear();
-      persistAiEditDraft(state.previewCtx);
-      uiCtx.renderPreviewModal();
+      confirmBySetting('clearAiInputs', {
+        title: '清空已选条目确认',
+        message: '确定要清除所有已勾选的待编辑条目吗？',
+        confirmText: '确认清除',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          syncAiPreviewDraftInputs(previewLayerEl);
+          state.previewCtx.selectedKeys.clear();
+          persistAiEditDraft(state.previewCtx);
+          uiCtx.renderPreviewModal();
+        },
+      });
       return true;
     }
     if (action === 'ai-clear-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {

@@ -22,7 +22,7 @@ import {
   handleMergeUiClick, handleMergeUiInput,
 } from './merge-ui.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 
@@ -502,7 +502,15 @@ export const mergePanelUiModule = {
       }, '恢复中...');
       return true;
     }
-    if (action === 'discard-preset-merge-draft') { clearMergeDraft('preset'); uiCtx.renderModal(); return true; }
+    if (action === 'discard-preset-merge-draft') {
+      confirmBySetting('discardDraft', {
+        title: '丢弃预设缝合草稿确认',
+        message: '确定要丢弃未保存的预设对比缝合草稿吗？此操作不可撤销。',
+        confirmText: '确认丢弃',
+        onConfirm: () => { clearMergeDraft('preset'); uiCtx.renderModal(); },
+      });
+      return true;
+    }
     if (action === 'swap-merge-presets' && state.modal?.type === 'presetMergeSelect') {
       const srcSel = modalLayerEl?.querySelector('#td-merge-source-select'), baseSel = modalLayerEl?.querySelector('#td-merge-base-select');
       const a = srcSel ? srcSel.value : state.modal.sourceName, b = baseSel ? baseSel.value : state.modal.baseName;
@@ -570,7 +578,15 @@ export const mergePanelUiModule = {
       }), '恢复中...');
       return true;
     }
-    if (action === 'discard-wb-merge-draft') { clearMergeDraft('worldbook'); uiCtx.renderModal(); return true; }
+    if (action === 'discard-wb-merge-draft') {
+      confirmBySetting('discardDraft', {
+        title: '丢弃世界书缝合草稿确认',
+        message: '确定要丢弃未保存的世界书对比缝合草稿吗？此操作不可撤销。',
+        confirmText: '确认丢弃',
+        onConfirm: () => { clearMergeDraft('worldbook'); uiCtx.renderModal(); },
+      });
+      return true;
+    }
     if (action === 'swap-wb-merge' && state.modal?.type === 'wbMergeSelect') {
       const srcSel = modalLayerEl?.querySelector('#td-wb-merge-source-select'), baseSel = modalLayerEl?.querySelector('#td-wb-merge-base-select');
       const a = srcSel ? srcSel.value : state.modal.sourceName, b = baseSel ? baseSel.value : state.modal.baseName;

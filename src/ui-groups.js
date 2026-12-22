@@ -15,7 +15,7 @@ import {
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
-import { ICONS, uiCtx, openConfirm, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
@@ -489,17 +489,25 @@ export const groupsUiModule = {
         if (inp) state.modal.name = inp.value;
       }
       const scheme = ensureSchemesPool().find((s) => s.id === sid);
-      if (removeSchemeSource(sid, src)) {
-        const curPresetKey = state.presetName || '__default__';
-        if (state.modal?.type === 'bindings' && src === curPresetKey) {
-          state.modal.selectedIds.delete(sid);
-        }
-        uiCtx.renderMain();
-        if (state.modal?.type === 'bindings' || state.modal?.type === 'schemeForm') {
-          uiCtx.renderModal();
-        }
-        notify('info', `已解除方案「${scheme ? scheme.name : sid}」的源「${src}」`);
-      }
+      confirmBySetting('unbindAndRemove', {
+        title: '解除方案来源确认',
+        message: `确定要解除方案「${scheme ? scheme.name : sid}」的来源预设「${src}」吗？`,
+        confirmText: '确认解除',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          if (removeSchemeSource(sid, src)) {
+            const curPresetKey = state.presetName || '__default__';
+            if (state.modal?.type === 'bindings' && src === curPresetKey) {
+              state.modal.selectedIds.delete(sid);
+            }
+            uiCtx.renderMain();
+            if (state.modal?.type === 'bindings' || state.modal?.type === 'schemeForm') {
+              uiCtx.renderModal();
+            }
+            notify('info', `已解除方案「${scheme ? scheme.name : sid}」的源「${src}」`);
+          }
+        },
+      });
       return true;
     }
     if (action === 'toggle-bind-scheme' && state.modal?.type === 'bindings') {
@@ -511,10 +519,18 @@ export const groupsUiModule = {
       return true;
     }
     if (action === 'clear-bindings' && state.modal?.type === 'bindings') {
-      state.modal.selectedIds.clear();
-      modalLayerEl?.querySelectorAll("[data-action='toggle-bind-scheme']").forEach((cb) => {
-        cb.checked = false;
-        cb.closest('.td-bind-card, .td-picker-row')?.classList.remove('checked');
+      confirmBySetting('unbindAndRemove', {
+        title: '清空绑定确认',
+        message: '确定要取消勾选当前预设的全部方案绑定吗？',
+        confirmText: '全部取消',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          state.modal.selectedIds.clear();
+          modalLayerEl?.querySelectorAll("[data-action='toggle-bind-scheme']").forEach((cb) => {
+            cb.checked = false;
+            cb.closest('.td-bind-card, .td-picker-row')?.classList.remove('checked');
+          });
+        },
       });
       return true;
     }

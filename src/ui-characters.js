@@ -17,7 +17,7 @@ import {
   loadCharacterExtensionOverview,
 } from './character-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading,
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -1850,8 +1850,16 @@ export const charactersUiModule = {
       if (action === 'char-det-del-add-wb') {
         syncDetailDraftFromDom(pc, previewLayerEl);
         const book = actionEl.getAttribute('data-book') || '';
-        pc.draft.additionalWorldbooks = (pc.draft.additionalWorldbooks || []).filter((x) => x !== book);
-        uiCtx.renderPreviewModal();
+        confirmBySetting('unbindAndRemove', {
+          title: '移除附加世界书确认',
+          message: `确定要移除附加世界书「${book}」吗？（需点击「保存修改」生效）`,
+          confirmText: '确认移除',
+          confirmClass: 'warn',
+          onConfirm: () => {
+            pc.draft.additionalWorldbooks = (pc.draft.additionalWorldbooks || []).filter((x) => x !== book);
+            uiCtx.renderPreviewModal();
+          },
+        });
         return true;
       }
       if (action === 'char-fm-open-batch-replace') {
@@ -1900,9 +1908,17 @@ export const charactersUiModule = {
         syncDetailDraftFromDom(pc, previewLayerEl);
         const idx = Number(actionEl.getAttribute('data-idx'));
         if (pc.draft.firstMessages.length > 1 && idx >= 0 && idx < pc.draft.firstMessages.length) {
-          pc.draft.firstMessages.splice(idx, 1);
-          ensureFmHistories(pc).splice(idx, 1);
-          uiCtx.renderPreviewModal();
+          const label = idx === 0 ? '默认开场白' : `备选开场白 #${idx}`;
+          confirmBySetting('deleteData', {
+            title: '删除开场白确认',
+            message: `确定要删除「${label}」吗？（需点击「保存修改」生效）`,
+            confirmText: '确认删除',
+            onConfirm: () => {
+              pc.draft.firstMessages.splice(idx, 1);
+              ensureFmHistories(pc).splice(idx, 1);
+              uiCtx.renderPreviewModal();
+            },
+          });
         }
         return true;
       }

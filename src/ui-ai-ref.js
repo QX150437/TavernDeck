@@ -1,7 +1,7 @@
 import { escapeHtml, formatKeysInput, hasTH, callTH, logWarn } from './utils.js';
 import { state } from './store.js';
 import { getPresetRegexes } from './preset-manager.js';
-import { ICONS, uiCtx } from './ui-common.js';
+import { ICONS, uiCtx, confirmBySetting } from './ui-common.js';
 
 function extractPresetNameFromRefKey(rk) {
   const s = String(rk || '');
@@ -520,11 +520,19 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
     return true;
   }
   if (action === 'ai-ref-clear') {
-    ensureAiRefDefaults(ai);
-    ai.refSelectedKeys.clear();
-    ai.refSelectedData.clear();
-    persistDraft(ai);
-    uiCtx.renderPreviewModal();
+    confirmBySetting('clearAiInputs', {
+      title: '清空参考条目确认',
+      message: '确定要清除所有已选参考条目吗？',
+      confirmText: '确认清除',
+      confirmClass: 'warn',
+      onConfirm: () => {
+        ensureAiRefDefaults(ai);
+        ai.refSelectedKeys.clear();
+        ai.refSelectedData.clear();
+        persistDraft(ai);
+        uiCtx.renderPreviewModal();
+      },
+    });
     return true;
   }
   return false;

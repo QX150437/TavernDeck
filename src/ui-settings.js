@@ -3,7 +3,7 @@ import {
   escapeHtml, genId, notify, normalizeColorInput,
   syncNotifyRuntimeConfig, showToastElement, logWarn, logError,
 } from './utils.js';
-import { state, saveStore } from './store.js';
+import { state, saveStore, DEFAULT_CONFIRM_OPTIONS } from './store.js';
 import {
   syncNativePresetCollapse, syncNativeToastHook, getTopBarPositionOptions,
 } from './native-ui.js';
@@ -12,7 +12,7 @@ import { moveWorldbookEntriesBatchBeforeIndex } from './worldbook-manager.js';
 import {
   ICONS, THEME_OPTIONS, ORB_STYLE_OPTIONS, TEXT_COLOR_PRESETS,
   TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS,
-  uiCtx, getOrbSize, openConfirm,
+  uiCtx, getOrbSize, openConfirm, confirmBySetting,
 } from './ui-common.js';
 
 let cropDrag = null;
@@ -192,6 +192,13 @@ function syncSettingsBadges(modalLayerEl) {
   const collapseEl = modalLayerEl.querySelector("[data-role='settings-collapse-badge']");
   if (collapseEl) {
     collapseEl.textContent = (s.collapseGroupActions !== false || s.collapseEntryActions !== false) ? '已开启' : '未开启';
+  }
+
+  const cOpts = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, s.confirmOptions || {});
+  const confirmOnCount = Object.keys(DEFAULT_CONFIRM_OPTIONS).filter((k) => !!cOpts[k]).length;
+  const confirmEl = modalLayerEl.querySelector("[data-role='settings-confirm-badge']");
+  if (confirmEl) {
+    confirmEl.textContent = `已开 ${confirmOnCount}/${Object.keys(DEFAULT_CONFIRM_OPTIONS).length}`;
   }
 }
 
@@ -514,6 +521,9 @@ export const settingsUiModule = {
     const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
     const isBrowserFs = !!getBrowserFullscreenEl();
+    const confirmOpts = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, s.confirmOptions || {});
+    const confirmKeys = Object.keys(DEFAULT_CONFIRM_OPTIONS);
+    const confirmOnCount = confirmKeys.filter((k) => !!confirmOpts[k]).length;
 
     modalLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
@@ -729,6 +739,44 @@ export const settingsUiModule = {
             </div>
           </details>
 
+          <details class='td-storage-card td-storage-module' ${m.secConfirmOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secConfirmOpen'>
+              <span class='td-storage-module-title'>二次确认设置</span>
+              <span class='td-src-badge' data-role='settings-confirm-badge'>已开 ${confirmOnCount}/${confirmKeys.length}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div style='display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;'>
+                <button type='button' class='td-btn sm primary' data-action='confirm-opts-all-on'>全部启用</button>
+                <button type='button' class='td-btn sm' data-action='confirm-opts-all-off'>全部关闭</button>
+                <button type='button' class='td-btn sm warn' data-action='confirm-opts-reset'>恢复默认</button>
+              </div>
+              <div class='td-setting-row'>
+                <div><div class='td-setting-title'>删除数据与内容（高风险）</div><div class='td-setting-desc'>高亮、批注、开场白等删除操作（默认开启）</div></div>
+                <button type='button' class='td-switch ${confirmOpts.deleteData ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='deleteData'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div><div class='td-setting-title'>清空集合与彻底删除（高风险）</div><div class='td-setting-desc'>彻底删除回收站批次、清除单条 MVU 加精等（默认开启）</div></div>
+                <button type='button' class='td-switch ${confirmOpts.clearAndTrash ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearAndTrash'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div><div class='td-setting-title'>丢弃草稿与清除自定义图标（高风险）</div><div class='td-setting-desc'>丢弃缝合/详情/条目草稿、恢复默认悬浮球图标（默认开启）</div></div>
+                <button type='button' class='td-switch ${confirmOpts.discardDraft ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='discardDraft'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div><div class='td-setting-title'>解绑来源与移除关联（中风险）</div><div class='td-setting-desc'>解除方案来源绑定、清空绑定、移除附加世界书（默认关闭）</div></div>
+                <button type='button' class='td-switch ${confirmOpts.unbindAndRemove ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='unbindAndRemove'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div><div class='td-setting-title'>清空日志、缓存与忽略记录（中风险）</div><div class='td-setting-desc'>清空运行日志缓冲、未绑定世界书索引、全部取消忽略（默认关闭）</div></div>
+                <button type='button' class='td-switch ${confirmOpts.clearCacheAndLogs ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearCacheAndLogs'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div><div class='td-setting-title'>清空 AI 输入与勾选（低风险）</div><div class='td-setting-desc'>清空 AI 编辑指令文本框、待编辑与参考条目勾选（默认关闭）</div></div>
+                <button type='button' class='td-switch ${confirmOpts.clearAiInputs ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearAiInputs'></button>
+              </div>
+            </div>
+          </details>
+
           <details class='td-storage-card td-storage-module' ${m.secDataOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secDataOpen'>
               <span class='td-storage-module-title'>数据备份、日志与维护</span>
@@ -800,7 +848,48 @@ export const settingsUiModule = {
       return true;
     }
     if (action === 'trigger-orb-upload') { modalLayerEl?.querySelector('#td-orb-img-input')?.click(); return true; }
-    if (action === 'clear-orb-image') { state.store.settings.orbImage = ''; saveStore(state.store); uiCtx.renderOrb(); uiCtx.renderModal(); notify('info', '已恢复默认悬浮球图标'); return true; }
+    if (action === 'clear-orb-image') {
+      confirmBySetting('discardDraft', {
+        title: '清除悬浮球图标确认',
+        message: '确定要清除自定义悬浮球图标并恢复默认图标吗？',
+        confirmText: '确认清除',
+        onConfirm: () => {
+          state.store.settings.orbImage = '';
+          saveStore(state.store);
+          uiCtx.renderOrb();
+          uiCtx.renderModal();
+          notify('info', '已恢复默认悬浮球图标');
+        },
+      });
+      return true;
+    }
+    if (action === 'toggle-confirm-opt') {
+      const key = actionEl.getAttribute('data-key');
+      if (!key || !Object.prototype.hasOwnProperty.call(DEFAULT_CONFIRM_OPTIONS, key)) return true;
+      const opts = state.store.settings.confirmOptions = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, state.store.settings.confirmOptions || {});
+      opts[key] = !opts[key];
+      saveStore(state.store);
+      actionEl.classList.toggle('on', !!opts[key]);
+      syncSettingsBadges(modalLayerEl);
+      return true;
+    }
+    if (action === 'confirm-opts-all-on' || action === 'confirm-opts-all-off' || action === 'confirm-opts-reset') {
+      const next = Object.assign({}, DEFAULT_CONFIRM_OPTIONS);
+      if (action === 'confirm-opts-all-on') {
+        Object.keys(next).forEach((k) => { next[k] = true; });
+      } else if (action === 'confirm-opts-all-off') {
+        Object.keys(next).forEach((k) => { next[k] = false; });
+      }
+      state.store.settings.confirmOptions = next;
+      saveStore(state.store);
+      modalLayerEl?.querySelectorAll("[data-action='toggle-confirm-opt']").forEach((el) => {
+        const k = el.getAttribute('data-key');
+        if (k) el.classList.toggle('on', !!next[k]);
+      });
+      syncSettingsBadges(modalLayerEl);
+      notify('success', action === 'confirm-opts-all-on' ? '已启用全部二次确认' : (action === 'confirm-opts-all-off' ? '已关闭全部二次确认' : '已恢复默认二次确认设置'));
+      return true;
+    }
 
     if (action === 'orb-crop-reset' && state.previewCtx?.type === 'orbCrop') {
       state.previewCtx.zoom = 1;

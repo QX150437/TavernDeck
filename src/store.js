@@ -253,6 +253,15 @@ export const DEFAULT_TOOLS_LAYOUT = {
 
 const TOOLS_ZONE_KEYS = ['common', 'tools', 'system'];
 
+export const DEFAULT_CONFIRM_OPTIONS = {
+  deleteData: true,
+  clearAndTrash: true,
+  discardDraft: true,
+  unbindAndRemove: false,
+  clearCacheAndLogs: false,
+  clearAiInputs: false,
+};
+
 export function normalizeToolsLayout(raw) {
   const knownIds = new Set();
   TOOLS_ZONE_KEYS.forEach((zone) => {
@@ -333,6 +342,7 @@ export function createDefaultStore() {
         jailbreakPreset: '',
         model: '',
       },
+      confirmOptions: Object.assign({}, DEFAULT_CONFIRM_OPTIONS),
       unlockOrbSliders: false,
       orbSize: 50,
       orbOpacity: 0.96,
@@ -440,6 +450,11 @@ export function loadStore() {
       {},
       def.settings.collapsedEntryItems,
       (raw.settings && raw.settings.collapsedEntryItems) || {},
+    );
+    settings.confirmOptions = Object.assign(
+      {},
+      DEFAULT_CONFIRM_OPTIONS,
+      (raw.settings && raw.settings.confirmOptions) || {},
     );
     const oldAi = (raw.settings && raw.settings.aiEditConfig) || {};
     settings.aiEditConfig = {

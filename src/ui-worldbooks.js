@@ -14,7 +14,7 @@ import {
   buildDefaultWorldbookEntry, disableAllRecursionInEntries,
 } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -573,9 +573,16 @@ export const worldbooksUiModule = {
     }
     if (action === 'wbm-discard-detail-draft') {
       const name = actionEl.getAttribute('data-name') || '';
-      clearDetailEditDraft('worldbook', name);
-      uiCtx.renderModal();
-      notify('info', '已丢弃世界书编辑草稿');
+      confirmBySetting('discardDraft', {
+        title: '丢弃世界书编辑草稿确认',
+        message: `确定要丢弃世界书「${name}」未保存的编辑草稿吗？`,
+        confirmText: '确认丢弃',
+        onConfirm: () => {
+          clearDetailEditDraft('worldbook', name);
+          uiCtx.renderModal();
+          notify('info', '已丢弃世界书编辑草稿');
+        },
+      });
       return true;
     }
     if (action === 'wbm-resume-detail-draft') {

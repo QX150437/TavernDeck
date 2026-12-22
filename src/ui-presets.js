@@ -10,7 +10,7 @@ import {
   detectDuplicatePresets, importPresetWithAutoConfirm,
 } from './preset-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -802,9 +802,16 @@ export const presetsUiModule = {
     }
     if (action === 'pm-discard-detail-draft') {
       const name = actionEl.getAttribute('data-name') || '';
-      clearDetailEditDraft('preset', name);
-      uiCtx.renderModal();
-      notify('info', '已丢弃预设编辑草稿');
+      confirmBySetting('discardDraft', {
+        title: '丢弃预设编辑草稿确认',
+        message: `确定要丢弃预设「${name}」未保存的编辑草稿吗？`,
+        confirmText: '确认丢弃',
+        onConfirm: () => {
+          clearDetailEditDraft('preset', name);
+          uiCtx.renderModal();
+          notify('info', '已丢弃预设编辑草稿');
+        },
+      });
       return true;
     }
     if (action === 'pm-resume-detail-draft') {

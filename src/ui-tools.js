@@ -22,7 +22,7 @@ import {
 import { formatTime } from './utils.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
 import { getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport } from './dev-tools.js';
-import { ICONS, uiCtx, formatByteSize, openConfirm, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, openConfirm, confirmBySetting, withBtnLoading } from './ui-common.js';
 
 let lsSearchTimer = null;
 
@@ -908,10 +908,18 @@ export const toolsUiModule = {
     }
     if (action === 'storage-clear-mvu-chat') {
       const chatKey = actionEl.getAttribute('data-chat-key');
-      if (chatKey && clearMvuStarredChat(chatKey)) {
-        uiCtx.renderModal();
-        notify('info', '已清除该聊天的 MVU 加精记录');
-      }
+      if (!chatKey) return true;
+      confirmBySetting('clearAndTrash', {
+        title: '清除 MVU 加精记录确认',
+        message: `确定要清除聊天「${chatKey}」的 MVU 加精记录吗？`,
+        confirmText: '确认清除',
+        onConfirm: () => {
+          if (clearMvuStarredChat(chatKey)) {
+            uiCtx.renderModal();
+            notify('info', '已清除该聊天的 MVU 加精记录');
+          }
+        },
+      });
       return true;
     }
     if (action === 'storage-clear-mvu-all') {
@@ -990,16 +998,30 @@ export const toolsUiModule = {
     if (action === 'storage-clear-draft') {
       const kind = actionEl.getAttribute('data-kind');
       if (kind === 'preset' || kind === 'worldbook') {
-        clearMergeDraft(kind);
-        uiCtx.renderModal();
-        notify('info', `已清除${kind === 'preset' ? '预设' : '世界书'}缝合草稿`);
+        confirmBySetting('discardDraft', {
+          title: '清除缝合草稿确认',
+          message: `确定要清除${kind === 'preset' ? '预设' : '世界书'}未保存的对比缝合草稿吗？`,
+          confirmText: '确认清除',
+          onConfirm: () => {
+            clearMergeDraft(kind);
+            uiCtx.renderModal();
+            notify('info', `已清除${kind === 'preset' ? '预设' : '世界书'}缝合草稿`);
+          },
+        });
       }
       return true;
     }
     if (action === 'storage-clear-all-drafts') {
-      clearAllMergeDrafts();
-      uiCtx.renderModal();
-      notify('info', '已清除全部对比缝合草稿');
+      confirmBySetting('discardDraft', {
+        title: '清除全部缝合草稿确认',
+        message: '确定要清除全部未保存的对比缝合草稿吗？',
+        confirmText: '确认清除',
+        onConfirm: () => {
+          clearAllMergeDrafts();
+          uiCtx.renderModal();
+          notify('info', '已清除全部对比缝合草稿');
+        },
+      });
       return true;
     }
     if (action === 'storage-open-ls-manager') {
@@ -1035,9 +1057,16 @@ export const toolsUiModule = {
     }
     if (action === 'storage-ls-del-trash-batch' && state.previewCtx?.type === 'localStorageManager') {
       const bid = actionEl.getAttribute('data-batch-id') || '';
-      deleteLsTrashBatch(bid);
-      uiCtx.renderPreviewModal();
-      notify('info', '已彻底删除该回收站批次');
+      confirmBySetting('clearAndTrash', {
+        title: '彻底删除回收站批次确认',
+        message: '确定要彻底删除该回收站批次吗？删除后将无法恢复。',
+        confirmText: '彻底删除',
+        onConfirm: () => {
+          deleteLsTrashBatch(bid);
+          uiCtx.renderPreviewModal();
+          notify('info', '已彻底删除该回收站批次');
+        },
+      });
       return true;
     }
     if (action === 'storage-ls-clear-trash' && state.previewCtx?.type === 'localStorageManager') {
@@ -1206,32 +1235,64 @@ export const toolsUiModule = {
       return true;
     }
     if (action === 'storage-clear-logs') {
-      clearDevLogs();
-      uiCtx.renderModal();
-      notify('info', '运行日志已清空', { skipLog: true });
+      confirmBySetting('clearCacheAndLogs', {
+        title: '清空运行日志确认',
+        message: '确定要清空当前会话的运行日志显示缓冲吗？（后端按天存档不受影响）',
+        confirmText: '确认清空',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          clearDevLogs();
+          uiCtx.renderModal();
+          notify('info', '运行日志已清空', { skipLog: true });
+        },
+      });
       return true;
     }
     if (action === 'storage-del-extra-book') {
       const bookName = actionEl.getAttribute('data-book-name');
       if (bookName && state.extraLoadedBooks && Object.prototype.hasOwnProperty.call(state.extraLoadedBooks, bookName)) {
-        delete state.extraLoadedBooks[bookName];
-        uiCtx.renderModal();
-        notify('info', `已移除未绑定世界书缓存「${bookName}」`);
+        confirmBySetting('clearCacheAndLogs', {
+          title: '移除缓存索引确认',
+          message: `确定要移除未绑定世界书「${bookName}」的临时加载索引吗？`,
+          confirmText: '确认移除',
+          confirmClass: 'warn',
+          onConfirm: () => {
+            delete state.extraLoadedBooks[bookName];
+            uiCtx.renderModal();
+            notify('info', `已移除未绑定世界书缓存「${bookName}」`);
+          },
+        });
       }
       return true;
     }
     if (action === 'storage-clear-extra-books') {
-      state.extraLoadedBooks = {};
-      uiCtx.renderModal();
-      notify('info', '已清空未绑定世界书缓存索引');
+      confirmBySetting('clearCacheAndLogs', {
+        title: '清空缓存索引确认',
+        message: '确定要清空全部已临时加载的未绑定世界书索引吗？',
+        confirmText: '确认清空',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          state.extraLoadedBooks = {};
+          uiCtx.renderModal();
+          notify('info', '已清空未绑定世界书缓存索引');
+        },
+      });
       return true;
     }
     if (action === 'storage-clear-ai-draft') {
       const dk = actionEl.getAttribute('data-draft-key');
-      if (dk && clearAiEditDraftItem(dk)) {
-        uiCtx.renderModal();
-        notify('info', '已清除该条目的 AI 编辑草稿');
-      }
+      if (!dk) return true;
+      confirmBySetting('discardDraft', {
+        title: '清除 AI 编辑草稿确认',
+        message: `确定要清除「${dk}」的 AI 编辑指令与勾选草稿吗？`,
+        confirmText: '确认清除',
+        onConfirm: () => {
+          if (clearAiEditDraftItem(dk)) {
+            uiCtx.renderModal();
+            notify('info', '已清除该条目的 AI 编辑草稿');
+          }
+        },
+      });
       return true;
     }
     if (action === 'storage-clear-ai-drafts-all') {
@@ -1309,10 +1370,19 @@ export const toolsUiModule = {
     }
     if (action === 'storage-clear-ignored-var') {
       const pk = actionEl.getAttribute('data-preset-key');
-      if (pk && clearIgnoredPresetVarsItem(pk)) {
-        uiCtx.renderModal();
-        notify('info', `已清除预设「${pk}」的变量忽略记录`);
-      }
+      if (!pk) return true;
+      confirmBySetting('clearCacheAndLogs', {
+        title: '清除变量忽略记录确认',
+        message: `确定要清除预设「${pk}」的变量检测忽略记录吗？`,
+        confirmText: '确认清除',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          if (clearIgnoredPresetVarsItem(pk)) {
+            uiCtx.renderModal();
+            notify('info', `已清除预设「${pk}」的变量忽略记录`);
+          }
+        },
+      });
       return true;
     }
     if (action === 'storage-clear-ignored-vars-all') {
@@ -1360,7 +1430,16 @@ export const toolsUiModule = {
     if (action === 'open-logs') { state.modal = { type: 'logs', filter: 'ALL' }; uiCtx.renderModal(); return true; }
     if (action === 'logs-set-filter' && state.modal?.type === 'logs') { state.modal.filter = actionEl.getAttribute('data-filter') || 'ALL'; uiCtx.renderModal(); return true; }
     if (action === 'logs-refresh' && state.modal?.type === 'logs') { uiCtx.renderModal(); return true; }
-    if (action === 'logs-clear' && state.modal?.type === 'logs') { clearDevLogs(); uiCtx.renderModal(); return true; }
+    if (action === 'logs-clear' && state.modal?.type === 'logs') {
+      confirmBySetting('clearCacheAndLogs', {
+        title: '清空运行日志确认',
+        message: '确定要清空当前运行日志界面显示吗？（后端按天存档不受影响）',
+        confirmText: '确认清空',
+        confirmClass: 'warn',
+        onConfirm: () => { clearDevLogs(); uiCtx.renderModal(); },
+      });
+      return true;
+    }
     if (action === 'logs-copy' && state.modal?.type === 'logs') {
       copyToClipboard(formatLogsReport(state.modal.filter || 'ALL')).then(() => notify('success', '日志已复制到剪贴板')).catch((err) => { logError('复制日志失败', err); notify('error', '复制失败'); });
       return true;

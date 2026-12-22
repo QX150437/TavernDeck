@@ -21,7 +21,7 @@ import {
 } from './edit-draft.js';
 import {
   ICONS, ORB_STYLE_OPTIONS, editHistory, setUiContext,
-  getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, openConfirm, withBtnLoading,
+  getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, openConfirm, confirmBySetting, withBtnLoading,
   applyPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot, scheduleEditSnapshot,
 } from './ui-common.js';
 import { handleQuickInsertClick } from './ui-snippets.js';
@@ -889,9 +889,16 @@ function handleRootClick(e) {
   }
   if (action === 'edit-draft-discard') {
     const dk = actionEl.getAttribute('data-draft-key') || '';
-    clearEntryEditDraft(dk);
-    actionEl.closest("[data-role='edit-draft-banner']")?.remove();
-    notify('info', '已丢弃该条编辑草稿');
+    confirmBySetting('discardDraft', {
+      title: '丢弃编辑草稿确认',
+      message: '确定要丢弃该条未保存的编辑草稿吗？',
+      confirmText: '确认丢弃',
+      onConfirm: () => {
+        clearEntryEditDraft(dk);
+        actionEl.closest("[data-role='edit-draft-banner']")?.remove();
+        notify('info', '已丢弃该条编辑草稿');
+      },
+    });
     return;
   }
   if (action === 'preview-undo') {

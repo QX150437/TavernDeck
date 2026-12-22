@@ -5,7 +5,7 @@ import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { runAiPersonaEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, editHistory,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, editHistory,
   readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import {
@@ -961,12 +961,20 @@ export const personasUiModule = {
         return true;
       }
       if (action === 'per-ai-clear-instruction') {
-        syncAiPreviewDraftInputs(previewLayerEl);
-        ai.instruction = '';
-        const ta = previewLayerEl?.querySelector('#td-per-ai-instruction');
-        if (ta) { ta.value = ''; ta.focus(); }
-        actionEl.disabled = true;
-        persistPersonaAiDraft(ai);
+        confirmBySetting('clearAiInputs', {
+          title: '清空指令确认',
+          message: '确定要清空当前的人设生成/修改指令吗？',
+          confirmText: '确认清空',
+          confirmClass: 'warn',
+          onConfirm: () => {
+            syncAiPreviewDraftInputs(previewLayerEl);
+            ai.instruction = '';
+            const ta = previewLayerEl?.querySelector('#td-per-ai-instruction');
+            if (ta) { ta.value = ''; ta.focus(); }
+            actionEl.disabled = true;
+            persistPersonaAiDraft(ai);
+          },
+        });
         return true;
       }
       if (action === 'per-ai-toggle-tpl-box') {

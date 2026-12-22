@@ -7,7 +7,7 @@ import {
 } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading,
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
 
@@ -2710,15 +2710,22 @@ export const favoritesUiModule = {
         return true;
       }
       if (action === 'fav-anno-edit-del' && fav && sp.annoId) {
-        const list = getNormalizedAnnotations(fav).filter((a) => a.id !== sp.annoId);
-        fav.annotations = list;
-        persistFavoritesToBackend();
-        if (state.previewCtx?.type === 'favDetail' && state.previewCtx.favId === fav.id) {
-          postToPreviewIframe({ type: 'setAnnotations', annotations: list });
-          syncFavSelectionUi(fav, state.previewCtx);
-        }
-        finishAnnoEdit();
-        notify('info', '已删除批注');
+        confirmBySetting('deleteData', {
+          title: '删除批注确认',
+          message: '确定要删除这条划线批注吗？',
+          confirmText: '确认删除',
+          onConfirm: () => {
+            const list = getNormalizedAnnotations(fav).filter((a) => a.id !== sp.annoId);
+            fav.annotations = list;
+            persistFavoritesToBackend();
+            if (state.previewCtx?.type === 'favDetail' && state.previewCtx.favId === fav.id) {
+              postToPreviewIframe({ type: 'setAnnotations', annotations: list });
+              syncFavSelectionUi(fav, state.previewCtx);
+            }
+            finishAnnoEdit();
+            notify('info', '已删除批注');
+          },
+        });
         return true;
       }
     }
@@ -2800,23 +2807,42 @@ export const favoritesUiModule = {
         const idx = Number(actionEl.getAttribute('data-idx'));
         const list = getNormalizedHighlights(fav);
         if (idx >= 0 && idx < list.length) {
-          list.splice(idx, 1);
-          fav.highlights = list;
-          persistFavoritesToBackend();
-          postToPreviewIframe({ type: 'setHighlights', highlights: list });
-          if (state.previewCtx?.type === 'favDetail') syncFavSelectionUi(fav, state.previewCtx);
-          uiCtx.renderSelectPopup();
+          confirmBySetting('deleteData', {
+            title: '删除高亮确认',
+            message: '确定要移除这条文本高亮吗？',
+            confirmText: '确认删除',
+            onConfirm: () => {
+              const cur = getNormalizedHighlights(fav);
+              if (idx >= 0 && idx < cur.length) {
+                cur.splice(idx, 1);
+                fav.highlights = cur;
+                persistFavoritesToBackend();
+                postToPreviewIframe({ type: 'setHighlights', highlights: cur });
+                if (state.previewCtx?.type === 'favDetail') syncFavSelectionUi(fav, state.previewCtx);
+                uiCtx.renderSelectPopup();
+                notify('info', '已移除高亮');
+              }
+            },
+          });
         }
         return true;
       }
       if (fav && action === 'fav-mgr-del-anno') {
         const aid = actionEl.getAttribute('data-anno-id');
-        const list = getNormalizedAnnotations(fav).filter((a) => a.id !== aid);
-        fav.annotations = list;
-        persistFavoritesToBackend();
-        postToPreviewIframe({ type: 'setAnnotations', annotations: list });
-        if (state.previewCtx?.type === 'favDetail') syncFavSelectionUi(fav, state.previewCtx);
-        uiCtx.renderSelectPopup();
+        confirmBySetting('deleteData', {
+          title: '删除批注确认',
+          message: '确定要移除这条划线批注吗？',
+          confirmText: '确认删除',
+          onConfirm: () => {
+            const list = getNormalizedAnnotations(fav).filter((a) => a.id !== aid);
+            fav.annotations = list;
+            persistFavoritesToBackend();
+            postToPreviewIframe({ type: 'setAnnotations', annotations: list });
+            if (state.previewCtx?.type === 'favDetail') syncFavSelectionUi(fav, state.previewCtx);
+            uiCtx.renderSelectPopup();
+            notify('info', '已移除批注');
+          },
+        });
         return true;
       }
     }
@@ -3128,12 +3154,19 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-anno-del') {
         const aid = actionEl.getAttribute('data-anno-id');
-        const list = getNormalizedAnnotations(fav).filter((a) => a.id !== aid);
-        fav.annotations = list;
-        persistFavoritesToBackend();
-        postToPreviewIframe({ type: 'setAnnotations', annotations: list });
-        syncFavSelectionUi(fav, pc);
-        notify('info', '已移除批注');
+        confirmBySetting('deleteData', {
+          title: '删除批注确认',
+          message: '确定要移除这条划线批注吗？',
+          confirmText: '确认删除',
+          onConfirm: () => {
+            const list = getNormalizedAnnotations(fav).filter((a) => a.id !== aid);
+            fav.annotations = list;
+            persistFavoritesToBackend();
+            postToPreviewIframe({ type: 'setAnnotations', annotations: list });
+            syncFavSelectionUi(fav, pc);
+            notify('info', '已移除批注');
+          },
+        });
         return true;
       }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
@@ -3209,12 +3242,22 @@ export const favoritesUiModule = {
         const idx = Number(actionEl.getAttribute('data-idx'));
         const list = getNormalizedHighlights(fav);
         if (idx >= 0 && idx < list.length) {
-          list.splice(idx, 1);
-          fav.highlights = list;
-          persistFavoritesToBackend();
-          postToPreviewIframe({ type: 'setHighlights', highlights: list });
-          syncFavSelectionUi(fav, pc);
-          notify('info', '已移除高亮');
+          confirmBySetting('deleteData', {
+            title: '删除高亮确认',
+            message: '确定要移除这条文本高亮吗？',
+            confirmText: '确认删除',
+            onConfirm: () => {
+              const cur = getNormalizedHighlights(fav);
+              if (idx >= 0 && idx < cur.length) {
+                cur.splice(idx, 1);
+                fav.highlights = cur;
+                persistFavoritesToBackend();
+                postToPreviewIframe({ type: 'setHighlights', highlights: cur });
+                syncFavSelectionUi(fav, pc);
+                notify('info', '已移除高亮');
+              }
+            },
+          });
         }
         return true;
       }
