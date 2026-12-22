@@ -2164,6 +2164,107 @@ export const favoritesUiModule = {
       return true;
     }
 
+    if (sp.type === 'favBodyRuleEdit') {
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${sp.ruleId ? '编辑提取规则' : '新增提取规则'}</div>
+            <button type='button' class='td-icon-btn' data-action='fav-bre-close'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:8px;'>
+            <div class='td-field'>
+              <label class='td-label'>规则名称（如预设名，可选）</label>
+              <input class='td-input' id='td-fav-bre-name' type='text' value='${escapeHtml(sp.name || '')}' placeholder='留空将自动按标签生成名称' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>起始标签</label>
+              <input class='td-input' id='td-fav-bre-start' type='text' value='${escapeHtml(sp.startTag || '')}' placeholder='例如：<content>、[正文] 或 正文' />
+            </div>
+            <div class='td-field'>
+              <label class='td-label'>结束标签（可留空自动闭合）</label>
+              <input class='td-input' id='td-fav-bre-end' type='text' value='${escapeHtml(sp.endTag || '')}' placeholder='留空时自动匹配对应闭合标签' />
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            ${sp.ruleId ? `<button type='button' class='td-btn danger' style='margin-right:auto;' data-action='fav-bre-del'>删除规则</button>` : ''}
+            <button type='button' class='td-btn' data-action='fav-bre-close'>取消</button>
+            <button type='button' class='td-btn primary' data-action='fav-bre-save'>${ICONS.save} 保存规则</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
+    if (sp.type === 'favBodyRuleManager') {
+      const cfg = getFavBodyExtractConfig();
+      const rules = cfg.rules;
+      const batchMode = !!sp.batchMode;
+      if (!(sp.selectedIds instanceof Set)) sp.selectedIds = new Set();
+      const selSize = sp.selectedIds.size;
+
+      const batchBarHtml = batchMode ? `
+        <div class='td-char-batch-bar'>
+          <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+            <span class='td-mode-tag multi'>已选 ${selSize}</span>
+            <button type='button' class='td-chip sm' data-action='fav-brm-batch-all'>全选 (${rules.length})</button>
+            <button type='button' class='td-chip sm' data-action='fav-brm-batch-none'>清空</button>
+            <button type='button' class='td-btn xs danger' data-action='fav-brm-batch-del' style='margin-left:auto;' ${selSize === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除</button>
+          </div>
+        </div>` : '';
+
+      const rowsHtml = rules.length === 0
+        ? "<div class='td-group-empty'>暂无正文提取规则，点击上方「新增规则」添加</div>"
+        : rules.map((r, idx) => {
+            const isActive = cfg.activeId === r.id;
+            const checked = batchMode && sp.selectedIds.has(r.id);
+            return `
+              <div class='td-mgr-row ${isActive || checked ? 'is-active' : ''}' style='padding:7px 9px;gap:5px;'>
+                <div class='td-mgr-row-head is-wrap-head' style='gap:6px;'>
+                  <div class='td-mgr-row-left' style='align-items:center;gap:5px;flex-wrap:wrap;'>
+                    ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='fav-brm-batch-check' data-rule-id='${escapeHtml(r.id)}' ${checked ? 'checked' : ''} />` : ''}
+                    <span class='td-idx-badge'>#${idx + 1}</span>
+                    <span class='td-mgr-row-title is-wrap'>${escapeHtml(r.name)}</span>
+                    ${isActive ? "<span class='td-mode-tag ok'>当前使用</span>" : ''}
+                  </div>
+                </div>
+                <div style='font-size:11.5px;color:var(--td-text-muted);word-break:break-all;'>起始：${escapeHtml(r.startTag || '（空）')} · 结束：${escapeHtml(r.endTag || '（自动闭合）')}</div>
+                ${batchMode ? '' : `
+                  <div class='td-mgr-row-actions'>
+                    <button type='button' class='td-btn xs ${isActive ? 'warn' : 'primary'}' data-action='fav-brm-set-active' data-rule-id='${isActive ? 'auto' : escapeHtml(r.id)}'>${isActive ? '切回自动' : '使用'}</button>
+                    ${idx > 0 ? `<button type='button' class='td-btn xs icon-only' data-action='fav-brm-move' data-rule-id='${escapeHtml(r.id)}' data-dir='-1' title='上移（自动匹配优先级更高）'>↑</button>` : ''}
+                    ${idx < rules.length - 1 ? `<button type='button' class='td-btn xs icon-only' data-action='fav-brm-move' data-rule-id='${escapeHtml(r.id)}' data-dir='1' title='下移（自动匹配优先级更低）'>↓</button>` : ''}
+                    <button type='button' class='td-btn xs' data-action='fav-brm-edit' data-rule-id='${escapeHtml(r.id)}'>编辑</button>
+                    <button type='button' class='td-btn xs danger' data-action='fav-brm-del' data-rule-id='${escapeHtml(r.id)}'>删除</button>
+                  </div>`}
+              </div>`;
+          }).join('');
+
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${ICONS.sliders} 正文提取规则管理 (${rules.length})</div>
+            <div class='td-modal-head-actions'>
+              ${rules.length > 0 ? `<button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-brm-toggle-batch'>${batchMode ? '退出' : '批量'}</button>` : ''}
+              <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+            </div>
+          </div>
+          <div class='td-modal-body td-picker-body' style='gap:8px;'>
+            <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0;'>
+              <button type='button' class='td-chip sm ${cfg.activeId === 'auto' ? 'active' : ''}' data-action='fav-brm-set-active' data-rule-id='auto' title='按顺序尝试全部规则，命中首个即停'>自动匹配</button>
+              <span style='font-size:11.5px;color:var(--td-text-muted);flex:1;min-width:120px;'>自动模式下按 #1 → #${Math.max(1, rules.length)} 顺序匹配</span>
+              <button type='button' class='td-btn sm primary' data-action='fav-brm-add'>${ICONS.plus} 新增规则</button>
+            </div>
+            ${batchBarHtml}
+            <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
+
     if (sp.type === 'favExport') {
       const m = state.modal?.type === 'favorites' ? state.modal : null;
       const scope = sp.scope || 'visible';
@@ -2429,24 +2530,10 @@ export const favoritesUiModule = {
       const curFsModeLabel = viewMode === 'render' ? '渲染' : (viewMode === 'body' ? '正文' : '原文');
       const nextFsModeLabel = nextFsMode === 'render' ? '渲染' : (nextFsMode === 'body' ? '正文' : '原文');
       const bodyTagBarHtml = viewMode === 'body' ? `
-        <div style='display:flex;flex-direction:column;gap:5px;padding:6px 8px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-shrink:0;'>
-          <div class='td-filter-bar' style='gap:4px;overflow-x:auto;'>
-            <button type='button' class='td-chip sm ${tagCfg.activeId === 'auto' ? 'active' : ''}' data-action='fav-body-tag-select' data-rule-id='auto' title='按顺序自动尝试全部已保存规则，使用首个命中规则'>自动匹配 (${tagCfg.rules.length})</button>
-            ${tagCfg.rules.map((r) => (
-              `<button type='button' class='td-chip sm ${tagCfg.activeId === r.id ? 'active' : ''}' data-action='fav-body-tag-select' data-rule-id='${escapeHtml(r.id)}' title='${escapeHtml(`${r.name}: ${r.startTag}${r.endTag ? ` … ${r.endTag}` : ''}`)}'>${escapeHtml(r.name)}</button>`
-            )).join('')}
-          </div>
-          <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
-            <input class='td-input' id='td-fav-body-tag-name' type='text' value='${escapeHtml(activeRule ? activeRule.name : '')}' placeholder='规则名（如预设名，可选）' style='flex:0 1 132px;min-width:100px;height:28px;font-size:12px;border-radius:7px;' />
-            <input class='td-input' id='td-fav-body-tag-start' type='text' value='${escapeHtml(activeRule ? activeRule.startTag : '')}' placeholder='起始标签（如 <content>）' style='flex:1;min-width:112px;height:28px;font-size:12px;border-radius:7px;' />
-            <input class='td-input' id='td-fav-body-tag-end' type='text' value='${escapeHtml(activeRule ? activeRule.endTag : '')}' placeholder='结束标签（可留空）' style='flex:1;min-width:104px;height:28px;font-size:12px;border-radius:7px;' />
-            ${activeRule
-              ? `<button type='button' class='td-btn xs primary' data-action='fav-body-tag-apply' data-mode='update'>更新</button>
-                 <button type='button' class='td-btn xs' data-action='fav-body-tag-apply' data-mode='new'>另存</button>
-                 <button type='button' class='td-btn xs danger' data-action='fav-body-tag-del'>删除</button>`
-              : `<button type='button' class='td-btn xs primary' data-action='fav-body-tag-apply' data-mode='new'>${ICONS.plus} 保存规则</button>`}
-          </div>
-          <span class='td-src-badge' style='width:100%;font-size:11px;'>${escapeHtml(bodyExtractHint)}</span>
+        <div class='td-fav-hl-bar' style='padding:5px 8px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-wrap:wrap;gap:6px;'>
+          <span class='td-mode-tag ${tagCfg.activeId === 'auto' ? 'multi' : 'ok'}'>${tagCfg.activeId === 'auto' ? '自动匹配' : escapeHtml(activeRule?.name || '规则')}</span>
+          <span style='font-size:11.5px;color:var(--td-text-muted);flex:1;min-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(bodyExtractHint)}'>${escapeHtml(bodyExtractHint)}</span>
+          <button type='button' class='td-btn xs' data-action='fav-open-body-rule-mgr' title='管理、新增、排序或批量删除正文提取规则'>${ICONS.list} 管理规则 (${tagCfg.rules.length})</button>
         </div>` : '';
 
       previewLayerEl.classList.add('is-open');
@@ -3196,6 +3283,201 @@ export const favoritesUiModule = {
       }
     }
 
+    if (state.selectPopup?.type === 'favBodyRuleEdit') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      const backToMgr = () => {
+        state.selectPopup = { type: 'favBodyRuleManager', batchMode: false, selectedIds: new Set() };
+        uiCtx.renderSelectPopup();
+      };
+      if (action === 'fav-bre-close') {
+        backToMgr();
+        return true;
+      }
+      if (action === 'fav-bre-save') {
+        const name = (selectLayerEl?.querySelector('#td-fav-bre-name')?.value || '').trim();
+        const startTag = (selectLayerEl?.querySelector('#td-fav-bre-start')?.value || '').trim();
+        const endTag = (selectLayerEl?.querySelector('#td-fav-bre-end')?.value || '').trim();
+        if (!startTag && !endTag) {
+          notify('warning', '请至少填写起始标签或结束标签');
+          return true;
+        }
+        const cfg = getFavBodyExtractConfig();
+        const ruleName = name || makeDefaultBodyRuleName(startTag, endTag);
+        if (sp.ruleId) {
+          const hit = cfg.rules.find((r) => r.id === sp.ruleId);
+          if (hit) {
+            hit.name = ruleName;
+            hit.startTag = startTag;
+            hit.endTag = endTag;
+          }
+          notify('success', `已更新规则「${ruleName}」`);
+        } else {
+          cfg.rules.push({ id: genId(), name: ruleName, startTag, endTag });
+          notify('success', `已新增规则「${ruleName}」`);
+        }
+        saveFavBodyExtractConfig(cfg);
+        if (state.previewCtx?.type === 'favDetail') {
+          state.previewCtx.selectedText = '';
+          uiCtx.renderPreviewModal();
+        }
+        backToMgr();
+        return true;
+      }
+      if (action === 'fav-bre-del' && sp.ruleId) {
+        const cfg = getFavBodyExtractConfig();
+        const target = cfg.rules.find((r) => r.id === sp.ruleId);
+        if (!target) { backToMgr(); return true; }
+        confirmBySetting('deleteData', {
+          title: '删除提取规则确认',
+          message: `确定要删除正文提取规则「${target.name}」吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            cfg.rules = cfg.rules.filter((r) => r.id !== target.id);
+            if (cfg.activeId === target.id) cfg.activeId = 'auto';
+            saveFavBodyExtractConfig(cfg);
+            if (state.previewCtx?.type === 'favDetail') {
+              state.previewCtx.selectedText = '';
+              uiCtx.renderPreviewModal();
+            }
+            backToMgr();
+            notify('info', `已删除规则「${target.name}」`);
+          },
+        });
+        return true;
+      }
+    }
+
+    if (state.selectPopup?.type === 'favBodyRuleManager') {
+      const sp = state.selectPopup;
+      if (action === 'fav-brm-add') {
+        state.selectPopup = { type: 'favBodyRuleEdit', ruleId: '', name: '', startTag: '', endTag: '' };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-edit') {
+        const rid = actionEl.getAttribute('data-rule-id') || '';
+        const rule = getFavBodyExtractConfig().rules.find((r) => r.id === rid);
+        if (!rule) return true;
+        state.selectPopup = {
+          type: 'favBodyRuleEdit',
+          ruleId: rule.id,
+          name: rule.name,
+          startTag: rule.startTag,
+          endTag: rule.endTag,
+        };
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-set-active') {
+        const rid = actionEl.getAttribute('data-rule-id') || 'auto';
+        const cfg = getFavBodyExtractConfig();
+        cfg.activeId = rid;
+        saveFavBodyExtractConfig(cfg);
+        if (state.previewCtx?.type === 'favDetail') {
+          state.previewCtx.selectedText = '';
+          uiCtx.renderPreviewModal();
+        }
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-move') {
+        const rid = actionEl.getAttribute('data-rule-id') || '';
+        const dir = Number(actionEl.getAttribute('data-dir')) || 0;
+        const cfg = getFavBodyExtractConfig();
+        const idx = cfg.rules.findIndex((r) => r.id === rid);
+        const targetIdx = idx + dir;
+        if (idx >= 0 && targetIdx >= 0 && targetIdx < cfg.rules.length) {
+          const [moved] = cfg.rules.splice(idx, 1);
+          cfg.rules.splice(targetIdx, 0, moved);
+          saveFavBodyExtractConfig(cfg);
+          if (state.previewCtx?.type === 'favDetail') {
+            state.previewCtx.selectedText = '';
+            uiCtx.renderPreviewModal();
+          }
+          uiCtx.renderSelectPopup();
+        }
+        return true;
+      }
+      if (action === 'fav-brm-del') {
+        const rid = actionEl.getAttribute('data-rule-id') || '';
+        const cfg = getFavBodyExtractConfig();
+        const target = cfg.rules.find((r) => r.id === rid);
+        if (!target) return true;
+        confirmBySetting('deleteData', {
+          title: '删除提取规则确认',
+          message: `确定要删除正文提取规则「${target.name}」吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            cfg.rules = cfg.rules.filter((r) => r.id !== rid);
+            if (cfg.activeId === rid) cfg.activeId = 'auto';
+            saveFavBodyExtractConfig(cfg);
+            if (sp.selectedIds instanceof Set) sp.selectedIds.delete(rid);
+            if (state.previewCtx?.type === 'favDetail') {
+              state.previewCtx.selectedText = '';
+              uiCtx.renderPreviewModal();
+            }
+            uiCtx.renderSelectPopup();
+            notify('info', `已删除规则「${target.name}」`);
+          },
+        });
+        return true;
+      }
+      if (action === 'fav-brm-toggle-batch') {
+        sp.batchMode = !sp.batchMode;
+        sp.selectedIds = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-batch-check') {
+        const rid = actionEl.getAttribute('data-rule-id') || '';
+        if (!rid) return true;
+        if (!(sp.selectedIds instanceof Set)) sp.selectedIds = new Set();
+        if (sp.selectedIds.has(rid)) sp.selectedIds.delete(rid);
+        else sp.selectedIds.add(rid);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-batch-all') {
+        sp.selectedIds = new Set(getFavBodyExtractConfig().rules.map((r) => r.id));
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-batch-none') {
+        sp.selectedIds = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'fav-brm-batch-del') {
+        const ids = Array.from(sp.selectedIds instanceof Set ? sp.selectedIds : []);
+        if (ids.length === 0) return true;
+        confirmBySetting('deleteData', {
+          title: `批量删除提取规则 (${ids.length} 条)`,
+          message: `确定要删除选中的 ${ids.length} 条正文提取规则吗？`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const delSet = new Set(ids);
+            const cfg = getFavBodyExtractConfig();
+            cfg.rules = cfg.rules.filter((r) => !delSet.has(r.id));
+            if (delSet.has(cfg.activeId)) cfg.activeId = 'auto';
+            saveFavBodyExtractConfig(cfg);
+            sp.selectedIds = new Set();
+            sp.batchMode = false;
+            if (state.previewCtx?.type === 'favDetail') {
+              state.previewCtx.selectedText = '';
+              uiCtx.renderPreviewModal();
+            }
+            uiCtx.renderSelectPopup();
+            notify('info', `已批量删除 ${ids.length} 条提取规则`);
+          },
+        });
+        return true;
+      }
+    }
+
     if (state.selectPopup?.type === 'favMoveFolder' && action === 'fav-move-pick') {
       const fav = favStore.items.find((x) => x.id === state.selectPopup.favId);
       const nextFid = actionEl.getAttribute('data-folder-id') || '';
@@ -3520,66 +3802,13 @@ export const favoritesUiModule = {
       }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
       if (action === 'fav-detail-mode') { pc.viewMode = actionEl.getAttribute('data-mode') || 'raw'; pc.selectedText = ''; uiCtx.renderPreviewModal(); return true; }
-      if (action === 'fav-body-tag-select') {
-        const ruleId = actionEl.getAttribute('data-rule-id') || 'auto';
-        const cfg = getFavBodyExtractConfig();
-        cfg.activeId = ruleId;
-        saveFavBodyExtractConfig(cfg);
-        pc.selectedText = '';
-        uiCtx.renderPreviewModal();
-        return true;
-      }
-      if (action === 'fav-body-tag-apply') {
-        const mode = actionEl.getAttribute('data-mode') || 'new';
-        const name = (previewLayerEl?.querySelector('#td-fav-body-tag-name')?.value || '').trim();
-        const startTag = (previewLayerEl?.querySelector('#td-fav-body-tag-start')?.value || '').trim();
-        const endTag = (previewLayerEl?.querySelector('#td-fav-body-tag-end')?.value || '').trim();
-        if (!startTag && !endTag) {
-          notify('warning', '请至少填写起始标签或结束标签');
-          return true;
-        }
-        const cfg = getFavBodyExtractConfig();
-        const ruleName = name || makeDefaultBodyRuleName(startTag, endTag);
-        if (mode === 'update' && cfg.activeId !== 'auto') {
-          const hit = cfg.rules.find((r) => r.id === cfg.activeId);
-          if (hit) {
-            hit.name = ruleName;
-            hit.startTag = startTag;
-            hit.endTag = endTag;
-            saveFavBodyExtractConfig(cfg);
-            pc.selectedText = '';
-            uiCtx.renderPreviewModal();
-            notify('success', `已更新规则「${ruleName}」`);
-            return true;
-          }
-        }
-        const newRule = { id: genId(), name: ruleName, startTag, endTag };
-        cfg.rules.push(newRule);
-        cfg.activeId = newRule.id;
-        saveFavBodyExtractConfig(cfg);
-        pc.selectedText = '';
-        uiCtx.renderPreviewModal();
-        notify('success', `已保存规则「${ruleName}」`);
-        return true;
-      }
-      if (action === 'fav-body-tag-del') {
-        const cfg = getFavBodyExtractConfig();
-        const target = cfg.activeId !== 'auto' ? cfg.rules.find((r) => r.id === cfg.activeId) : null;
-        if (!target) return true;
-        confirmBySetting('deleteData', {
-          title: '删除提取规则确认',
-          message: `确定要删除正文提取规则「${target.name}」吗？`,
-          confirmText: '确认删除',
-          confirmClass: 'danger',
-          onConfirm: () => {
-            cfg.rules = cfg.rules.filter((r) => r.id !== target.id);
-            cfg.activeId = 'auto';
-            saveFavBodyExtractConfig(cfg);
-            pc.selectedText = '';
-            uiCtx.renderPreviewModal();
-            notify('info', `已删除规则「${target.name}」`);
-          },
-        });
+      if (action === 'fav-open-body-rule-mgr') {
+        state.selectPopup = {
+          type: 'favBodyRuleManager',
+          batchMode: false,
+          selectedIds: new Set(),
+        };
+        uiCtx.renderSelectPopup();
         return true;
       }
       if (action === 'fav-add-highlight') {
