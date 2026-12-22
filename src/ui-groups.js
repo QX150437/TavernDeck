@@ -15,7 +15,7 @@ import {
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
-import { ICONS, uiCtx, openConfirm, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
@@ -489,17 +489,25 @@ export const groupsUiModule = {
         if (inp) state.modal.name = inp.value;
       }
       const scheme = ensureSchemesPool().find((s) => s.id === sid);
-      if (removeSchemeSource(sid, src)) {
-        const curPresetKey = state.presetName || '__default__';
-        if (state.modal?.type === 'bindings' && src === curPresetKey) {
-          state.modal.selectedIds.delete(sid);
-        }
-        uiCtx.renderMain();
-        if (state.modal?.type === 'bindings' || state.modal?.type === 'schemeForm') {
-          uiCtx.renderModal();
-        }
-        notify('info', `已解除方案「${scheme ? scheme.name : sid}」的源「${src}」`);
-      }
+      confirmBySetting('unbindAndRemove', {
+        title: '解除方案来源确认',
+        message: `确定要解除方案「${scheme ? scheme.name : sid}」的来源预设「${src}」吗？`,
+        confirmText: '确认解除',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          if (removeSchemeSource(sid, src)) {
+            const curPresetKey = state.presetName || '__default__';
+            if (state.modal?.type === 'bindings' && src === curPresetKey) {
+              state.modal.selectedIds.delete(sid);
+            }
+            uiCtx.renderMain();
+            if (state.modal?.type === 'bindings' || state.modal?.type === 'schemeForm') {
+              uiCtx.renderModal();
+            }
+            notify('info', `已解除方案「${scheme ? scheme.name : sid}」的源「${src}」`);
+          }
+        },
+      });
       return true;
     }
     if (action === 'toggle-bind-scheme' && state.modal?.type === 'bindings') {
@@ -511,10 +519,18 @@ export const groupsUiModule = {
       return true;
     }
     if (action === 'clear-bindings' && state.modal?.type === 'bindings') {
-      state.modal.selectedIds.clear();
-      modalLayerEl?.querySelectorAll("[data-action='toggle-bind-scheme']").forEach((cb) => {
-        cb.checked = false;
-        cb.closest('.td-bind-card, .td-picker-row')?.classList.remove('checked');
+      confirmBySetting('unbindAndRemove', {
+        title: '清空绑定确认',
+        message: '确定要取消勾选当前预设的全部方案绑定吗？',
+        confirmText: '全部取消',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          state.modal.selectedIds.clear();
+          modalLayerEl?.querySelectorAll("[data-action='toggle-bind-scheme']").forEach((cb) => {
+            cb.checked = false;
+            cb.closest('.td-bind-card, .td-picker-row')?.classList.remove('checked');
+          });
+        },
       });
       return true;
     }
@@ -530,7 +546,7 @@ export const groupsUiModule = {
     if (action === 'duplicate-scheme') { const s = getActiveScheme(); state.modal = { type: 'schemeForm', mode: 'duplicate', duplicateFromId: s.id, name: `${s.name} (副本)` }; uiCtx.renderModal(); return true; }
     if (action === 'delete-scheme') {
       const s = getActiveScheme();
-      openConfirm({ title: '删除方案确认', message: `确定要从全局方案池中永久删除方案「${s.name}」及其包含的所有分组配置吗？`, confirmText: '确认删除', onConfirm: () => { deleteActiveScheme(); uiCtx.renderMain(); } });
+      confirmBySetting('deleteData', { title: '删除方案确认', message: `确定要从全局方案池中永久删除方案「${s.name}」及其包含的所有分组配置吗？`, confirmText: '确认删除', onConfirm: () => { deleteActiveScheme(); uiCtx.renderMain(); } });
       return true;
     }
     if (action === 'submit-scheme-form' && state.modal?.type === 'schemeForm') {
@@ -573,7 +589,7 @@ export const groupsUiModule = {
     if (action === 'delete-group') {
       e.stopPropagation();
       const found = findGroupNode(getActiveScheme().groups, groupId); if (!found) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: `管理分组 · ${found.group.name}`, message: '你可以选择仅「清空分组」（保留该分组结构，清空其内部条目和子分组），或「确认删除」该分组。', confirmText: '确认删除',
         extraButton: { text: '清空分组', className: 'warn', onClick: () => { clearGroupContents(groupId); uiCtx.renderMain(); } },
         onConfirm: () => { if (state.activeGroupMenuId === groupId) state.activeGroupMenuId = null; deleteGroup(groupId); uiCtx.renderMain(); },
@@ -608,7 +624,7 @@ export const groupsUiModule = {
     if (action === 'toggle-entry') { e.stopPropagation(); const task = toggleEntryInGroup(groupId, itemKey); uiCtx.syncEntryStatesUI(); task.then(() => uiCtx.syncEntryStatesUI()); return true; }
     if (action === 'remove-entry') {
       const entry = state.catalog.byKey.get(itemKey);
-      openConfirm({ title: '移除条目确认', message: `确定要将「${entry ? entry.name : itemKey}」从此分组中移除吗？`, confirmText: '确认移除', onConfirm: () => { removeEntryFromGroup(groupId, itemKey); uiCtx.renderMainBodyOnly(); } });
+      confirmBySetting('unbindAndRemove', { title: '移除条目确认', message: `确定要将「${entry ? entry.name : itemKey}」从此分组中移除吗？`, confirmText: '确认移除', onConfirm: () => { removeEntryFromGroup(groupId, itemKey); uiCtx.renderMainBodyOnly(); } });
       return true;
     }
     if (action === 'preview-entry') {
@@ -661,7 +677,7 @@ export const groupsUiModule = {
           changeDetails.push(`替换文本修改 (${oldR.length}→${snap.replace_string.length}字)`);
         }
       }
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '保存更改确认',
         message: changeDetails.length > 0
           ? `确定要将对「${fields.name || item.name}」的以下修改保存并持久化吗？`
@@ -830,7 +846,7 @@ export const groupsUiModule = {
             getPresetRegexes('in_use', inUseDetail),
           ).lines;
         } catch (err) {}
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: '检测到未保存的预设修改',
           message: `当前预设「${prevName}」与原预设文件存在以下变动，切换至「${nextPreset}」前是否保存？`,
           details: diffDetails,

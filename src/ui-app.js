@@ -6,7 +6,7 @@ import {
 import { setDevUiContext, recordOpStep } from './dev-tools.js';
 import {
   state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, getSchemeSources, findGroupNode,
-  normalizeToolsLayout, flushBackendLogQueue,
+  normalizeToolsLayout, flushBackendLogQueue, flushBackendHostLogQueue,
 } from './store.js';
 import { refreshAllCatalogs, resolveGroupItemStatus } from './catalog.js';
 import { syncTopBarButton } from './native-ui.js';
@@ -21,7 +21,7 @@ import {
 } from './edit-draft.js';
 import {
   ICONS, ORB_STYLE_OPTIONS, editHistory, setUiContext,
-  getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, openConfirm, withBtnLoading,
+  getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, openConfirm, confirmBySetting, withBtnLoading,
   applyPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot, scheduleEditSnapshot,
 } from './ui-common.js';
 import { handleQuickInsertClick } from './ui-snippets.js';
@@ -726,7 +726,7 @@ function handleRootClick(e) {
       || (pc.type === 'mvuAiUpdate' && (pc.step === 'review' || !!pc.replyText))
     );
     if (hasAiReview) {
-      openConfirm({
+      confirmBySetting('discardDraft', {
         title: '关闭检视窗口确认',
         message: '当前 AI 生成的检视结果尚未写回，关闭后本次结果将会丢失，确定要关闭吗？',
         confirmText: '确认关闭',
@@ -889,9 +889,16 @@ function handleRootClick(e) {
   }
   if (action === 'edit-draft-discard') {
     const dk = actionEl.getAttribute('data-draft-key') || '';
-    clearEntryEditDraft(dk);
-    actionEl.closest("[data-role='edit-draft-banner']")?.remove();
-    notify('info', '已丢弃该条编辑草稿');
+    confirmBySetting('discardDraft', {
+      title: '丢弃编辑草稿确认',
+      message: '确定要丢弃该条未保存的编辑草稿吗？',
+      confirmText: '确认丢弃',
+      onConfirm: () => {
+        clearEntryEditDraft(dk);
+        actionEl.closest("[data-role='edit-draft-banner']")?.remove();
+        notify('info', '已丢弃该条编辑草稿');
+      },
+    });
     return;
   }
   if (action === 'preview-undo') {
@@ -938,7 +945,7 @@ function handleRootClick(e) {
         pushEditSnapshot(true);
       }
     },
-    openConfirm,
+    openConfirm: (cfg) => confirmBySetting('deleteData', cfg),
   })) {
     return;
   }
@@ -1159,6 +1166,7 @@ function onHostBeforeUnload() {
     flushActiveEditDraft(previewLayerEl, selectLayerEl);
   }
   flushBackendLogQueue();
+  flushBackendHostLogQueue();
 }
 
 function onHostVisibilityChange() {
@@ -1170,6 +1178,7 @@ function onHostVisibilityChange() {
       flushActiveEditDraft(previewLayerEl, selectLayerEl);
     }
     flushBackendLogQueue();
+    flushBackendHostLogQueue();
   }
 }
 

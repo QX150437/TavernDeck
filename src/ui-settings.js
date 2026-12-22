@@ -3,7 +3,7 @@ import {
   escapeHtml, genId, notify, normalizeColorInput,
   syncNotifyRuntimeConfig, showToastElement, logWarn, logError,
 } from './utils.js';
-import { state, saveStore } from './store.js';
+import { state, saveStore, DEFAULT_CONFIRM_OPTIONS } from './store.js';
 import {
   syncNativePresetCollapse, syncNativeToastHook, getTopBarPositionOptions,
 } from './native-ui.js';
@@ -12,10 +12,129 @@ import { moveWorldbookEntriesBatchBeforeIndex } from './worldbook-manager.js';
 import {
   ICONS, THEME_OPTIONS, ORB_STYLE_OPTIONS, TEXT_COLOR_PRESETS,
   TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS,
-  uiCtx, getOrbSize, openConfirm,
+  uiCtx, getOrbSize, openConfirm, confirmBySetting,
 } from './ui-common.js';
 
 let cropDrag = null;
+
+const CONFIRM_OPT_META = {
+  deleteData: {
+    title: '删除数据与内容（高风险）',
+    defaultOn: true,
+    items: [
+      '主面板：删除方案、删除分组（含清空分组选项）',
+      '预设管理：删除预设、预设条目、预设正则',
+      '世界书管理：删除世界书、世界书条目',
+      '双栏对比缝合：删除单条或批量移除条目',
+      '角色卡管理：删除角色卡（单删/批删）、历史对话、开场白、标签（单删/批删）',
+      'User 人设管理：删除人设、人设参考模板',
+      '收藏夹：删除收藏（单删/批删）、标签（单删/批删）、文件夹（单删/批删）、高亮与批注（单删/批删）',
+      '聊天笔记：删除笔记（单删/批删）、标签（单删/批删）、文件夹（单删/批删）',
+      '快照中心 / 存储管理：删除快照、后端日志文件（单天）',
+      'AI 编辑 / 编辑器：删除 AI 指令模板、快捷插入模板、单条 localStorage 记录',
+    ],
+  },
+  clearAndTrash: {
+    title: '清空集合与重置（高风险）',
+    defaultOn: true,
+    items: [
+      '设置：重置全部方案数据',
+      '存储管理：清空收藏夹 / 聊天笔记',
+      '存储管理：清空全部后端日志（总控台 / 酒馆扩展）',
+      '存储管理：清空全部 MVU 加精记录 / 清除单个聊天 MVU 加精记录',
+      '存储管理：清空 AI 指令模板 / 快捷插入模板',
+      '存储管理：清理自动备份快照 / 孤儿载荷',
+      '本地存储管理：一键清理建议项、清空回收站、彻底删除回收站批次',
+    ],
+  },
+  discardDraft: {
+    title: '丢弃草稿与关闭未保存（高风险）',
+    defaultOn: true,
+    items: [
+      '预设 / 世界书详情：关闭有未保存修改的编辑窗',
+      '预设 / 世界书对比缝合：关闭未保存的缝合窗、丢弃缝合草稿',
+      'AI 智能编辑 / 人设 AI / MVU AI：关闭未写回的检视窗口、结果返回时切换未保存编辑',
+      '角色卡编辑：带未保存修改跳转世界书管理',
+      '存储管理：清除单个或全部缝合草稿、清除 AI 编辑草稿（单个/全部）',
+      '单条目编辑器草稿横幅：丢弃未保存草稿',
+      '设置 / 存储管理：清除自定义悬浮球图标并恢复默认',
+    ],
+  },
+  saveAndApply: {
+    title: '保存、覆盖与恢复（中风险）',
+    defaultOn: true,
+    items: [
+      '主面板条目编辑：保存更改确认',
+      '预设管理 / 方案栏：切换预设或保存实时修改确认、保存预设详情确认、重复预设导入确认',
+      '世界书管理：保存世界书详情确认、重复世界书导入确认',
+      '双栏对比缝合：覆盖保存 A / B 侧确认、单条 Diff 覆盖确认',
+      '快照中心：恢复快照（预设/世界书/聊天/收藏/笔记）、撤回上次恢复、局部恢复差异、覆盖快照',
+      '存储管理 / 导入导出中心：迁移本地快照至后端、执行配置导入',
+    ],
+  },
+  unbindAndRemove: {
+    title: '解绑来源与移除关联（中风险）',
+    defaultOn: false,
+    items: [
+      '主面板：从分组移除条目',
+      '方案管理 / 方案绑定弹窗：解除方案来源预设绑定、全部不选（解绑）',
+      '预设详情：移入未添加池',
+      '角色卡编辑「基础」栏：移除已选的附加世界书',
+    ],
+  },
+  clearCacheAndLogs: {
+    title: '清空日志、缓存与忽略记录（中风险）',
+    defaultOn: false,
+    items: [
+      '运行日志 / 存储管理：清空总控台或酒馆/扩展日志显示缓冲',
+      '存储管理：移除或清空临时加载的未绑定世界书索引',
+      '存储管理：清除单个或全部预设的变量检测忽略记录',
+      '变量初始化检测：全部取消忽略',
+    ],
+  },
+  clearAiInputs: {
+    title: '清空 AI 输入与勾选（低风险）',
+    defaultOn: false,
+    items: [
+      'AI 智能编辑预设 / 世界书：清空修改/生成指令文本、已勾选待编辑条目',
+      'AI 编辑（通用参考条目）：清空已选参考条目',
+      'AI 编辑 / 生成 User 人设：清空人设指令文本',
+    ],
+  },
+};
+
+function getBrowserFullscreenEl() {
+  if (typeof document === 'undefined') return null;
+  return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+}
+
+function isBrowserFullscreenSupported() {
+  if (typeof document === 'undefined') return false;
+  const root = document.documentElement;
+  return !!(
+    document.fullscreenEnabled
+    || document.webkitFullscreenEnabled
+    || root?.requestFullscreen
+    || root?.webkitRequestFullscreen
+    || root?.msRequestFullscreen
+  );
+}
+
+async function toggleBrowserFullscreen() {
+  const fsEl = getBrowserFullscreenEl();
+  if (fsEl) {
+    if (typeof document.exitFullscreen === 'function') await document.exitFullscreen();
+    else if (typeof document.webkitExitFullscreen === 'function') await document.webkitExitFullscreen();
+    else if (typeof document.msExitFullscreen === 'function') await document.msExitFullscreen();
+    return false;
+  }
+  const el = document.documentElement;
+  if (typeof el.requestFullscreen === 'function') await el.requestFullscreen();
+  else if (typeof el.webkitRequestFullscreen === 'function') await el.webkitRequestFullscreen();
+  else if (typeof el.msRequestFullscreen === 'function') await el.msRequestFullscreen();
+  else throw new Error('当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”使用）');
+  return true;
+}
 
 function drawOrbCropCanvas() {
   const previewLayerEl = uiCtx.getPreviewLayer();
@@ -160,6 +279,13 @@ function syncSettingsBadges(modalLayerEl) {
   if (collapseEl) {
     collapseEl.textContent = (s.collapseGroupActions !== false || s.collapseEntryActions !== false) ? '已开启' : '未开启';
   }
+
+  const cOpts = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, s.confirmOptions || {});
+  const confirmOnCount = Object.keys(DEFAULT_CONFIRM_OPTIONS).filter((k) => !!cOpts[k]).length;
+  const confirmEl = modalLayerEl.querySelector("[data-role='settings-confirm-badge']");
+  if (confirmEl) {
+    confirmEl.textContent = `已开 ${confirmOnCount}/${Object.keys(DEFAULT_CONFIRM_OPTIONS).length}`;
+  }
 }
 
 function applyMoveTargetPick(sp, rawIdx) {
@@ -221,6 +347,35 @@ export function renderSelectPopup() {
     if (mod && typeof mod.renderSelectPopup === 'function' && mod.renderSelectPopup(sp, layer)) {
       return;
     }
+  }
+
+  if (sp.type === 'confirmOptDetail') {
+    const meta = CONFIRM_OPT_META[sp.key];
+    if (!meta) return;
+    const isOn = state.store?.settings?.confirmOptions?.[sp.key] ?? meta.defaultOn;
+    const listHtml = meta.items.map((txt) => `<li style='font-size:12.5px;line-height:1.55;color:var(--td-text);'>${escapeHtml(txt)}</li>`).join('');
+    layer.innerHTML = `
+      <div class='td-modal td-modal-sm'>
+        <div class='td-modal-head'>
+          <div class='td-modal-title'>${ICONS.help} ${escapeHtml(meta.title)}</div>
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
+        <div class='td-modal-body' style='gap:9px;'>
+          <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>
+            <span class='td-mode-tag ${isOn ? 'ok' : 'is-ignored'}'>当前：${isOn ? '已开启' : '已关闭'}</span>
+            <span class='td-src-badge'>默认：${meta.defaultOn ? '开启' : '关闭'}</span>
+          </div>
+          <div class='td-help-sec'>
+            <div class='td-help-sec-title'>受影响的功能（共 ${meta.items.length} 项）</div>
+            <ul class='td-help-list'>${listHtml}</ul>
+          </div>
+        </div>
+        <div class='td-modal-foot'>
+          <button type='button' class='td-btn primary' data-action='close-select-popup'>知道了</button>
+        </div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return;
   }
 
   if (sp.type === 'aiItemPreview') {
@@ -480,6 +635,10 @@ export const settingsUiModule = {
 
     const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
+    const isBrowserFs = !!getBrowserFullscreenEl();
+    const confirmOpts = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, s.confirmOptions || {});
+    const confirmKeys = Object.keys(DEFAULT_CONFIRM_OPTIONS);
+    const confirmOnCount = confirmKeys.filter((k) => !!confirmOpts[k]).length;
 
     modalLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
@@ -555,6 +714,13 @@ export const settingsUiModule = {
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
                 <div>
+                  <div class='td-setting-title'>浏览器网页全屏</div>
+                  <div class='td-setting-desc'>隐藏浏览器地址栏与标签页（部分移动端浏览器如 iOS Safari 可能不支持）</div>
+                </div>
+                <button type='button' class='td-btn sm ${isBrowserFs ? 'primary' : ''}' data-action='toggle-browser-fullscreen' data-role='browser-fs-btn'>${isBrowserFs ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`}</button>
+              </div>
+              <div class='td-setting-row'>
+                <div>
                   <div class='td-setting-title'>折叠酒馆原生预设设定区域</div>
                   <div class='td-setting-desc'>将酒馆预设下拉框下方的原生设定区域折叠，保留预设条目（可随时点横条原样展开）</div>
                 </div>
@@ -584,7 +750,7 @@ export const settingsUiModule = {
               <div class='td-setting-row'>
                 <div>
                   <div class='td-setting-title'>聊天划线快捷收藏/记笔记浮条</div>
-                  <div class='td-setting-desc'>在聊天正文中选中文字时弹出快捷浮条，一键收藏划线或记为笔记</div>
+                  <div class='td-setting-desc'>在聊天正文中选中文字时弹出快捷浮条，一键收藏词句、收藏全文或记为笔记</div>
                 </div>
                 <button type='button' class='td-switch ${enableSelQuickBar ? 'on' : ''}' data-action='toggle-selection-quick-bar'></button>
               </div>
@@ -688,6 +854,69 @@ export const settingsUiModule = {
             </div>
           </details>
 
+          <details class='td-storage-card td-storage-module' ${m.secConfirmOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secConfirmOpen'>
+              <span class='td-storage-module-title'>二次确认设置</span>
+              <span class='td-src-badge' data-role='settings-confirm-badge'>已开 ${confirmOnCount}/${confirmKeys.length}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div style='display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;'>
+                <button type='button' class='td-btn sm primary' data-action='confirm-opts-all-on'>全部启用</button>
+                <button type='button' class='td-btn sm' data-action='confirm-opts-all-off'>全部关闭</button>
+                <button type='button' class='td-btn sm warn' data-action='confirm-opts-reset'>恢复默认</button>
+              </div>
+              <div class='td-setting-row'>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>删除数据与内容（高风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='deleteData'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.deleteData ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='deleteData'></button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>清空集合与彻底删除（高风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='clearAndTrash'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.clearAndTrash ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearAndTrash'></button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>丢弃草稿与关闭未保存（高风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='discardDraft'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.discardDraft ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='discardDraft'></button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>保存、覆盖与恢复（中风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='saveAndApply'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.saveAndApply ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='saveAndApply'></button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>解绑来源与移除关联（中风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='unbindAndRemove'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.unbindAndRemove ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='unbindAndRemove'></button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>清空日志、缓存与忽略记录（中风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='clearCacheAndLogs'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.clearCacheAndLogs ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearCacheAndLogs'></button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div class='td-setting-title' style='flex:1;min-width:0;'>清空 AI 输入与勾选（低风险）</div>
+                <div style='display:flex;align-items:center;gap:8px;flex-shrink:0;'>
+                  <button type='button' class='td-btn xs' data-action='confirm-opt-info' data-key='clearAiInputs'>详情</button>
+                  <button type='button' class='td-switch ${confirmOpts.clearAiInputs ? 'on' : ''}' data-action='toggle-confirm-opt' data-key='clearAiInputs'></button>
+                </div>
+              </div>
+            </div>
+          </details>
+
           <details class='td-storage-card td-storage-module' ${m.secDataOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secDataOpen'>
               <span class='td-storage-module-title'>数据备份、日志与维护</span>
@@ -759,7 +988,56 @@ export const settingsUiModule = {
       return true;
     }
     if (action === 'trigger-orb-upload') { modalLayerEl?.querySelector('#td-orb-img-input')?.click(); return true; }
-    if (action === 'clear-orb-image') { state.store.settings.orbImage = ''; saveStore(state.store); uiCtx.renderOrb(); uiCtx.renderModal(); notify('info', '已恢复默认悬浮球图标'); return true; }
+    if (action === 'clear-orb-image') {
+      confirmBySetting('discardDraft', {
+        title: '清除悬浮球图标确认',
+        message: '确定要清除自定义悬浮球图标并恢复默认图标吗？',
+        confirmText: '确认清除',
+        onConfirm: () => {
+          state.store.settings.orbImage = '';
+          saveStore(state.store);
+          uiCtx.renderOrb();
+          uiCtx.renderModal();
+          notify('info', '已恢复默认悬浮球图标');
+        },
+      });
+      return true;
+    }
+    if (action === 'confirm-opt-info') {
+      const key = actionEl.getAttribute('data-key');
+      if (key && CONFIRM_OPT_META[key]) {
+        state.selectPopup = { type: 'confirmOptDetail', key };
+        renderSelectPopup();
+      }
+      return true;
+    }
+    if (action === 'toggle-confirm-opt') {
+      const key = actionEl.getAttribute('data-key');
+      if (!key || !Object.prototype.hasOwnProperty.call(DEFAULT_CONFIRM_OPTIONS, key)) return true;
+      const opts = state.store.settings.confirmOptions = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, state.store.settings.confirmOptions || {});
+      opts[key] = !opts[key];
+      saveStore(state.store);
+      actionEl.classList.toggle('on', !!opts[key]);
+      syncSettingsBadges(modalLayerEl);
+      return true;
+    }
+    if (action === 'confirm-opts-all-on' || action === 'confirm-opts-all-off' || action === 'confirm-opts-reset') {
+      const next = Object.assign({}, DEFAULT_CONFIRM_OPTIONS);
+      if (action === 'confirm-opts-all-on') {
+        Object.keys(next).forEach((k) => { next[k] = true; });
+      } else if (action === 'confirm-opts-all-off') {
+        Object.keys(next).forEach((k) => { next[k] = false; });
+      }
+      state.store.settings.confirmOptions = next;
+      saveStore(state.store);
+      modalLayerEl?.querySelectorAll("[data-action='toggle-confirm-opt']").forEach((el) => {
+        const k = el.getAttribute('data-key');
+        if (k) el.classList.toggle('on', !!next[k]);
+      });
+      syncSettingsBadges(modalLayerEl);
+      notify('success', action === 'confirm-opts-all-on' ? '已启用全部二次确认' : (action === 'confirm-opts-all-off' ? '已关闭全部二次确认' : '已恢复默认二次确认设置'));
+      return true;
+    }
 
     if (action === 'orb-crop-reset' && state.previewCtx?.type === 'orbCrop') {
       state.previewCtx.zoom = 1;
@@ -845,6 +1123,27 @@ export const settingsUiModule = {
     }
     if (action === 'preview-td-toast') {
       notify('success', '这是一条 TavernDeck 插件通知预览', { forceShow: true });
+      return true;
+    }
+    if (action === 'toggle-browser-fullscreen') {
+      if (!isBrowserFullscreenSupported()) {
+        notify('warning', '当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”获得全屏体验）');
+        return true;
+      }
+      toggleBrowserFullscreen()
+        .then((entered) => {
+          const btn = modalLayerEl?.querySelector("[data-role='browser-fs-btn']");
+          if (btn) {
+            btn.classList.toggle('primary', entered);
+            btn.innerHTML = entered ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`;
+          }
+          setTimeout(() => uiCtx.repositionUI(), 80);
+          notify('success', entered ? '已进入浏览器全屏模式' : '已退出浏览器全屏模式');
+        })
+        .catch((err) => {
+          logWarn('切换浏览器全屏失败', err);
+          notify('warning', `切换全屏失败: ${err?.message || err}`);
+        });
       return true;
     }
     if (action === 'toggle-native-preset-collapse') {
@@ -1055,7 +1354,7 @@ export const settingsUiModule = {
       return true;
     }
     if (action === 'clear-all-data') {
-      openConfirm({
+      confirmBySetting('clearAndTrash', {
         title: '重置方案数据确认', message: '确定要清空全部方案、分组与预设绑定关系吗？（预设快照将保留）此操作不可撤销。', confirmText: '确认重置',
         onConfirm: () => {
           const defId = genId();

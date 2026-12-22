@@ -18,7 +18,7 @@ import {
   buildPresetAttrRows, buildWbAttrRows, renderAttrDiffBoxHtml,
 } from './merge-ui.js';
 import {
-  ICONS, uiCtx, openConfirm, editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
+  ICONS, uiCtx, confirmBySetting, editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { updateDualMergeBody } from './ui-merge-panel.js';
@@ -533,7 +533,7 @@ export const mergeDialogsUiModule = {
       const baseName = bItem?.data?.name || bItem?.data?.id || `#${bItem?.data?.uid}`;
 
       if (dir === 'toBase' && sItem) {
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: '覆盖条目确认',
           message: bItem
             ? `确定要用 A 侧「${srcName}」覆盖 B 侧「${baseName}」吗？（可在主界面撤销）`
@@ -570,7 +570,7 @@ export const mergeDialogsUiModule = {
           },
         });
       } else if (dir === 'toSource' && bItem) {
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: '覆盖条目确认',
           message: sItem
             ? `确定要用 B 侧「${baseName}」覆盖 A 侧「${srcName}」吗？（可在主界面撤销）`

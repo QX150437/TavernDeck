@@ -14,7 +14,7 @@ import {
   buildDefaultWorldbookEntry, disableAllRecursionInEntries,
 } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -187,7 +187,7 @@ export const worldbooksUiModule = {
       const baseEntries = m.savedSnapshot ? reviveRegExpDeep(JSON.parse(m.savedSnapshot)) : [];
       diffDetails = describeWorldbookChanges(baseEntries, m.entries).lines;
     } catch (err) {}
-    openConfirm({
+    confirmBySetting('discardDraft', {
       title: '未保存修改确认',
       message: `世界书「${m.bookName}」有以下未保存变动，关闭后将会丢失，是否保存？`,
       details: diffDetails,
@@ -573,9 +573,16 @@ export const worldbooksUiModule = {
     }
     if (action === 'wbm-discard-detail-draft') {
       const name = actionEl.getAttribute('data-name') || '';
-      clearDetailEditDraft('worldbook', name);
-      uiCtx.renderModal();
-      notify('info', '已丢弃世界书编辑草稿');
+      confirmBySetting('discardDraft', {
+        title: '丢弃世界书编辑草稿确认',
+        message: `确定要丢弃世界书「${name}」未保存的编辑草稿吗？`,
+        confirmText: '确认丢弃',
+        onConfirm: () => {
+          clearDetailEditDraft('worldbook', name);
+          uiCtx.renderModal();
+          notify('info', '已丢弃世界书编辑草稿');
+        },
+      });
       return true;
     }
     if (action === 'wbm-resume-detail-draft') {
@@ -661,7 +668,7 @@ export const worldbooksUiModule = {
     if (action === 'wbm-export') { withBtnLoading(actionEl, () => exportWorldbookFile(actionEl.getAttribute('data-name')).catch((err) => { logError('导出世界书失败', err); notify('error', err.message || String(err)); })); return true; }
     if (action === 'wbm-delete') {
       const name = actionEl.getAttribute('data-name');
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除世界书确认', message: `确定要永久删除世界书「${name}」吗？`, confirmText: '确认删除',
         onConfirm: () => deleteWorldbookSafe(name).then(() => refreshWorldbookCatalog(false)).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('删除世界书失败', err); notify('error', err.message || String(err)); }),
       });
@@ -790,7 +797,7 @@ export const worldbooksUiModule = {
     }
     if (action === 'wbd-del-entry' && state.modal?.type === 'worldbookDetail') {
       const idx = Number(actionEl.getAttribute('data-idx')), entry = state.modal.entries[idx]; if (!entry) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除世界书条目确认', message: `确定要删除条目「${entry.name || `#${entry.uid}`}」吗？`, confirmText: '确认删除',
         onConfirm: () => {
           state.modal.entries.splice(idx, 1); state.modal.dirty = true;
@@ -871,7 +878,7 @@ export const worldbooksUiModule = {
         const baseEntries = m.savedSnapshot ? reviveRegExpDeep(JSON.parse(m.savedSnapshot)) : [];
         diffRes = describeWorldbookChanges(baseEntries, m.entries);
       } catch (err) {}
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: `保存世界书确认 · ${m.bookName}`,
         message: diffRes.hasChanges
           ? `检测到以下 ${diffRes.count} 项变动，确定要保存并持久化到世界书「${m.bookName}」吗？`
@@ -1032,7 +1039,7 @@ export const worldbooksUiModule = {
         await doImport(rawName);
         return;
       }
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '检测到重复世界书',
         message: `导入「${rawName}」时检测到以下同名或相似世界书，请选择处理方式：`,
         details: dup.matches.map((mt) => `${mt.name}（${mt.reason}）`),

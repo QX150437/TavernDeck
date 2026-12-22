@@ -609,7 +609,16 @@ let origPopupShow = null;
 function isPresetImportConfirmText(raw) {
   const s = String(raw || '').toLowerCase();
   if (!s) return false;
-  return /regex|正则|script|脚本|tavern[_\s-]?helper|js-slash-runner|preset|预设|导入|import|embedded|附带|包含/.test(s);
+  return /regex|正则|表达式|script|脚本|tavern[_\s-]?helper|js-slash-runner|酒馆助手|preset|预设|导入|import|embedded|附带|包含|嵌入|关联/.test(s);
+}
+
+function extractPopupText(content, dlg = null) {
+  const parts = [];
+  if (typeof content === 'string') parts.push(content);
+  else if (content?.textContent) parts.push(content.textContent);
+  else if (content?.[0]?.textContent) parts.push(content[0].textContent);
+  if (dlg?.textContent) parts.push(dlg.textContent);
+  return parts.join(' ').trim();
 }
 
 function clickPopupOkIfMatches(root) {
@@ -618,7 +627,7 @@ function clickPopupOkIfMatches(root) {
   dialogs.forEach((dlg) => {
     const txt = (dlg.textContent || '').trim();
     if (!isPresetImportConfirmText(txt)) return;
-    const okBtn = dlg.querySelector('.popup-button-ok, button[data-result="1"], .menu_button.popup-button-ok');
+    const okBtn = dlg.querySelector('.popup-button-ok, button[data-result="1"], .menu_button.popup-button-ok, .popup-controls button.popup-button-ok');
     if (okBtn && !okBtn.disabled) {
       try { okBtn.click(); } catch (e) {}
     }
@@ -641,7 +650,7 @@ async function withAutoConfirmPresetImport(taskFn) {
         origCallGenericPopup = st.callGenericPopup;
         st.callGenericPopup = function tdAutoPopup(content, type, inputValue, opts) {
           if (autoConfirmImportDepth > 0 && (type === st.POPUP_TYPE?.CONFIRM || type === 1 || type === undefined)) {
-            const txt = typeof content === 'string' ? content : (content?.textContent || content?.[0]?.textContent || '');
+            const txt = extractPopupText(content);
             if (!txt || isPresetImportConfirmText(txt)) {
               return Promise.resolve(st.POPUP_RESULT?.AFFIRMATIVE ?? 1);
             }
@@ -657,14 +666,15 @@ async function withAutoConfirmPresetImport(taskFn) {
         origPopupShow = st.Popup.prototype.show;
         st.Popup.prototype.show = function tdAutoPopupShow() {
           if (autoConfirmImportDepth > 0) {
-            const txt = this.dlg?.textContent || this.content?.textContent || '';
+            const txt = extractPopupText(this.content, this.dlg);
             if (isPresetImportConfirmText(txt)) {
+              const aff = st.POPUP_RESULT?.AFFIRMATIVE ?? 1;
               try {
-                const aff = st.POPUP_RESULT?.AFFIRMATIVE ?? 1;
+                this.result = aff;
                 if (typeof this.complete === 'function') this.complete(aff);
                 else if (typeof this.completeAffirmative === 'function') this.completeAffirmative();
               } catch (e) {}
-              return Promise.resolve(st.POPUP_RESULT?.AFFIRMATIVE ?? 1);
+              return Promise.resolve(aff);
             }
           }
           return origPopupShow.apply(this, arguments);
@@ -677,12 +687,20 @@ async function withAutoConfirmPresetImport(taskFn) {
       autoConfirmObserver = new MutationObserver((muts) => {
         if (autoConfirmImportDepth <= 0) return;
         muts.forEach((m) => {
+          if (m.type === 'attributes' && m.target && m.target.nodeType === 1) {
+            clickPopupOkIfMatches(m.target);
+          }
           m.addedNodes?.forEach((node) => {
             if (node && node.nodeType === 1) clickPopupOkIfMatches(node);
           });
         });
       });
-      autoConfirmObserver.observe(document.body, { childList: true, subtree: true });
+      autoConfirmObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['open'],
+      });
     }
   }
 
@@ -721,7 +739,7 @@ export async function importPresetWithAutoConfirm(targetName, rawText, rawObj = 
     await withAutoConfirmPresetImport(async () => {
       const ok = await callTH('importRawPreset', `${cleanName}.json`, jsonStr);
       if (ok === false) throw new Error('importRawPreset 返回失败');
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 450));
     });
     return cleanName;
   }

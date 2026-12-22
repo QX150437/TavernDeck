@@ -175,6 +175,22 @@ export function openConfirm(opts) {
   uiCtx.renderConfirmModal();
 }
 
+export function isConfirmEnabled(category) {
+  if (!category) return true;
+  const opts = state.store?.settings?.confirmOptions;
+  if (!opts || typeof opts !== 'object') return true;
+  if (Object.prototype.hasOwnProperty.call(opts, category)) return !!opts[category];
+  return true;
+}
+
+export function confirmBySetting(category, opts) {
+  if (isConfirmEnabled(category)) {
+    openConfirm(opts);
+  } else if (typeof opts?.onConfirm === 'function') {
+    opts.onConfirm();
+  }
+}
+
 export function openPrompt({
   title = '输入',
   message = '',

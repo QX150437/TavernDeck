@@ -5,7 +5,7 @@ import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { runAiPersonaEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, editHistory,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, editHistory,
   readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import {
@@ -359,7 +359,7 @@ function presentCompletedPersonaAiJob(job) {
     return;
   }
 
-  openConfirm({
+  confirmBySetting('discardDraft', {
     title: 'AI 人设生成已完成',
     message: 'AI 已生成 User 人设结果，当前正在编辑其他未保存内容，是否切换并打开检视界面？',
     confirmText: '打开检视',
@@ -917,7 +917,7 @@ export const personasUiModule = {
     if (action === 'per-del' && state.modal?.type === 'personaManager') {
       const id = actionEl.getAttribute('data-id');
       const name = actionEl.getAttribute('data-name') || id;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除 User 人设确认',
         message: `确定要永久删除 User 人设「${name}」吗？`,
         confirmText: '确认删除',
@@ -961,12 +961,20 @@ export const personasUiModule = {
         return true;
       }
       if (action === 'per-ai-clear-instruction') {
-        syncAiPreviewDraftInputs(previewLayerEl);
-        ai.instruction = '';
-        const ta = previewLayerEl?.querySelector('#td-per-ai-instruction');
-        if (ta) { ta.value = ''; ta.focus(); }
-        actionEl.disabled = true;
-        persistPersonaAiDraft(ai);
+        confirmBySetting('clearAiInputs', {
+          title: '清空指令确认',
+          message: '确定要清空当前的人设生成/修改指令吗？',
+          confirmText: '确认清空',
+          confirmClass: 'warn',
+          onConfirm: () => {
+            syncAiPreviewDraftInputs(previewLayerEl);
+            ai.instruction = '';
+            const ta = previewLayerEl?.querySelector('#td-per-ai-instruction');
+            if (ta) { ta.value = ''; ta.focus(); }
+            actionEl.disabled = true;
+            persistPersonaAiDraft(ai);
+          },
+        });
         return true;
       }
       if (action === 'per-ai-toggle-tpl-box') {
@@ -1022,7 +1030,7 @@ export const personasUiModule = {
         const tid = actionEl.getAttribute('data-tpl-id');
         const tpl = getPersonaTemplates().find((x) => x.id === tid);
         if (!tpl) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '删除人设模板确认',
           message: `确定要删除人设参考模板「${tpl.name}」吗？`,
           confirmText: '确认删除',

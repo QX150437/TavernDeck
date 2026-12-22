@@ -22,7 +22,7 @@ import {
   handleMergeUiClick, handleMergeUiInput,
 } from './merge-ui.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 
@@ -298,7 +298,7 @@ export const mergePanelUiModule = {
     const draftKey = isPreset ? 'preset' : 'worldbook';
     const sName = m.session.sourceName || m.session.oldName;
     const bName = m.session.baseName || m.session.newName;
-    openConfirm({
+    confirmBySetting('discardDraft', {
       title: '未保存的缝合修改',
       message: `${isPreset ? '预设' : '世界书'}对比缝合「${sName} ⇄ ${bName}」已有修改尚未写入，直接关闭不会生效，是否暂存草稿？`,
       confirmText: '放弃并关闭',
@@ -502,7 +502,15 @@ export const mergePanelUiModule = {
       }, '恢复中...');
       return true;
     }
-    if (action === 'discard-preset-merge-draft') { clearMergeDraft('preset'); uiCtx.renderModal(); return true; }
+    if (action === 'discard-preset-merge-draft') {
+      confirmBySetting('discardDraft', {
+        title: '丢弃预设缝合草稿确认',
+        message: '确定要丢弃未保存的预设对比缝合草稿吗？此操作不可撤销。',
+        confirmText: '确认丢弃',
+        onConfirm: () => { clearMergeDraft('preset'); uiCtx.renderModal(); },
+      });
+      return true;
+    }
     if (action === 'swap-merge-presets' && state.modal?.type === 'presetMergeSelect') {
       const srcSel = modalLayerEl?.querySelector('#td-merge-source-select'), baseSel = modalLayerEl?.querySelector('#td-merge-base-select');
       const a = srcSel ? srcSel.value : state.modal.sourceName, b = baseSel ? baseSel.value : state.modal.baseName;
@@ -570,7 +578,15 @@ export const mergePanelUiModule = {
       }), '恢复中...');
       return true;
     }
-    if (action === 'discard-wb-merge-draft') { clearMergeDraft('worldbook'); uiCtx.renderModal(); return true; }
+    if (action === 'discard-wb-merge-draft') {
+      confirmBySetting('discardDraft', {
+        title: '丢弃世界书缝合草稿确认',
+        message: '确定要丢弃未保存的世界书对比缝合草稿吗？此操作不可撤销。',
+        confirmText: '确认丢弃',
+        onConfirm: () => { clearMergeDraft('worldbook'); uiCtx.renderModal(); },
+      });
+      return true;
+    }
     if (action === 'swap-wb-merge' && state.modal?.type === 'wbMergeSelect') {
       const srcSel = modalLayerEl?.querySelector('#td-wb-merge-source-select'), baseSel = modalLayerEl?.querySelector('#td-wb-merge-base-select');
       const a = srcSel ? srcSel.value : state.modal.sourceName, b = baseSel ? baseSel.value : state.modal.baseName;
@@ -707,7 +723,7 @@ export const mergePanelUiModule = {
         }
         const itemName = item.data?.name || item.data?.id || `条目 #${item.data?.uid}`;
         const sideLabel = side === 'source' ? `A (${session.sourceName})` : `B (${session.baseName})`;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '删除条目确认',
           message: `确定要从 ${sideLabel} 中删除 #${idx + 1}「${itemName}」吗？（可在缝合界面撤销）`,
           confirmText: '确认删除',
@@ -734,7 +750,7 @@ export const mergePanelUiModule = {
       if (action === 'dual-batch-remove') {
         const set = side === 'source' ? session.sourceSelected : session.baseSelected;
         if (set.size === 0) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '移除条目确认',
           message: `确定要从当前「${side === 'source' ? session.sourceName : session.baseName}」草稿中移除所选 ${set.size} 个条目吗？（系统内置占位符将自动跳过保护）`,
           confirmText: '确认移除',
@@ -836,7 +852,7 @@ export const mergePanelUiModule = {
             diffDetails = describeWorldbookChanges(origList, session.sourceEntries.map((x) => x.data)).lines;
           }
         } catch (err) {}
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: '覆盖保存 A 确认',
           message: diffDetails.length > 0
             ? `确定要将 A 侧以下 ${diffDetails.length} 项变动覆盖保存到「${session.sourceName}」吗？（保存前会自动备份）`
@@ -892,7 +908,7 @@ export const mergePanelUiModule = {
             diffDetails = describeWorldbookChanges(origList, session.baseEntries.map((x) => x.data)).lines;
           }
         } catch (err) {}
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: '覆盖保存 B 确认',
           message: diffDetails.length > 0
             ? `确定要将 B 侧以下 ${diffDetails.length} 项变动覆盖保存到${isPreset ? '预设' : '世界书'}「${session.baseName}」吗？（保存前会自动备份）`

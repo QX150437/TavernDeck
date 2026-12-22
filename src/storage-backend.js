@@ -388,12 +388,16 @@ const pendingBackendLogs = [];
 let backendLogFlushTimer = null;
 let backendLogTaskChain = Promise.resolve();
 
+const pendingBackendHostLogs = [];
+let backendHostLogFlushTimer = null;
+let backendHostLogTaskChain = Promise.resolve();
+
 export function isBackendStorageAvailable() {
   return (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore();
 }
 
 export function getPendingBackendLogCount() {
-  return pendingBackendLogs.length;
+  return pendingBackendLogs.length + pendingBackendHostLogs.length;
 }
 
 function getLocalDateStr(ts = Date.now()) {
@@ -583,6 +587,142 @@ export function clearAllBackendLogDays() {
     return dates.length;
   });
   return backendLogTaskChain;
+}
+
+export function enqueueBackendHostLogPersist(entry) {
+  if (!entry || (entry.level !== 'WARN' && entry.level !== 'ERR')) return;
+  const date = entry.date || getLocalDateStr(entry.ts || Date.now());
+  pendingBackendHostLogs.push(Object.assign({}, entry, { date }));
+  if (backendHostLogFlushTimer) clearTimeout(backendHostLogFlushTimer);
+  backendHostLogFlushTimer = setTimeout(() => {
+    backendHostLogFlushTimer = null;
+    flushBackendHostLogQueue();
+  }, 500);
+}
+
+export function flushBackendHostLogQueue() {
+  if (backendHostLogFlushTimer) {
+    clearTimeout(backendHostLogFlushTimer);
+    backendHostLogFlushTimer = null;
+  }
+  backendHostLogTaskChain = backendHostLogTaskChain.then(async () => {
+    const ttStore = getTTStore();
+    if (pendingBackendHostLogs.length === 0 || (!hasTH('uploadTavernFile') && !ttStore)) return;
+    const store = backendCtx.getStore();
+    const batch = pendingBackendHostLogs.splice(0, pendingBackendHostLogs.length);
+    const byDate = new Map();
+    batch.forEach((item) => {
+      const d = item.date || getLocalDateStr(item.ts || Date.now());
+      if (!byDate.has(d)) byDate.set(d, []);
+      byDate.get(d).push(item);
+    });
+
+    for (const [date, items] of byDate.entries()) {
+      try {
+        const curMeta = store?.extensions?.backendHostLogDays?.[date] || null;
+        const prevFile = curMeta?.fileName ? normalizeBackendFileName(curMeta.fileName) : '';
+        const existingDoc = await readBackendLogJson([prevFile, `taverndeck_host_log_${date}.json`]);
+        const existingLogs = Array.isArray(existingDoc?.logs) ? existingDoc.logs : [];
+        const combined = [...existingLogs, ...items];
+        if (combined.length > 2000) combined.splice(0, combined.length - 2000);
+
+        const warnCount = combined.filter((x) => x.level === 'WARN').length;
+        const errCount = combined.filter((x) => x.level === 'ERR').length;
+        const updatedAt = Date.now();
+        const doc = { app: 'SillyTavernHostLogs', date, updatedAt, logs: combined };
+        const jsonStr = JSON.stringify(doc, null, 2);
+        const bytes = getUtf8ByteLength(jsonStr);
+        const desiredName = prevFile
+          ? `taverndeck_host_log_${date}_${Date.now().toString(36)}.json`
+          : `taverndeck_host_log_${date}.json`;
+
+        let fileName = '';
+        if (ttStore) {
+          await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'host_logs', key: date, data: jsonToBlob(jsonStr) });
+          fileName = makeTTStoreRef('host_logs', date);
+        } else {
+          const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
+          fileName = normalizeBackendFileName(actualName) || desiredName;
+        }
+        if (prevFile && prevFile !== fileName) {
+          await deleteBackendFileByName(prevFile, { silent: true });
+        }
+
+        if (store) {
+          store.extensions = store.extensions || {};
+          store.extensions.backendHostLogDays = store.extensions.backendHostLogDays || {};
+          store.extensions.backendHostLogDays[date] = {
+            date,
+            fileName,
+            count: combined.length,
+            warnCount,
+            errCount,
+            bytes,
+            updatedAt,
+          };
+          backendCtx.saveStore(store, { silent: true });
+        }
+      } catch (err) {
+        if (pendingBackendHostLogs.length < 200) {
+          pendingBackendHostLogs.push(...items.slice(0, 200 - pendingBackendHostLogs.length));
+        }
+      }
+    }
+  }).catch(() => {});
+  return backendHostLogTaskChain;
+}
+
+export async function getBackendHostLogDayDetail(date) {
+  await flushBackendHostLogQueue();
+  const store = backendCtx.getStore();
+  const meta = store?.extensions?.backendHostLogDays?.[date] || null;
+  const fileName = meta?.fileName ? normalizeBackendFileName(meta.fileName) : `taverndeck_host_log_${date}.json`;
+  const doc = await readBackendLogJson([meta?.fileName, `taverndeck_host_log_${date}.json`]);
+  if (!doc || !Array.isArray(doc.logs)) {
+    return { date, fileName, logs: [], missing: true };
+  }
+  return { date, fileName, logs: doc.logs, missing: false };
+}
+
+export function deleteBackendHostLogDay(date) {
+  for (let i = pendingBackendHostLogs.length - 1; i >= 0; i--) {
+    if (pendingBackendHostLogs[i].date === date) pendingBackendHostLogs.splice(i, 1);
+  }
+  backendHostLogTaskChain = backendHostLogTaskChain.then(async () => {
+    const store = backendCtx.getStore();
+    const map = store?.extensions?.backendHostLogDays;
+    const meta = map?.[date] || null;
+    const targetFile = meta?.fileName || `taverndeck_host_log_${date}.json`;
+    await deleteBackendFileByName(targetFile, { strict: !!meta?.fileName, silent: true });
+    if (map && Object.prototype.hasOwnProperty.call(map, date)) {
+      delete map[date];
+      if (Object.keys(map).length === 0) delete store.extensions.backendHostLogDays;
+      backendCtx.saveStore(store, { silent: true });
+    }
+  });
+  return backendHostLogTaskChain;
+}
+
+export function clearAllBackendHostLogDays() {
+  pendingBackendHostLogs.length = 0;
+  if (backendHostLogFlushTimer) {
+    clearTimeout(backendHostLogFlushTimer);
+    backendHostLogFlushTimer = null;
+  }
+  backendHostLogTaskChain = backendHostLogTaskChain.then(async () => {
+    const store = backendCtx.getStore();
+    const map = store?.extensions?.backendHostLogDays;
+    if (!map) return 0;
+    const dates = Object.keys(map);
+    for (const d of dates) {
+      const f = map[d]?.fileName || `taverndeck_host_log_${d}.json`;
+      await deleteBackendFileByName(f, { silent: true });
+    }
+    delete store.extensions.backendHostLogDays;
+    backendCtx.saveStore(store, { silent: true });
+    return dates.length;
+  });
+  return backendHostLogTaskChain;
 }
 
 export async function readBackendJsonFile(defaultName, metaFileName = '') {

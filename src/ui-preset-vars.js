@@ -1,7 +1,7 @@
 import { escapeHtml, cssEscape, notify, copyToClipboard } from './utils.js';
 import { state, saveStore } from './store.js';
 import { buildNewPromptEntry } from './preset-manager.js';
-import { ICONS, uiCtx } from './ui-common.js';
+import { ICONS, uiCtx, confirmBySetting } from './ui-common.js';
 
 let pvSearchTimer = null;
 
@@ -880,9 +880,17 @@ export const presetVarsUiModule = {
       return true;
     }
     if (action === 'pv-clear-ignored') {
-      clearIgnoredPresetVars();
-      uiCtx.renderPreviewModal();
-      notify('info', '已取消当前预设的所有变量/条目忽略');
+      confirmBySetting('clearCacheAndLogs', {
+        title: '全部取消忽略确认',
+        message: '确定要取消当前预设的所有变量和条目忽略记录吗？',
+        confirmText: '确认清除',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          clearIgnoredPresetVars();
+          uiCtx.renderPreviewModal();
+          notify('info', '已取消当前预设的所有变量/条目忽略');
+        },
+      });
       return true;
     }
     if (action === 'pv-reg-one' || action === 'pv-reg-entry' || action === 'pv-reg-all') {

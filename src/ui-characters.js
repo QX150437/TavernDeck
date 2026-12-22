@@ -17,7 +17,7 @@ import {
   loadCharacterExtensionOverview,
 } from './character-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, openPrompt, withBtnLoading,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading,
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -245,7 +245,7 @@ function renderGridItemHtml(c, batchMode, checked) {
         ${coverHtml}
         <div class='td-char-tile-badges'>
           ${c.isCurrent ? "<span class='td-mode-tag ok'>使用中</span>" : ''}
-          ${c.worldbook ? "<span class='td-src-badge'>📖</span>" : ''}
+          ${c.worldbook ? `<button type='button' class='td-src-badge td-char-wb-link' data-action='char-open-worldbook' data-book='${escapeHtml(c.worldbook)}' title='点击管理世界书「${escapeHtml(c.worldbook)}」'>📖</button>` : ''}
         </div>
         ${batchMode
           ? `<input type='checkbox' class='td-checkbox td-char-tile-chk' data-action='char-batch-check' data-avatar='${escapeHtml(c.avatar)}' ${checked ? 'checked' : ''} />`
@@ -1103,7 +1103,7 @@ export const charactersUiModule = {
         notify('error', err.message || String(err));
       });
       if (fromDetail) {
-        openConfirm({
+        confirmBySetting('discardDraft', {
           title: '跳转世界书管理',
           message: `确定要跳转到世界书「${bookName}」吗？当前未保存的角色卡编辑将会关闭。`,
           confirmText: '跳转',
@@ -1230,7 +1230,7 @@ export const charactersUiModule = {
         const sp = state.selectPopup;
         const arr = Array.from(sp.selected instanceof Set ? sp.selected : []);
         if (arr.length === 0) return true;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `批量删除标签 (${arr.length} 个)`,
           message: `确定要删除选中的 ${arr.length} 个标签并从所有角色卡中移除吗？`,
           confirmText: '确认删除',
@@ -1253,7 +1253,7 @@ export const charactersUiModule = {
       }
       if (action === 'char-tm-del') {
         const tag = actionEl.getAttribute('data-tag') || '';
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `删除标签 · ${tag}`,
           message: `确定要删除标签「${tag}」并从所有角色卡中移除吗？`,
           confirmText: '确认删除',
@@ -1470,7 +1470,7 @@ export const charactersUiModule = {
             notify('info', `已删除 ${targets.length} 张角色卡`);
           }, '删除中...').catch((err) => { logError('批量删除角色卡失败', err); notify('error', err.message || String(err)); });
         };
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `批量删除角色卡 (${targets.length} 张)`,
           message: `确定要删除选中的 ${targets.length} 张角色卡吗？此操作不可撤销。`,
           confirmText: '仅删卡片',
@@ -1678,7 +1678,7 @@ export const charactersUiModule = {
       if (action === 'char-del') {
         const avatar = actionEl.getAttribute('data-avatar') || '';
         const name = actionEl.getAttribute('data-name') || avatar;
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: `删除角色卡 · ${name}`,
           message: `确定要删除角色卡「${name}」吗？\n你可以选择仅删除卡片（保留聊天记录）或连同聊天记录一起删除。`,
           confirmText: '仅删卡片',
@@ -1788,7 +1788,7 @@ export const charactersUiModule = {
         const fname = actionEl.getAttribute('data-file') || '';
         if (!fname) return true;
         const label = fname.replace(/\.jsonl$/i, '');
-        openConfirm({
+        confirmBySetting('deleteData', {
           title: '删除历史对话确认',
           message: `确定要永久删除对话「${label}」吗？此操作不可撤销。`,
           confirmText: '确认删除',
@@ -1850,8 +1850,16 @@ export const charactersUiModule = {
       if (action === 'char-det-del-add-wb') {
         syncDetailDraftFromDom(pc, previewLayerEl);
         const book = actionEl.getAttribute('data-book') || '';
-        pc.draft.additionalWorldbooks = (pc.draft.additionalWorldbooks || []).filter((x) => x !== book);
-        uiCtx.renderPreviewModal();
+        confirmBySetting('unbindAndRemove', {
+          title: '移除附加世界书确认',
+          message: `确定要移除附加世界书「${book}」吗？（需点击「保存修改」生效）`,
+          confirmText: '确认移除',
+          confirmClass: 'warn',
+          onConfirm: () => {
+            pc.draft.additionalWorldbooks = (pc.draft.additionalWorldbooks || []).filter((x) => x !== book);
+            uiCtx.renderPreviewModal();
+          },
+        });
         return true;
       }
       if (action === 'char-fm-open-batch-replace') {
@@ -1900,9 +1908,17 @@ export const charactersUiModule = {
         syncDetailDraftFromDom(pc, previewLayerEl);
         const idx = Number(actionEl.getAttribute('data-idx'));
         if (pc.draft.firstMessages.length > 1 && idx >= 0 && idx < pc.draft.firstMessages.length) {
-          pc.draft.firstMessages.splice(idx, 1);
-          ensureFmHistories(pc).splice(idx, 1);
-          uiCtx.renderPreviewModal();
+          const label = idx === 0 ? '默认开场白' : `备选开场白 #${idx}`;
+          confirmBySetting('deleteData', {
+            title: '删除开场白确认',
+            message: `确定要删除「${label}」吗？（需点击「保存修改」生效）`,
+            confirmText: '确认删除',
+            onConfirm: () => {
+              pc.draft.firstMessages.splice(idx, 1);
+              ensureFmHistories(pc).splice(idx, 1);
+              uiCtx.renderPreviewModal();
+            },
+          });
         }
         return true;
       }

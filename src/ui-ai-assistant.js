@@ -8,7 +8,7 @@ import { buildDefaultWorldbookEntry } from './worldbook-manager.js';
 import {
   fetchModelsForApiTarget, runAiPresetEdit, runAiWorldbookEdit, stopAiGenerationRequest,
 } from './ai-preset-edit.js';
-import { ICONS, uiCtx, openConfirm } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting } from './ui-common.js';
 import {
   getAllSavedPresetNames, getAllWorldbookNames, getPresetRefItems, getWorldbookRefItemsSync,
   hydrateSelectedRefData, resolveAllSelectedReferenceItems, ensureAiRefDefaults,
@@ -204,7 +204,7 @@ function presentCompletedAiJob(job) {
     return;
   }
 
-  openConfirm({
+  confirmBySetting('discardDraft', {
     title: 'AI 编辑结果已返回',
     message: `AI 已处理完成并生成 ${ai.results.length} 条结果，当前正在编辑其他未保存内容，是否切换并打开检视界面？`,
     confirmText: '打开检视',
@@ -1190,19 +1190,35 @@ export const aiAssistantUiModule = {
       return true;
     }
     if (action === 'ai-clear-instruction' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
-      syncAiPreviewDraftInputs(previewLayerEl);
-      state.previewCtx.instruction = '';
-      const ta = previewLayerEl?.querySelector('#td-ai-instruction');
-      if (ta) { ta.value = ''; ta.focus(); }
-      actionEl.disabled = true;
-      persistAiEditDraft(state.previewCtx);
+      confirmBySetting('clearAiInputs', {
+        title: '清空指令确认',
+        message: '确定要清空当前的修改/生成指令文本吗？',
+        confirmText: '确认清空',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          syncAiPreviewDraftInputs(previewLayerEl);
+          state.previewCtx.instruction = '';
+          const ta = previewLayerEl?.querySelector('#td-ai-instruction');
+          if (ta) { ta.value = ''; ta.focus(); }
+          actionEl.disabled = true;
+          persistAiEditDraft(state.previewCtx);
+        },
+      });
       return true;
     }
     if (action === 'ai-clear-selected' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
-      syncAiPreviewDraftInputs(previewLayerEl);
-      state.previewCtx.selectedKeys.clear();
-      persistAiEditDraft(state.previewCtx);
-      uiCtx.renderPreviewModal();
+      confirmBySetting('clearAiInputs', {
+        title: '清空已选条目确认',
+        message: '确定要清除所有已勾选的待编辑条目吗？',
+        confirmText: '确认清除',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          syncAiPreviewDraftInputs(previewLayerEl);
+          state.previewCtx.selectedKeys.clear();
+          persistAiEditDraft(state.previewCtx);
+          uiCtx.renderPreviewModal();
+        },
+      });
       return true;
     }
     if (action === 'ai-clear-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
@@ -1257,7 +1273,7 @@ export const aiAssistantUiModule = {
       const tid = actionEl.getAttribute('data-tpl-id');
       const tpl = getAiInstructionTemplates().find((x) => x.id === tid);
       if (!tpl) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除指令模板确认',
         message: `确定要删除常用指令模板「${tpl.name}」吗？`,
         confirmText: '确认删除',

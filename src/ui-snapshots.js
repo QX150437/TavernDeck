@@ -4,10 +4,11 @@ import { getPresetRegexes } from './preset-manager.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import {
   captureCurrentSnapshotData, captureWorldbookSnapshotData, captureChatSnapshotData,
+  captureFavoritesSnapshotData, captureNotesSnapshotData,
   computeSnapshotDiff, computeDetailedSnapshotDiff, applySnapshot,
   applySelectiveSnapshot, saveSnapshotAsNewTarget, exportSingleSnapshotAsStandardJson,
 } from './snapshot.js';
-import { ICONS, uiCtx, formatByteSize, openConfirm, openPrompt, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, confirmBySetting, openPrompt, withBtnLoading } from './ui-common.js';
 
 export function updateSnapshotList() {
   const modalLayerEl = uiCtx.getModalLayer();
@@ -16,12 +17,13 @@ export function updateSnapshotList() {
   if (!listEl) return;
 
   const m = state.modal;
-  const kind = m.kind === 'worldbook' ? 'worldbook' : (m.kind === 'chat' ? 'chat' : 'preset');
-  const filter = m.filter || 'current';
+  const kind = ['worldbook', 'chat', 'favorites', 'notes'].includes(m.kind) ? m.kind : 'preset';
+  const isJournal = kind === 'favorites' || kind === 'notes';
+  const filter = m.filter || (isJournal ? 'all' : 'current');
   const q = (m.search || '').trim().toLowerCase();
   const st = getST();
   const curChatId = String(st?.getCurrentChatId?.() || st?.chatId || '').trim();
-  const targetFilterName = kind === 'worldbook' ? (m.targetBook || '') : (kind === 'chat' ? curChatId : (state.presetName || ''));
+  const targetFilterName = kind === 'worldbook' ? (m.targetBook || '') : (kind === 'chat' ? curChatId : (isJournal ? '' : (state.presetName || '')));
 
   const allByKind = (state.store.snapshots || []).filter((s) => (s.kind || 'preset') === kind);
   const snaps = allByKind
@@ -47,7 +49,7 @@ export function updateSnapshotList() {
   });
 
   if (snaps.length === 0) {
-    const emptyKindLabel = kind === 'worldbook' ? '世界书' : (kind === 'chat' ? '聊天' : '预设');
+    const emptyKindLabel = kind === 'worldbook' ? '世界书' : (kind === 'chat' ? '聊天' : (kind === 'favorites' ? '收藏夹' : (kind === 'notes' ? '聊天笔记' : '预设')));
     listEl.innerHTML = `<div class='td-group-empty'>${filter === 'current' ? `当前${emptyKindLabel}暂无快照，点击上方按钮即可创建` : '暂无匹配的快照'}</div>`;
     return;
   }
@@ -75,9 +77,11 @@ export function updateSnapshotList() {
     const isExpanded = m.expandedCardId === s.id;
     const isCompareBase = compareBaseId === s.id;
     const canCompare = compareBaseId && !isCompareBase;
-    const metaLabelHtml = isChat
-      ? `<span>角色: ${escapeHtml(s.charName || s.presetName || '未知')}</span><span>共 ${s.stats?.msgCount ?? s.stats?.totalCount ?? 0} 楼（用 ${s.stats?.userCount ?? 0} / AI ${s.stats?.aiCount ?? 0}）</span>`
-      : `<span>${kind === 'worldbook' ? '世界书' : '预设'}: ${escapeHtml(tName)}</span><span>启用 ${s.stats ? s.stats.enabledCount : 0}/${s.stats ? s.stats.totalCount : 0}</span>${kind === 'preset' && isFull && typeof s.stats?.regexCount === 'number' ? `<span>正则 ${s.stats.regexCount}</span>` : ''}`;
+    const metaLabelHtml = isJournal
+      ? `<span>共 ${s.stats?.totalCount ?? 0} 条 · ${s.stats?.folderCount ?? 0} 文件夹</span>`
+      : (isChat
+        ? `<span>角色: ${escapeHtml(s.charName || s.presetName || '未知')}</span><span>共 ${s.stats?.msgCount ?? s.stats?.totalCount ?? 0} 楼（用 ${s.stats?.userCount ?? 0} / AI ${s.stats?.aiCount ?? 0}）</span>`
+        : `<span>${kind === 'worldbook' ? '世界书' : '预设'}: ${escapeHtml(tName)}</span><span>启用 ${s.stats ? s.stats.enabledCount : 0}/${s.stats ? s.stats.totalCount : 0}</span>${kind === 'preset' && isFull && typeof s.stats?.regexCount === 'number' ? `<span>正则 ${s.stats.regexCount}</span>` : ''}`);
 
     return `
       <div class='td-snap-card ${s.pinned ? 'is-pinned' : ''} ${isCompareBase ? 'is-compare-base' : ''}'>
@@ -96,10 +100,10 @@ export function updateSnapshotList() {
         </div>
         <div class='td-snap-actions'>
           <button class='td-btn sm primary' data-action='apply-snapshot' data-snap-id='${escapeHtml(s.id)}'>${ICONS.check} 恢复</button>
-          <button class='td-btn sm' data-action='view-snapshot' data-snap-id='${escapeHtml(s.id)}'>${ICONS.eye} ${isChat ? '差异' : '差异/局部'}</button>
-          ${canCompare
+          ${!isJournal ? `<button class='td-btn sm' data-action='view-snapshot' data-snap-id='${escapeHtml(s.id)}'>${ICONS.eye} ${isChat ? '差异' : '差异/局部'}</button>` : ''}
+          ${!isJournal ? (canCompare
             ? `<button class='td-btn sm warn' data-action='compare-snapshot-with' data-snap-id='${escapeHtml(s.id)}'>与它对比</button>`
-            : `<button class='td-btn sm ${isCompareBase ? 'warn' : ''}' data-action='compare-snapshot-pick' data-snap-id='${escapeHtml(s.id)}'>${isCompareBase ? '待选对比...' : '对比'}</button>`}
+            : `<button class='td-btn sm ${isCompareBase ? 'warn' : ''}' data-action='compare-snapshot-pick' data-snap-id='${escapeHtml(s.id)}'>${isCompareBase ? '待选对比...' : '对比'}</button>`) : ''}
           <button class='td-btn sm icon-only ${isExpanded ? 'is-active' : ''}' data-action='toggle-snap-card-menu' data-snap-id='${escapeHtml(s.id)}' title='更多操作'>${ICONS.more}</button>
         </div>
         ${isExpanded ? `
@@ -155,6 +159,22 @@ function promptApplySnapshot(snapId) {
     });
   };
 
+  if (snap.kind === 'favorites' || snap.kind === 'notes') {
+    if (!hasFull) {
+      notify('warning', '该快照载荷缺失，无法恢复');
+      return;
+    }
+    const label = snap.kind === 'favorites' ? '收藏夹' : '聊天笔记';
+    confirmBySetting('saveAndApply', {
+      title: `恢复${label}快照 · ${snap.name}`,
+      message: `确定要将${label}恢复至快照状态（共 ${snap.stats?.totalCount ?? 0} 条 · ${snap.stats?.folderCount ?? 0} 文件夹）吗？\n恢复前会自动生成一份当前状态的自动备份。`,
+      confirmText: `确认还原${label}`,
+      confirmClass: 'danger',
+      onConfirm: () => finishApply(true),
+    });
+    return;
+  }
+
   if (snap.kind === 'chat') {
     if (!hasFull) {
       notify('warning', '该聊天快照载荷缺失，无法恢复');
@@ -170,7 +190,7 @@ function promptApplySnapshot(snapId) {
     const crossWarn = isCross
       ? `\n⚠️ 跨聊天提示：此快照来自「${snap.charName || snap.presetName || snap.chatId}」，将覆盖当前打开的聊天记录。`
       : '';
-    openConfirm({
+    confirmBySetting('saveAndApply', {
       title: `恢复聊天快照 · ${snap.name}`,
       message: `确定要将当前聊天恢复至快照状态（共 ${snap.stats?.msgCount ?? snap.stats?.totalCount ?? 0} 楼）吗？\n恢复前会自动生成一份当前聊天的自动备份，支持一键撤回。${crossWarn}`,
       confirmText: isCross ? '仍覆盖当前聊天' : '确认还原聊天',
@@ -186,7 +206,7 @@ function promptApplySnapshot(snapId) {
     const exists = allBooks.includes(bookName);
     if (!exists) {
       if (hasFull) {
-        openConfirm({
+        confirmBySetting('saveAndApply', {
           title: `原世界书已不存在 · ${bookName}`,
           message: `世界书「${bookName}」当前未找到。你可以直接重建该世界书，或另存为新名称：`,
           confirmText: `重建「${bookName}」`,
@@ -203,7 +223,7 @@ function promptApplySnapshot(snapId) {
     const diffs = computeSnapshotDiff(snap);
     const diffTip = `与当前「${bookName}」共有 ${diffs.length} 项开关差异。（恢复前会自动备份当前状态）`;
     if (hasFull) {
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: `恢复完整世界书快照 · ${snap.name}`,
         message: `${diffTip}\n请选择恢复方式：`,
         confirmText: '完整覆盖世界书',
@@ -215,7 +235,7 @@ function promptApplySnapshot(snapId) {
         onConfirm: () => finishApply(true),
       });
     } else {
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: `恢复世界书开关快照 · ${snap.name}`,
         message: `确定要将快照开关状态恢复到世界书「${bookName}」吗？\n${diffTip}`,
         confirmText: '确认恢复',
@@ -235,7 +255,7 @@ function promptApplySnapshot(snapId) {
   const diffTip = `与当前状态共有 ${diffs.length} 项开关差异。（恢复前会自动生成撤回备份）`;
 
   if (hasFull) {
-    openConfirm({
+    confirmBySetting('saveAndApply', {
       title: `恢复完整预设快照 · ${snap.name}`,
       message: `此快照为完整预设快照（来自「${srcName}」）。${diffTip}${crossWarn}\n请选择恢复方式：`,
       confirmText: isCross ? '仍还原到当前预设' : '完整还原预设',
@@ -247,7 +267,7 @@ function promptApplySnapshot(snapId) {
       onConfirm: () => finishApply(true),
     });
   } else {
-    openConfirm({
+    confirmBySetting('saveAndApply', {
       title: `恢复开关快照 · ${snap.name}`,
       message: `确定要将快照「${snap.name}」的开关状态应用到当前预设「${state.presetName}」吗？\n${diffTip}${crossWarn}`,
       confirmText: '确认恢复',
@@ -263,31 +283,38 @@ export const snapshotsUiModule = {
     const m = state.modal;
     if (!m) return false;
     const isWb = sp.kind === 'worldbook';
-    const targetName = sp.targetName || (isWb ? m.bookName : (m.presetName === 'in_use' ? state.presetName : m.presetName));
-    const mode = sp.mode === 'full' ? 'full' : 'state';
+    const isFav = sp.kind === 'favorites';
+    const isNote = sp.kind === 'notes';
+    const isJournal = isFav || isNote;
+    const kindLabel = isFav ? '收藏夹' : (isNote ? '聊天笔记' : (isWb ? '世界书' : '预设'));
+    const targetName = sp.targetName || (isJournal ? kindLabel : (isWb ? m.bookName : (m.presetName === 'in_use' ? state.presetName : m.presetName)));
+    const mode = isJournal ? 'full' : (sp.mode === 'full' ? 'full' : 'state');
+    const modeHtml = isJournal
+      ? `<div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>完整保存当前${kindLabel}的全部条目、文件夹与标签至酒馆后端文件，可在「快照中心」中查看与恢复。</div>`
+      : `<div class='td-seg-grid'>
+           <button type='button' class='td-seg-card ${mode === 'state' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='state' style='padding:8px 10px;'>
+             <div class='td-seg-title' style='font-size:12.5px;'>开关状态快照</div>
+             <div class='td-seg-desc'>极轻量，记录条目启用状态</div>
+           </button>
+           <button type='button' class='td-seg-card single-card ${mode === 'full' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='full' style='padding:8px 10px;'>
+             <div class='td-seg-title' style='font-size:12.5px;'>${isWb ? '完整世界书快照' : '完整预设快照'}</div>
+             <div class='td-seg-desc'>${isWb ? '含全部条目正文与策略' : '含全部正文、正则与生成参数'}</div>
+           </button>
+         </div>`;
 
     selectLayerEl.innerHTML = `
       <div class='td-modal td-modal-sm'>
         <div class='td-modal-head'>
-          <div class='td-modal-title'>${ICONS.camera} 新建${isWb ? '世界书' : '预设'}快照</div>
+          <div class='td-modal-title'>${ICONS.camera} 新建${kindLabel}快照</div>
           <button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
         </div>
         <div class='td-modal-body'>
-          <div style='font-size:12px;color:var(--td-text-muted);'>目标：<strong>${escapeHtml(targetName)}</strong>${m.dirty ? " <span class='td-mode-tag single'>含当前未保存编辑</span>" : ''}</div>
+          <div style='font-size:12px;color:var(--td-text-muted);'>目标：<strong>${escapeHtml(targetName)}</strong>${!isJournal && m.dirty ? " <span class='td-mode-tag single'>含当前未保存编辑</span>" : ''}</div>
           <div class='td-field'>
             <input class='td-input' id='td-qsnap-name' type='text' placeholder='快照名称（留空自动生成）' value='${escapeHtml(sp.name || '')}' style='height:34px;font-size:13.5px;' />
             <input class='td-input' id='td-qsnap-note' type='text' placeholder='备注说明（可选）' value='${escapeHtml(sp.note || '')}' style='height:34px;font-size:13.5px;' />
           </div>
-          <div class='td-seg-grid'>
-            <button type='button' class='td-seg-card ${mode === 'state' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='state' style='padding:8px 10px;'>
-              <div class='td-seg-title' style='font-size:12.5px;'>开关状态快照</div>
-              <div class='td-seg-desc'>极轻量，记录条目启用状态</div>
-            </button>
-            <button type='button' class='td-seg-card single-card ${mode === 'full' ? 'active' : ''}' data-action='qsnap-set-mode' data-mode='full' style='padding:8px 10px;'>
-              <div class='td-seg-title' style='font-size:12.5px;'>${isWb ? '完整世界书快照' : '完整预设快照'}</div>
-              <div class='td-seg-desc'>${isWb ? '含全部条目正文与策略' : '含全部正文、正则与生成参数'}</div>
-            </button>
-          </div>
+          ${modeHtml}
         </div>
         <div class='td-modal-foot'>
           <button class='td-btn' data-action='close-select-popup'>取消</button>
@@ -300,12 +327,15 @@ export const snapshotsUiModule = {
 
   renderModal(m, modalLayerEl) {
     if (m.type === 'snapshots') {
-      const kind = m.kind === 'worldbook' ? 'worldbook' : (m.kind === 'chat' ? 'chat' : 'preset');
+      const kind = ['worldbook', 'chat', 'favorites', 'notes'].includes(m.kind) ? m.kind : 'preset';
+      const isJournal = kind === 'favorites' || kind === 'notes';
       const mode = m.createMode || 'state';
       const allSnaps = state.store.snapshots || [];
       const presetSnaps = allSnaps.filter((s) => (s.kind || 'preset') === 'preset');
       const wbSnaps = allSnaps.filter((s) => s.kind === 'worldbook');
       const chatSnaps = allSnaps.filter((s) => s.kind === 'chat');
+      const favSnaps = allSnaps.filter((s) => s.kind === 'favorites');
+      const noteSnaps = allSnaps.filter((s) => s.kind === 'notes');
 
       const st = getST();
       const inChat = isInActiveChat();
@@ -318,8 +348,8 @@ export const snapshotsUiModule = {
         m.targetBook = (state.catalog.worldbook?.groups?.[0]?.bookName) || allBooks[0] || '';
       }
       const targetName = kind === 'worldbook' ? (m.targetBook || '') : (kind === 'chat' ? curChatId : (state.presetName || ''));
-      const curKindSnaps = kind === 'worldbook' ? wbSnaps : (kind === 'chat' ? chatSnaps : presetSnaps);
-      const latestForTarget = curKindSnaps
+      const curKindSnaps = kind === 'worldbook' ? wbSnaps : (kind === 'chat' ? chatSnaps : (kind === 'favorites' ? favSnaps : (kind === 'notes' ? noteSnaps : presetSnaps)));
+      const latestForTarget = isJournal ? null : curKindSnaps
         .filter((s) => (kind === 'chat' ? (s.chatId || s.targetName) : (s.targetName || s.presetName)) === targetName)
         .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))[0];
       const latestDiffs = latestForTarget ? computeSnapshotDiff(latestForTarget) : null;
@@ -353,7 +383,7 @@ export const snapshotsUiModule = {
         : `<option value=''>（暂无世界书）</option>`;
 
       const createOpen = !!m.createOpen;
-      const createBtnLabel = kind === 'worldbook' ? '世界书' : (kind === 'chat' ? '聊天' : '预设');
+      const createBtnLabel = kind === 'worldbook' ? '世界书' : (kind === 'chat' ? '聊天' : (kind === 'favorites' ? '收藏夹' : (kind === 'notes' ? '笔记' : '预设')));
 
       modalLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
@@ -366,10 +396,12 @@ export const snapshotsUiModule = {
             </div>
           </div>
           <div class='td-modal-body td-picker-body'>
-            <div class='td-source-tabs cols-3'>
-              <button type='button' class='td-source-tab ${kind === 'preset' ? 'active' : ''}' data-action='set-snap-kind' data-kind='preset'>预设 (${presetSnaps.length})</button>
-              <button type='button' class='td-source-tab ${kind === 'worldbook' ? 'active' : ''}' data-action='set-snap-kind' data-kind='worldbook'>世界书 (${wbSnaps.length})</button>
-              <button type='button' class='td-source-tab ${kind === 'chat' ? 'active' : ''}' data-action='set-snap-kind' data-kind='chat'>聊天 (${chatSnaps.length})</button>
+            <div class='td-source-tabs cols-5'>
+              <button type='button' class='td-source-tab ${kind === 'preset' ? 'active' : ''}' data-action='set-snap-kind' data-kind='preset'>预设(${presetSnaps.length})</button>
+              <button type='button' class='td-source-tab ${kind === 'worldbook' ? 'active' : ''}' data-action='set-snap-kind' data-kind='worldbook'>世界书(${wbSnaps.length})</button>
+              <button type='button' class='td-source-tab ${kind === 'chat' ? 'active' : ''}' data-action='set-snap-kind' data-kind='chat'>聊天(${chatSnaps.length})</button>
+              <button type='button' class='td-source-tab ${kind === 'favorites' ? 'active' : ''}' data-action='set-snap-kind' data-kind='favorites'>收藏(${favSnaps.length})</button>
+              <button type='button' class='td-source-tab ${kind === 'notes' ? 'active' : ''}' data-action='set-snap-kind' data-kind='notes'>笔记(${noteSnaps.length})</button>
             </div>
             ${undoBannerHtml}
             ${compareBannerHtml}
@@ -379,23 +411,27 @@ export const snapshotsUiModule = {
                   ? `<div style='display:flex;align-items:center;gap:6px;'><span class='td-bar-label' style='width:auto;'>目标世界书</span><select class='td-select' id='td-snap-wb-select'>${wbOptsHtml}</select></div>`
                   : (kind === 'chat'
                     ? `<label class='td-label'>当前聊天：${inChat ? `${escapeHtml(curCharName || curChatId)}（共 ${curChatCount} 楼）` : '未进入角色卡聊天'}</label>`
-                    : `<label class='td-label'>当前预设：${escapeHtml(state.presetName || '未知')}</label>`)}
+                    : (isJournal
+                      ? `<label class='td-label'>当前${createBtnLabel}：共 ${Number(state.store?.extensions?.[kind === 'favorites' ? 'favoritesMeta' : 'notesMeta']?.count) || 0} 条 · ${Number(state.store?.extensions?.[kind === 'favorites' ? 'favoritesMeta' : 'notesMeta']?.folderCount) || 0} 个文件夹</label>`
+                      : `<label class='td-label'>当前预设：${escapeHtml(state.presetName || '未知')}</label>`))}
                 <div style='display:grid;grid-template-columns:1.1fr 1fr;gap:6px;'>
                   <input class='td-input' id='td-snap-name-input' type='text' placeholder='快照名称（留空自动生成）' value='${escapeHtml(m.draftName || '')}' style='height:34px;font-size:13.5px;' />
                   <input class='td-input' id='td-snap-note-input' type='text' placeholder='备注说明（可选）' value='${escapeHtml(m.draftNote || '')}' style='height:34px;font-size:13.5px;' />
                 </div>
-                ${kind === 'chat'
-                  ? `<div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>完整保存当前聊天的全部消息楼层、Swipe 候选页、隐藏状态与 MVU 变量，存储于酒馆后端文件。</div>`
-                  : `<div class='td-seg-grid'>
-                       <button type='button' class='td-seg-card ${mode === 'state' ? 'active' : ''}' data-action='set-snap-mode' data-mode='state' style='padding:7px 10px;'>
-                         <div class='td-seg-title' style='font-size:12.5px;'>开关状态快照</div>
-                         <div class='td-seg-desc'>极轻量，记录条目启用状态</div>
-                       </button>
-                       <button type='button' class='td-seg-card single-card ${mode === 'full' ? 'active' : ''}' data-action='set-snap-mode' data-mode='full' style='padding:7px 10px;'>
-                         <div class='td-seg-title' style='font-size:12.5px;'>${kind === 'worldbook' ? '完整世界书快照' : '完整预设快照'}</div>
-                         <div class='td-seg-desc'>${kind === 'worldbook' ? '含全部条目正文、关键词与策略' : '含全部提示词、正则与生成参数'}</div>
-                       </button>
-                     </div>`}
+                ${isJournal
+                  ? `<div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>完整保存当前${createBtnLabel}的全部条目、文件夹与标签，存储于酒馆后端文件。</div>`
+                  : (kind === 'chat'
+                    ? `<div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>完整保存当前聊天的全部消息楼层、Swipe 候选页、隐藏状态与 MVU 变量，存储于酒馆后端文件。</div>`
+                    : `<div class='td-seg-grid'>
+                         <button type='button' class='td-seg-card ${mode === 'state' ? 'active' : ''}' data-action='set-snap-mode' data-mode='state' style='padding:7px 10px;'>
+                           <div class='td-seg-title' style='font-size:12.5px;'>开关状态快照</div>
+                           <div class='td-seg-desc'>极轻量，记录条目启用状态</div>
+                         </button>
+                         <button type='button' class='td-seg-card single-card ${mode === 'full' ? 'active' : ''}' data-action='set-snap-mode' data-mode='full' style='padding:7px 10px;'>
+                           <div class='td-seg-title' style='font-size:12.5px;'>${kind === 'worldbook' ? '完整世界书快照' : '完整预设快照'}</div>
+                           <div class='td-seg-desc'>${kind === 'worldbook' ? '含全部条目正文、关键词与策略' : '含全部提示词、正则与生成参数'}</div>
+                         </button>
+                       </div>`)}
                 <button class='td-btn primary' data-action='create-snapshot' style='width:100%;' ${kind === 'chat' && !inChat ? 'disabled' : ''}>${ICONS.camera} 保存为新${createBtnLabel}快照</button>
               </div>` : ''}
             ${statusHint ? `<div style='font-size:11.5px;color:var(--td-text-muted);padding:0 2px;flex-shrink:0;'>${escapeHtml(statusHint)}</div>` : ''}
@@ -403,7 +439,7 @@ export const snapshotsUiModule = {
               <input class='td-input' id='td-snap-search-input' type='text' placeholder='搜索快照名称、备注或来源...' value='${escapeHtml(m.search || '')}' />
             </div>
             <div class='td-filter-bar td-snap-filter-bar'>
-              <button class='td-chip' data-action='set-snapshot-filter' data-filter='current'>${kind === 'worldbook' ? '所选世界书' : (kind === 'chat' ? '当前聊天' : '当前预设')}</button>
+              ${!isJournal ? `<button class='td-chip' data-action='set-snapshot-filter' data-filter='current'>${kind === 'worldbook' ? '所选世界书' : (kind === 'chat' ? '当前聊天' : '当前预设')}</button>` : ''}
               <button class='td-chip' data-action='set-snapshot-filter' data-filter='all'>全部 (${curKindSnaps.length})</button>
               <button class='td-chip' data-action='set-snapshot-filter' data-filter='manual'>仅手动 (${curKindSnaps.filter((s) => !s.auto).length})</button>
               <button class='td-chip' data-action='set-snapshot-filter' data-filter='auto'>自动备份 (${curKindSnaps.filter((s) => s.auto).length})</button>
@@ -594,7 +630,11 @@ export const snapshotsUiModule = {
 
         withBtnLoading(actionEl, async () => {
           let snap = null;
-          if (sp.kind === 'worldbook' && m?.type === 'worldbookDetail') {
+          if (sp.kind === 'favorites') {
+            snap = await captureFavoritesSnapshotData(customName, { note: customNote });
+          } else if (sp.kind === 'notes') {
+            snap = await captureNotesSnapshotData(customName, { note: customNote });
+          } else if (sp.kind === 'worldbook' && m?.type === 'worldbookDetail') {
             const entries = cloneWorldbookEntries(m.entries || []);
             let enabledCount = 0;
             const entryStates = entries.map((ent) => {
@@ -674,7 +714,8 @@ export const snapshotsUiModule = {
             state.selectPopup = null;
             uiCtx.renderSelectPopup();
             uiCtx.renderMain();
-            notify('success', `已保存${sp.kind === 'worldbook' ? '世界书' : '预设'}快照「${snap.name}」`);
+            const savedKindLabel = sp.kind === 'favorites' ? '收藏夹' : (sp.kind === 'notes' ? '聊天笔记' : (sp.kind === 'worldbook' ? '世界书' : '预设'));
+            notify('success', `已保存${savedKindLabel}快照「${snap.name}」`);
           }
         }, '保存中...').catch((err) => {
           sp._saving = false;
@@ -711,8 +752,11 @@ export const snapshotsUiModule = {
     }
     if (action === 'set-snap-kind' && state.modal?.type === 'snapshots') {
       const rawKind = actionEl.getAttribute('data-kind');
-      const nextKind = rawKind === 'worldbook' ? 'worldbook' : (rawKind === 'chat' ? 'chat' : 'preset');
+      const nextKind = ['worldbook', 'chat', 'favorites', 'notes'].includes(rawKind) ? rawKind : 'preset';
       state.modal.kind = nextKind;
+      if (nextKind === 'favorites' || nextKind === 'notes') {
+        if (state.modal.filter === 'current') state.modal.filter = 'all';
+      }
       state.modal.compareBaseId = null;
       state.modal.expandedCardId = null;
       uiCtx.renderModal();
@@ -735,6 +779,38 @@ export const snapshotsUiModule = {
       const noteInp = modalLayerEl?.querySelector('#td-snap-note-input');
       const customName = (nameInp ? nameInp.value : state.modal.draftName || '').trim();
       const customNote = (noteInp ? noteInp.value : state.modal.draftNote || '').trim();
+
+      if (state.modal.kind === 'favorites') {
+        withBtnLoading(actionEl, () => captureFavoritesSnapshotData(customName, { note: customNote })
+          .then((snap) => {
+            state.store.snapshots = state.store.snapshots || [];
+            state.store.snapshots.unshift(snap);
+            saveStore(state.store);
+            state.modal.draftName = '';
+            state.modal.draftNote = '';
+            uiCtx.renderModal();
+            uiCtx.renderMain();
+            notify('success', `已保存收藏夹快照「${snap.name}」`);
+          })
+          .catch((err) => { logError('创建收藏夹快照失败', err); notify('error', err.message || String(err)); }), '保存中...');
+        return true;
+      }
+
+      if (state.modal.kind === 'notes') {
+        withBtnLoading(actionEl, () => captureNotesSnapshotData(customName, { note: customNote })
+          .then((snap) => {
+            state.store.snapshots = state.store.snapshots || [];
+            state.store.snapshots.unshift(snap);
+            saveStore(state.store);
+            state.modal.draftName = '';
+            state.modal.draftNote = '';
+            uiCtx.renderModal();
+            uiCtx.renderMain();
+            notify('success', `已保存聊天笔记快照「${snap.name}」`);
+          })
+          .catch((err) => { logError('创建聊天笔记快照失败', err); notify('error', err.message || String(err)); }), '保存中...');
+        return true;
+      }
 
       if (state.modal.kind === 'chat') {
         withBtnLoading(actionEl, () => captureChatSnapshotData(customName, { note: customNote })
@@ -787,7 +863,7 @@ export const snapshotsUiModule = {
     if (action === 'undo-last-restore') {
       const snap = (state.store.snapshots || []).find((s) => s.id === state.lastUndoSnapshotId);
       if (!snap) { notify('warning', '未找到可撤回的备份快照'); return true; }
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '撤回上次恢复确认',
         message: `确定要用备份「${snap.name}」还原回恢复前的状态吗？`,
         confirmText: '确认撤回',
@@ -906,7 +982,7 @@ export const snapshotsUiModule = {
       const snap = (state.store.snapshots || []).find((s) => s.id === actionEl.getAttribute('data-snap-id'));
       const { diff, selectedDiffIds } = state.snapshotDetailCtx;
       if (!snap || selectedDiffIds.size === 0) return true;
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '局部恢复差异确认',
         message: `确定要将选中的 ${selectedDiffIds.size} 项差异恢复到「${snap.kind === 'worldbook' ? snap.targetName : state.presetName}」吗？（恢复前会自动生成撤回备份）`,
         confirmText: '确认局部恢复',
@@ -943,7 +1019,7 @@ export const snapshotsUiModule = {
       const crossTip = !isWb && !isChat && snap.targetName && snap.targetName !== state.presetName
         ? `\n⚠️ 注意：该快照原属于「${snap.targetName}」，覆盖后来源将更新为当前预设「${state.presetName}」。`
         : '';
-      openConfirm({
+      confirmBySetting('saveAndApply', {
         title: '覆盖快照确认',
         message: `确定要用当前${isChat ? `聊天「${curTarget}」` : (isWb ? `世界书「${curTarget}」` : `预设「${curTarget}」`)}的状态覆盖更新快照「${snap.name}」吗？${crossTip}`,
         confirmText: '确认覆盖',
@@ -959,7 +1035,15 @@ export const snapshotsUiModule = {
             updateSnapshotList();
             notify('success', `快照「${snap.name}」已更新`);
           };
-          if (isChat) {
+          if (snap.kind === 'favorites') {
+            captureFavoritesSnapshotData(snap.name, { id: snap.id, createdAt: snap.createdAt, prevFileName: snap.payloadFile })
+              .then(applyFresh)
+              .catch((err) => { logError('覆盖收藏夹快照失败', err); notify('error', err.message || String(err)); });
+          } else if (snap.kind === 'notes') {
+            captureNotesSnapshotData(snap.name, { id: snap.id, createdAt: snap.createdAt, prevFileName: snap.payloadFile })
+              .then(applyFresh)
+              .catch((err) => { logError('覆盖笔记快照失败', err); notify('error', err.message || String(err)); });
+          } else if (isChat) {
             captureChatSnapshotData(snap.name, { id: snap.id, createdAt: snap.createdAt, prevFileName: snap.payloadFile })
               .then(applyFresh)
               .catch((err) => { logError('覆盖聊天快照失败', err); notify('error', err.message || String(err)); });
@@ -1008,7 +1092,7 @@ export const snapshotsUiModule = {
     if (action === 'delete-snapshot') {
       const snapId = actionEl.getAttribute('data-snap-id'), snap = (state.store.snapshots || []).find((s) => s.id === snapId);
       if (!snap) return true;
-      openConfirm({
+      confirmBySetting('deleteData', {
         title: '删除快照确认', message: `确定要永久删除快照「${snap.name}」吗？`, confirmText: '确认删除',
         onConfirm: () => {
           deleteSnapshotPayload(snap).then(() => {
