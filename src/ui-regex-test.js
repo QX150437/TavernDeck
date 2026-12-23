@@ -34,8 +34,8 @@ function buildRegexTestResultView(ctx) {
       <div class='td-regex-match-list td-scroll' style='gap:8px;'>
         ${res.matches.length > 0 ? `
           <div class='td-field' style='gap:4px;flex-shrink:0;'>
-            <label class='td-label' style='margin:0;font-size:11.5px;'>匹配后渲染预览</label>
-            <iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(res.renderedSrcdoc)}" style='min-height:150px;height:190px;flex:0 0 auto;'></iframe>
+            <label class='td-label' style='margin:0;font-size:11.5px;'>匹配后渲染预览（仅渲染匹配部分）</label>
+            <iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(res.matchesRenderedSrcdoc || res.renderedSrcdoc)}" style='min-height:150px;height:190px;flex:0 0 auto;'></iframe>
           </div>` : ''}
         ${matchCards}
       </div>`;
@@ -290,17 +290,20 @@ export function runRegexTest({ findRegex, replaceString, sampleText, trimStrings
     return replaced;
   });
 
-  let rawHtml = '';
-  try {
-    const th = getTH();
-    if (typeof th?.builtin?.renderMarkdown === 'function') {
-      rawHtml = th.builtin.renderMarkdown(outputText);
-    } else {
-      rawHtml = escapeHtml(outputText).replace(/\n/g, '<br>');
-    }
-  } catch (e) {
-    rawHtml = escapeHtml(outputText).replace(/\n/g, '<br>');
-  }
+  const renderMdSafe = (txt) => {
+    try {
+      const th = getTH();
+      if (typeof th?.builtin?.renderMarkdown === 'function') {
+        return th.builtin.renderMarkdown(txt);
+      }
+    } catch (e) {}
+    return escapeHtml(txt).replace(/\n/g, '<br>');
+  };
+
+  const rawHtml = renderMdSafe(outputText);
+  const matchesOnlyHtml = matches.length > 0
+    ? matches.map((mt) => sanitizeRenderHtml(renderMdSafe(mt.replaced))).join('<hr>')
+    : '';
 
   return {
     ok: true,
@@ -309,6 +312,7 @@ export function runRegexTest({ findRegex, replaceString, sampleText, trimStrings
     matches,
     outputText,
     renderedSrcdoc: buildSandboxSrcdoc(sanitizeRenderHtml(rawHtml)),
+    matchesRenderedSrcdoc: buildSandboxSrcdoc(matchesOnlyHtml),
   };
 }
 

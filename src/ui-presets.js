@@ -327,8 +327,6 @@ export const presetsUiModule = {
             <button type='button' class='td-btn sm primary' data-action='pm-add-regex' style='min-height:30px;'>${ICONS.plus} 新增</button>
           </div>
           <div class='td-compact-actions'>
-            <button type='button' class='td-btn xs ${batchMode ? 'primary' : ''}' data-action='pm-toggle-batch'>${batchMode ? `退出批量 (${selectedSet.size})` : '批量移动'}</button>
-            ${batchMode ? `<button type='button' class='td-btn xs warn' data-action='pm-batch-move'>移动所选</button>` : ''}
             <button type='button' class='td-btn xs' data-action='pm-open-diff-compare'>${ICONS.gitMerge} Diff 比对</button>
             <button type='button' class='td-btn xs' data-action='pm-open-var-check'>${ICONS.code} 变量检测</button>
             <button type='button' class='td-btn xs warn' data-action='pm-open-ai-edit'>${ICONS.sparkles} AI 编辑</button>
@@ -392,10 +390,7 @@ export const presetsUiModule = {
             <button type='button' class='td-btn sm primary' data-action='pm-add-prompt' data-list='${listName}' style='min-height:30px;'>${ICONS.plus} 新增</button>
           </div>
           <div class='td-compact-actions'>
-            <button type='button' class='td-btn xs ${batchMode ? 'primary' : ''}' data-action='pm-toggle-batch'>${batchMode ? `退出批量 (${selectedSet.size})` : '批量移动'}</button>
-            ${batchMode ? `<button type='button' class='td-btn xs warn' data-action='pm-batch-move'>移动所选</button>` : ''}
-            ${batchMode && tab === 'unused' ? `<button type='button' class='td-btn xs primary' data-action='pm-batch-join'>加入主列表</button>` : ''}
-            <button type='button' class='td-btn xs' data-action='pm-open-diff-compare'>${ICONS.gitMerge} Diff 比对${batchMode && selectedSet.size >= 2 ? ` (${selectedSet.size})` : ''}</button>
+            <button type='button' class='td-btn xs' data-action='pm-open-diff-compare'>${ICONS.gitMerge} Diff 比对</button>
             <button type='button' class='td-btn xs' data-action='pm-open-var-check'>${ICONS.code} 变量检测</button>
             <button type='button' class='td-btn xs warn' data-action='pm-open-ai-edit'>${ICONS.sparkles} AI 编辑</button>
           </div>

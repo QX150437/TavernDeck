@@ -594,8 +594,29 @@
 }
 .td-help-list {
   margin: 0; padding-left: 16px;
-  display: flex; flex-direction: column; gap: 4px;
+  display: flex; flex-direction: column; gap: 5px;
   font-size: 12px; line-height: 1.5; color: var(--td-text);
+}
+.td-help-item-hl {
+  list-style: none;
+  margin-left: -16px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--td-single-soft);
+  border-left: 3px solid var(--td-single);
+  color: var(--td-text);
+}
+.td-help-tip-tag {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--td-single);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+  vertical-align: 1px;
 }
 .td-title-clickable { display: block !important; cursor: pointer; text-decoration: underline dotted rgba(148, 163, 184, 0.55); text-underline-offset: 3px; flex: 1; }
 .td-title-clickable:hover { color: var(--td-accent); }
