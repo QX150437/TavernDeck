@@ -373,8 +373,6 @@ export const worldbooksUiModule = {
               <button type='button' class='td-btn sm primary' data-action='wbd-add-entry' style='min-height:30px;'>${ICONS.plus} 新增</button>
             </div>
             <div class='td-compact-actions'>
-              <button type='button' class='td-btn xs' data-action='wbd-batch-enable' data-val='1' title='开启当前筛选可见条目'>全开</button>
-              <button type='button' class='td-btn xs' data-action='wbd-batch-enable' data-val='0' title='关闭当前筛选可见条目'>全关</button>
               <button type='button' class='td-btn xs warn' data-action='wbd-disable-recursion' title='一键禁止全部条目递归'>${ICONS.ban} 禁递归</button>
               <button type='button' class='td-btn xs' data-action='wbd-open-batch-replace' title='批量查找并替换多个条目的名称、正文或关键词'>${ICONS.replace} 批量替换</button>
               <button type='button' class='td-btn xs warn' data-action='wbd-open-ai-edit'>${ICONS.sparkles} AI 编辑</button>

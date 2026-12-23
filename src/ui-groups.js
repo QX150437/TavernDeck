@@ -15,7 +15,8 @@ import {
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
-import { runAiGenerateAliases } from './ai-preset-edit.js';
+import { runAiGenerateAliases, fetchModelsForApiTarget, stopAiGenerationRequest } from './ai-preset-edit.js';
+import { CUSTOM_API_PREFIX, getCustomApiList, getCustomApiById, isApiSecretsLocked } from './api-manager.js';
 import { ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
@@ -365,6 +366,30 @@ export const groupsUiModule = {
       sp.drafts = {};
       items.forEach((it) => { sp.drafts[it.key] = getEntryAlias(it.key); });
     }
+    const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
+    const customApis = getCustomApiList();
+    const rawTarget = String(cfg.proxyPreset || '');
+    const selectedApi = rawTarget.startsWith(CUSTOM_API_PREFIX)
+      ? getCustomApiById(rawTarget.slice(CUSTOM_API_PREFIX.length))
+      : null;
+    const isCustom = !!selectedApi;
+    const apiOpts = [
+      `<option value='' ${!isCustom ? 'selected' : ''}>跟随酒馆当前连接</option>`,
+      ...customApis.map((api) => {
+        const val = `${CUSTOM_API_PREFIX}${api.id}`;
+        const suffix = api.keyStorage === 'session' ? ' (临时)' : (isApiSecretsLocked() ? ' [已锁定]' : '');
+        return `<option value='${escapeHtml(val)}' ${val === rawTarget ? 'selected' : ''}>${escapeHtml(api.name + suffix)}</option>`;
+      }),
+    ].join('');
+    const fetched = Array.isArray(state.aiFetchedModels) ? state.aiFetchedModels.slice() : [];
+    if (selectedApi?.model && !fetched.includes(selectedApi.model)) fetched.unshift(selectedApi.model);
+    if (cfg.model && !fetched.includes(cfg.model)) fetched.unshift(cfg.model);
+    const modelOpts = [
+      `<option value=''>${isCustom ? (selectedApi.model ? `默认 (${escapeHtml(selectedApi.model)})` : '未设默认模型') : '跟随酒馆当前模型'}</option>`,
+      ...fetched.map((m) => `<option value='${escapeHtml(m)}' ${m === cfg.model ? 'selected' : ''}>${escapeHtml(m)}</option>`),
+    ].join('');
+
+    const aiSec = sp.aiLoading ? Math.max(0, Math.floor((Date.now() - (sp.startedAt || Date.now())) / 1000)) : 0;
     const rowsHtml = items.length === 0
       ? "<div class='td-group-empty'>当前方案暂无条目</div>"
       : items.map((it) => `
@@ -383,8 +408,15 @@ export const groupsUiModule = {
           <div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>
             仅用于轻量模式显示精简名称，<strong>绝不修改原预设或条目</strong>。AI 生成时仅发送条目名称（不带正文，极省 token）。
           </div>
+          <div class='td-form-grid' style='gap:6px;flex-shrink:0;'>
+            <select class='td-select' id='td-alias-api-select' style='height:30px;font-size:12px;'>${apiOpts}</select>
+            <div style='display:flex;gap:5px;align-items:center;'>
+              <select class='td-select' id='td-alias-model-select' style='flex:1;min-width:0;height:30px;font-size:12px;'>${modelOpts}</select>
+              <button type='button' class='td-btn xs' data-action='alias-fetch-models' style='height:30px;flex-shrink:0;' ${state.aiFetchingModels ? 'disabled' : ''}>${state.aiFetchingModels ? '拉取中' : '拉取'}</button>
+            </div>
+          </div>
           <div style='display:flex;gap:6px;flex-wrap:wrap;'>
-            <button type='button' class='td-btn sm warn' data-action='alias-ai-gen' ${items.length === 0 ? 'disabled' : ''}>${ICONS.sparkles} AI 一键生成短别名</button>
+            <button type='button' class='td-btn sm ${sp.aiLoading ? 'danger' : 'warn'}' data-action='alias-ai-gen' ${items.length === 0 ? 'disabled' : ''}>${sp.aiLoading ? `停止生成 (${aiSec}s)` : `${ICONS.sparkles} AI 一键生成短别名`}</button>
             <button type='button' class='td-btn sm danger' data-action='alias-clear-all' ${items.length === 0 ? 'disabled' : ''}>清空本方案别名</button>
           </div>
           <div class='td-picker-list td-scroll'>${rowsHtml}</div>
@@ -562,20 +594,89 @@ export const groupsUiModule = {
           if (k) sp.drafts[k] = inp.value;
         });
       };
+      if (action === 'alias-fetch-models') {
+        syncDraftsFromDom();
+        const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
+        if (state.aiFetchingModels) return true;
+        state.aiFetchingModels = true;
+        uiCtx.renderSelectPopup();
+        fetchModelsForApiTarget(cfg.proxyPreset || '')
+          .then(({ models }) => {
+            state.aiFetchingModels = false;
+            state.aiFetchedModels = Array.isArray(models) ? models : [];
+            if (state.selectPopup?.type === 'entryAliasManager') uiCtx.renderSelectPopup();
+            notify(state.aiFetchedModels.length > 0 ? 'success' : 'warning', state.aiFetchedModels.length > 0 ? `已拉取 ${state.aiFetchedModels.length} 个模型` : '未获取到可用模型');
+          })
+          .catch((err) => {
+            state.aiFetchingModels = false;
+            if (state.selectPopup?.type === 'entryAliasManager') uiCtx.renderSelectPopup();
+            notify('error', `拉取模型失败: ${err?.message || err}`);
+          });
+        return true;
+      }
       if (action === 'alias-ai-gen') {
+        if (sp.aiLoading) {
+          if (Date.now() - (sp.startedAt || 0) < 350) return true;
+          sp._cancelled = true;
+          sp.aiLoading = false;
+          if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
+          try { sp._abortController?.abort(); } catch (err) {}
+          if (sp._generationId) stopAiGenerationRequest(sp._generationId);
+          sp._abortController = null;
+          sp._generationId = '';
+          uiCtx.renderSelectPopup();
+          notify('info', '已取消 AI 短别名生成');
+          return true;
+        }
         const items = collectSchemeUniqueItems(getActiveScheme());
         if (items.length === 0) return true;
         syncDraftsFromDom();
-        withBtnLoading(actionEl, async () => {
-          const apiCfg = state.store?.settings?.aiEditConfig || {};
-          const aliasMap = await runAiGenerateAliases({ items, apiCfg });
-          Object.assign(sp.drafts, aliasMap);
-          uiCtx.renderSelectPopup();
-          notify('success', `已生成 ${Object.keys(aliasMap).length} 个短别名预览，请核对后点击「保存别名」`);
-        }, '生成中...').catch((err) => {
-          logError('AI 生成短别名失败', err);
-          notify('error', err?.message || String(err));
-        });
+        const apiCfg = state.store?.settings?.aiEditConfig || {};
+        sp._cancelled = false;
+        sp.aiLoading = true;
+        sp.startedAt = Date.now();
+        sp._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        sp._generationId = `td_alias_${Date.now().toString(36)}`;
+        if (sp._timerId) clearInterval(sp._timerId);
+        sp._timerId = setInterval(() => {
+          if (!sp.aiLoading) { clearInterval(sp._timerId); sp._timerId = null; return; }
+          const btn = uiCtx.getSelectLayer()?.querySelector("[data-action='alias-ai-gen']");
+          if (btn) {
+            const sec = Math.max(0, Math.floor((Date.now() - (sp.startedAt || Date.now())) / 1000));
+            btn.textContent = `停止生成 (${sec}s)`;
+          }
+        }, 1000);
+        uiCtx.renderSelectPopup();
+
+        runAiGenerateAliases({
+          items,
+          apiCfg,
+          generationId: sp._generationId,
+          signal: sp._abortController?.signal,
+        })
+          .then((aliasMap) => {
+            if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
+            if (sp._cancelled) return;
+            sp.aiLoading = false;
+            sp._abortController = null;
+            sp._generationId = '';
+            Object.assign(sp.drafts, aliasMap);
+            if (state.selectPopup === sp) uiCtx.renderSelectPopup();
+            notify('success', `已生成 ${Object.keys(aliasMap).length} 个短别名预览，请核对后点击「保存别名」`);
+          })
+          .catch((err) => {
+            if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
+            sp.aiLoading = false;
+            sp._abortController = null;
+            sp._generationId = '';
+            if (sp._cancelled || err?.isAiAborted) {
+              if (state.selectPopup === sp) uiCtx.renderSelectPopup();
+              return;
+            }
+            if (state.selectPopup === sp) uiCtx.renderSelectPopup();
+            logError('AI 生成短别名失败', err);
+            notify('error', err?.message || String(err));
+          });
         return true;
       }
       if (action === 'alias-clear-all') {
@@ -960,6 +1061,14 @@ export const groupsUiModule = {
     }
     if (id === 'td-group-name-input' && state.modal?.type === 'groupForm') { state.modal.name = target.value; return true; }
     if (id === 'td-scheme-name-input' && state.modal?.type === 'schemeForm') { state.modal.name = target.value; return true; }
+    if (target.getAttribute('data-role') === 'alias-input' && state.selectPopup?.type === 'entryAliasManager') {
+      const k = target.getAttribute('data-item-key');
+      if (k) {
+        state.selectPopup.drafts = state.selectPopup.drafts || {};
+        state.selectPopup.drafts[k] = target.value;
+      }
+      return true;
+    }
     if (id === 'td-picker-search' && state.modal?.type === 'picker') { state.modal.query = target.value; state.modal.rangeAnchorKey = null; updatePickerList(); return true; }
     return false;
   },
@@ -968,6 +1077,23 @@ export const groupsUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id;
+    if (state.selectPopup?.type === 'entryAliasManager' && (id === 'td-alias-api-select' || id === 'td-alias-model-select')) {
+      const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
+      if (id === 'td-alias-api-select') {
+        const v = String(target.value || '');
+        const nextVal = v.startsWith(CUSTOM_API_PREFIX) ? v : '';
+        if (nextVal !== cfg.proxyPreset) {
+          cfg.proxyPreset = nextVal;
+          cfg.model = '';
+          state.aiFetchedModels = [];
+        }
+      } else {
+        cfg.model = String(target.value || '');
+      }
+      saveStore(state.store);
+      uiCtx.renderSelectPopup();
+      return true;
+    }
     if (id === 'td-preset-select') {
       const nextPreset = target.value; if (!nextPreset || nextPreset === state.presetName) return true;
       const prevName = state.presetName;

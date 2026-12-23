@@ -392,7 +392,6 @@ export const toolsUiModule = {
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>外观与界面设置${gv.hasOrbImage ? `（含悬浮球图标 ${formatByteSize(gv.orbImageBytes)}）` : ''}</span>
                   <span class='td-src-badge'>${formatByteSize(gv.settingsBytes)}</span>
-                  ${gv.hasOrbImage ? `<button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='orbImage'>管理</button>` : ''}
                 </div>
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>快照轻量索引元数据 (${gv.snapshotCount} 条)</span>
@@ -447,7 +446,6 @@ export const toolsUiModule = {
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>快照文件列表 (${bk.items.length} 个)</span>
                   <span class='td-src-badge'>${formatByteSize(bk.snapTotalBytes)}</span>
-                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='backendSnaps'>管理</button>
                 </div>
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>总控台警告/错误日志存档 (${bk.logItems.length} 天)</span>
@@ -462,17 +460,14 @@ export const toolsUiModule = {
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>收藏夹 (${bk.favoritesMeta ? `${bk.favoritesMeta.count} 条 · ${bk.favoritesMeta.folderCount} 文件夹` : '暂无'})</span>
                   <span class='td-src-badge'>${formatByteSize(bk.favoritesMeta?.bytes || 0)}</span>
-                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='favorites'>管理</button>
                 </div>
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>聊天笔记 (${bk.notesMeta ? `${bk.notesMeta.count} 条 · ${bk.notesMeta.folderCount} 文件夹` : '暂无'})</span>
                   <span class='td-src-badge'>${formatByteSize(bk.notesMeta?.bytes || 0)}</span>
-                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='notes'>管理</button>
                 </div>
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>插件 API 密钥 (${bk.apiSecretsMeta ? (bk.apiSecretsMeta.encrypted ? '已加密' : '未加密') : '暂无'})</span>
                   <span class='td-src-badge'>${formatByteSize(bk.apiSecretsMeta?.bytes || 0)}</span>
-                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='apiSecrets'>管理</button>
                 </div>
               </div>
               </div>
@@ -1006,6 +1001,10 @@ export const toolsUiModule = {
       if (!date) return true;
       const loader = logKind === 'host' ? getBackendHostLogDayDetail(date) : getBackendLogDayDetail(date);
       withBtnLoading(actionEl, () => loader.then((res) => {
+        if (state.selectPopup?.type === 'storageItemManager') {
+          state.selectPopup = null;
+          uiCtx.renderSelectPopup();
+        }
         state.previewKey = null;
         state.snapshotDetailId = null;
         state.previewCtx = { type: 'backendLogDay', logKind, date: res.date, fileName: res.fileName, logs: res.logs, missing: res.missing, filter: 'ALL' };

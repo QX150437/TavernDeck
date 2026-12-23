@@ -144,12 +144,21 @@ export function positionLitePanel() {
   const margin = 8;
   const isMob = isMobileViewport();
 
-  const desiredW = isMob
+  const savedLite = state.store.settings.litePanelSize;
+  const hasSavedW = savedLite && typeof savedLite.w === 'number' && !Number.isNaN(savedLite.w);
+  const hasSavedH = savedLite && typeof savedLite.h === 'number' && !Number.isNaN(savedLite.h);
+  const defaultW = isMob
     ? Math.min(300, Math.max(220, Math.round(vp.w - margin * 2)))
     : Math.min(340, Math.max(280, Math.round(vp.w * 0.34)));
-  const desiredMaxH = isMob
+  const defaultMaxH = isMob
     ? Math.min(460, Math.max(180, Math.round(vp.h * 0.62)))
     : Math.min(560, Math.max(220, Math.round(vp.h * 0.68)));
+  const desiredW = hasSavedW
+    ? Math.max(200, Math.min(Math.round(vp.w - margin * 2), Math.round(savedLite.w)))
+    : defaultW;
+  const desiredMaxH = hasSavedH
+    ? Math.max(160, Math.min(Math.round(vp.h - margin * 2), Math.round(savedLite.h)))
+    : defaultMaxH;
 
   const leftSpace = Math.floor(orbPos.x - gap - margin);
   const rightSpace = Math.floor(vp.w - (orbPos.x + sz) - gap - margin);

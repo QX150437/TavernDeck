@@ -239,11 +239,17 @@
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 6px;
+  padding: 0 6px 6px;
   display: flex;
   flex-direction: column;
   gap: 5px;
   position: relative;
+}
+.td-lite-body::before {
+  content: '';
+  display: block;
+  height: 1px;
+  flex-shrink: 0;
 }
 .td-lite-group {
   border: 1px solid var(--td-border);
@@ -336,7 +342,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
+}
+.td-lite-preview-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+#tavern-deck-root .td-lite-preview-btn svg {
+  width: 13px;
+  height: 13px;
 }
 .td-lite-empty {
   font-size: 11.5px;

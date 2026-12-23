@@ -363,6 +363,7 @@ export function createDefaultStore() {
       orbPosition: null,
       panelPosition: null,
       panelSize: null,
+      litePanelSize: null,
       fullscreen: false,
     },
     schemes: [{ id: defId, name: '默认方案', groups: [], sources: [] }],

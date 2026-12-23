@@ -289,12 +289,16 @@ function renderLiteGroupHtml(group, depth = 0) {
     const name = entry ? entry.name : (ref.name || ref.id || ref.uid || k);
     const displayName = getEntryAlias(k) || name;
     const unavailable = !entry;
+    const previewBtn = !unavailable
+      ? `<button type='button' class='td-icon-btn td-lite-preview-btn' data-action='lite-preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='预览条目'>${ICONS.eye}</button>`
+      : '';
     const ctrl = isMulti
       ? `<button type='button' class='td-switch sm ${enabled ? 'on' : ''}' data-action='lite-toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''}></button>`
       : `<button type='button' class='td-radio-btn' data-action='lite-toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''}><span class='td-radio-dot ${enabled ? 'on' : ''}'></span></button>`;
     return `
       <div class='td-lite-item ${unavailable ? 'is-disabled' : ''}' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>
-        <span class='td-lite-item-name' data-action='lite-show-full-name' data-full-name='${escapeHtml(name)}' title='${escapeHtml(name)}'>${escapeHtml(displayName)}</span>
+        <span class='td-lite-item-name' title='${escapeHtml(name)}'>${escapeHtml(displayName)}</span>
+        ${previewBtn}
         ${ctrl}
       </div>`;
   }).join('');
@@ -325,27 +329,14 @@ export function renderLitePanel() {
     liteEl.innerHTML = '';
     return;
   }
-  const visInfo = getVisibleSchemes(state.presetName);
   const activeScheme = getActiveScheme();
-  const presetList = (state.presetNames || []).filter((n) => n && n !== 'in_use');
-  if (state.presetName && state.presetName !== 'in_use' && !presetList.includes(state.presetName)) {
-    presetList.unshift(state.presetName);
-  }
-  const presetOpts = presetList
-    .map((pName) => `<option value='${escapeHtml(pName)}' ${pName === state.presetName ? 'selected' : ''}>${escapeHtml(pName)}</option>`)
-    .join('');
-  const schemeOpts = visInfo.schemes
-    .map((s) => `<option value='${escapeHtml(s.id)}' ${s.id === activeScheme.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`)
-    .join('');
   const groupsHtml = activeScheme.groups.length > 0
     ? activeScheme.groups.map((g) => renderLiteGroupHtml(g, 0)).join('')
     : `<div class='td-lite-empty' style='padding:18px 8px;'>当前方案暂无分组，可点击右上角展开完整版添加</div>`;
 
   liteEl.innerHTML = `
     <div class='td-lite-head'>
-      <select class='td-select td-lite-preset-sel' id='td-lite-preset-select' title='切换预设'>${presetOpts}</select>
-      <select class='td-select td-lite-scheme-sel' id='td-lite-scheme-select' title='切换方案'>${schemeOpts}</select>
-      <button type='button' class='td-icon-btn' data-action='lite-open-aliases' title='条目短别名管理（含 AI 一键精简）'>${ICONS.sparkles}</button>
+      <button type='button' class='td-icon-btn' data-action='lite-open-aliases' style='margin-right:auto;' title='条目短别名管理（含 AI 一键精简）'>${ICONS.sparkles}</button>
       <button type='button' class='td-icon-btn' data-action='lite-open-full' title='展开完整控制台'>${ICONS.maximize}</button>
       <button type='button' class='td-icon-btn' data-action='lite-close' title='收起'>${ICONS.close}</button>
     </div>
@@ -980,16 +971,35 @@ function handleRootClick(e) {
   if (action === 'lite-close') { setLiteOpen(false); return; }
   if (action === 'lite-open-full') { setLiteOpen(false); setPanelOpen(true); return; }
   if (action === 'lite-open-aliases') {
-    setLiteOpen(false);
-    setPanelOpen(true);
     state.selectPopup = { type: 'entryAliasManager', drafts: null, aiLoading: false };
     renderSelectPopup();
     return;
   }
-  if (action === 'lite-show-full-name') {
+  if (action === 'lite-preview-entry') {
     e.stopPropagation();
-    const fullName = actionEl.getAttribute('data-full-name') || actionEl.textContent || '';
-    if (fullName) notify('info', fullName, { title: '条目完整名称', forceShow: true, duration: 3800, skipLog: true });
+    const gid = actionEl.getAttribute('data-group-id');
+    const k = actionEl.getAttribute('data-item-key');
+    const activeScheme = getActiveScheme();
+    const found = gid ? findGroupNode(activeScheme.groups, gid) : null;
+    const refInGroup = found ? (found.group.items || []).find((it) => (it.key || makeItemKey(it)) === k) : null;
+    const st = resolveGroupItemStatus(refInGroup || { key: k }, activeScheme);
+    const entry = st.entry || state.catalog.byKey.get(k);
+    if (!entry) return;
+    let body = '';
+    if (entry.raw && typeof entry.raw.content === 'string') {
+      body = entry.raw.content;
+    } else if (entry.raw && (typeof entry.raw.find_regex === 'string' || typeof entry.raw.replace_string === 'string')) {
+      body = `查找正则:\n${entry.raw.find_regex || ''}\n\n替换为:\n${entry.raw.replace_string || ''}`;
+    } else {
+      body = '（该条目暂无可预览正文）';
+    }
+    state.selectPopup = {
+      type: 'aiItemPreview',
+      title: entry.name || k,
+      metas: [],
+      content: body,
+    };
+    renderSelectPopup();
     return;
   }
   if (action === 'lite-toggle-collapse') {
@@ -1198,16 +1208,6 @@ function handleRootInput(e) {
 
 function handleRootChange(e) {
   if (!e.target) return;
-  if (e.target.id === 'td-lite-preset-select') {
-    const nextPreset = e.target.value;
-    if (nextPreset && nextPreset !== state.presetName) performSwitchPreset(nextPreset);
-    return;
-  }
-  if (e.target.id === 'td-lite-scheme-select') {
-    setActiveSchemeId(e.target.value);
-    renderLitePanel();
-    return;
-  }
   setDevUiContext(describeCurrentUiLocation());
   const ctrlId = e.target.id || e.target.getAttribute('data-action') || e.target.tagName;
   recordOpStep(`修改控件 (${ctrlId})`);
