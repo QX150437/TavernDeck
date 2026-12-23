@@ -868,7 +868,8 @@ export const settingsUiModule = {
               <span class='td-src-badge' data-role='settings-entry-badge'>已开 ${entryCount}/3</span>
             </summary>
             <div class='td-storage-module-body'>
-              <div class='td-setting-row'><div><div class='td-setting-title'>悬浮球入口</div><div class='td-setting-desc'>无操作自动缩小变淡，靠边自动贴边收纳</div></div><button type='button' class='td-switch ${showOrb ? 'on' : ''}' data-action='toggle-entry-switch' data-key='showOrb'></button></div>
+              <div class='td-setting-row'><div><div class='td-setting-title'>悬浮球入口</div><div class='td-setting-desc'>无操作自动缩小变淡</div></div><button type='button' class='td-switch ${showOrb ? 'on' : ''}' data-action='toggle-entry-switch' data-key='showOrb'></button></div>
+              <div class='td-setting-row' data-role='orb-auto-edge-row' style='display:${showOrb ? 'flex' : 'none'};'><div><div class='td-setting-title'>悬浮球自动贴边</div><div class='td-setting-desc'>开启后闲置时向屏幕边缘缩入并逆时针旋转 90° 探出头像；关闭后仅原地缩小变淡</div></div><button type='button' class='td-switch ${s.orbAutoEdge !== false ? 'on' : ''}' data-action='toggle-orb-auto-edge'></button></div>
               <div class='td-setting-row'><div><div class='td-setting-title'>轻量模式（悬浮球快捷开关）</div><div class='td-setting-desc'>开启后点击悬浮球弹出跟随移动的极简开关浮窗（仅分组与条目开关；顶部栏/魔法棒仍打开完整版）</div></div><button type='button' class='td-switch ${s.liteMode ? 'on' : ''}' data-action='toggle-lite-mode'></button></div>
               <div class='td-setting-row'><div><div class='td-setting-title'>嵌入酒馆顶部导航栏</div><div class='td-setting-desc'>在酒馆最顶部图标栏中插入总控台快捷按钮</div></div><button type='button' class='td-switch ${enableTopBar ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableTopBarButton'></button></div>
               <div class='td-setting-row' data-role='topbar-pos-row' style='display:${enableTopBar ? 'flex' : 'none'};'><div><div class='td-setting-title'>顶部栏嵌入位置</div><div class='td-setting-desc'>当前：${escapeHtml(topPosName)}</div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='topBarPosition'>选择位置</button></div>
@@ -1373,13 +1374,26 @@ export const settingsUiModule = {
       s[key] = nextVal; saveStore(state.store);
       actionEl.classList.toggle('on', nextVal);
       syncSettingsBadges(modalLayerEl);
-      if (key === 'showOrb') uiCtx.applyOrbVisualState();
+      if (key === 'showOrb') {
+        uiCtx.applyOrbVisualState();
+        const edgeRow = modalLayerEl?.querySelector("[data-role='orb-auto-edge-row']");
+        if (edgeRow) edgeRow.style.display = nextVal ? 'flex' : 'none';
+      }
       if (key === 'enableExtButton') uiCtx.syncExtensionButton();
       if (key === 'enableTopBarButton') {
         uiCtx.syncTopBarUI();
         const posRow = modalLayerEl?.querySelector("[data-role='topbar-pos-row']");
         if (posRow) posRow.style.display = nextVal ? 'flex' : 'none';
       }
+      return true;
+    }
+    if (action === 'toggle-orb-auto-edge') {
+      const nextVal = !(state.store.settings.orbAutoEdge !== false);
+      state.store.settings.orbAutoEdge = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      uiCtx.applyOrbVisualState();
+      notify('info', nextVal ? '已开启悬浮球自动贴边（闲置缩入并旋转 90°）' : '已关闭自动贴边（闲置仅原地缩小变淡）');
       return true;
     }
     if (action === 'toggle-lite-mode') {

@@ -5,7 +5,7 @@ import {
 import {
   state, saveStore, ensureSchemesPool, getBoundSchemeIds, getVisibleSchemes,
   getActiveScheme, getSchemeSources, setPresetBindingsForPreset, removeSchemeSource,
-  setActiveSchemeId, findGroupNode,
+  setActiveSchemeId, findGroupNode, getEntryAlias, setEntryAlias, setEntryAliasesBatch, clearEntryAliasesByKeys,
   createOrUpdateScheme, deleteActiveScheme, createOrUpdateGroup,
   clearGroupContents, deleteGroup, removeEntryFromGroup, setGroupItems,
 } from './store.js';
@@ -15,7 +15,8 @@ import {
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
-import { ICONS, uiCtx, openConfirm, confirmBySetting, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
+import { runAiGenerateAliases } from './ai-preset-edit.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
@@ -92,6 +93,7 @@ export function renderGroupItemsListHtml(group) {
       ? `
         <div class='td-item-drawer'>
           ${foldBadge && !isOtherPreset ? `<span class='td-src-badge'>类型: ${escapeHtml(typeBadge)}</span>` : ''}
+          <button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='edit-entry-alias' data-item-key='${escapeHtml(k)}' data-item-name='${escapeHtml(name)}'>${ICONS.edit} 别名${getEntryAlias(k) ? `:${escapeHtml(getEntryAlias(k))}` : ''}</button>
           ${foldPreview && !unavailable ? `<button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.eye} 预览与编辑</button>` : ''}
           ${foldRemove ? `<button class='td-group-menu-btn danger' style='flex:0 1 auto;' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.minusCircle} 移出</button>` : ''}
         </div>`
@@ -334,7 +336,68 @@ export function updatePickerList() {
   if (selectedChipEl) selectedChipEl.textContent = `已勾选 (${selectedMap.size})`;
 }
 
+function collectSchemeUniqueItems(scheme) {
+  const seen = new Set();
+  const out = [];
+  const walk = (groups) => {
+    (groups || []).forEach((g) => {
+      (g.items || []).forEach((ref) => {
+        const st = resolveGroupItemStatus(ref, scheme);
+        const k = st.key;
+        if (!k || seen.has(k)) return;
+        seen.add(k);
+        const name = st.entry ? st.entry.name : String(ref.name || ref.id || ref.uid || k);
+        out.push({ key: k, name });
+      });
+      if (Array.isArray(g.children) && g.children.length > 0) walk(g.children);
+    });
+  };
+  walk(scheme?.groups || []);
+  return out;
+}
+
 export const groupsUiModule = {
+  renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type !== 'entryAliasManager') return false;
+    const scheme = getActiveScheme();
+    const items = collectSchemeUniqueItems(scheme);
+    if (!sp.drafts || typeof sp.drafts !== 'object') {
+      sp.drafts = {};
+      items.forEach((it) => { sp.drafts[it.key] = getEntryAlias(it.key); });
+    }
+    const rowsHtml = items.length === 0
+      ? "<div class='td-group-empty'>当前方案暂无条目</div>"
+      : items.map((it) => `
+          <div class='td-storage-row' style='padding:6px 9px;gap:6px;'>
+            <div style='flex:1;min-width:120px;font-size:12px;word-break:break-word;' title='${escapeHtml(it.name)}'>${escapeHtml(it.name)}</div>
+            <input type='text' class='td-input' data-role='alias-input' data-item-key='${escapeHtml(it.key)}' value='${escapeHtml(sp.drafts[it.key] ?? '')}' placeholder='短别名（留空用原名）' style='width:124px;height:28px;font-size:12px;border-radius:7px;flex-shrink:0;' />
+          </div>`).join('');
+
+    selectLayerEl.innerHTML = `
+      <div class='td-modal td-modal-tall'>
+        <div class='td-modal-head'>
+          <div class='td-modal-title'>${ICONS.sparkles} 条目短别名管理 · ${escapeHtml(scheme.name)} (${items.length})</div>
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
+        <div class='td-modal-body td-picker-body' style='gap:8px;'>
+          <div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>
+            仅用于轻量模式显示精简名称，<strong>绝不修改原预设或条目</strong>。AI 生成时仅发送条目名称（不带正文，极省 token）。
+          </div>
+          <div style='display:flex;gap:6px;flex-wrap:wrap;'>
+            <button type='button' class='td-btn sm warn' data-action='alias-ai-gen' ${items.length === 0 ? 'disabled' : ''}>${ICONS.sparkles} AI 一键生成短别名</button>
+            <button type='button' class='td-btn sm danger' data-action='alias-clear-all' ${items.length === 0 ? 'disabled' : ''}>清空本方案别名</button>
+          </div>
+          <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+        </div>
+        <div class='td-modal-foot'>
+          <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+          <button type='button' class='td-btn primary' data-action='alias-save-all'>${ICONS.save} 保存别名</button>
+        </div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return true;
+  },
+
   renderModal(m, modalLayerEl) {
     if (m.type === 'schemeForm') {
       const title = m.mode === 'rename' ? '重命名方案' : (m.mode === 'duplicate' ? '复制方案' : '新建方案');
@@ -469,6 +532,80 @@ export const groupsUiModule = {
       actionEl.remove();
       uiCtx.updateGroupItemsDom(groupId);
       return true;
+    }
+    if (action === 'edit-entry-alias') {
+      e.stopPropagation();
+      const origName = actionEl.getAttribute('data-item-name') || itemKey;
+      openPrompt({
+        title: '设置条目短别名（仅轻量模式生效）',
+        message: `原名称：${origName}\n留空则恢复显示原名称，不会修改原预设。`,
+        placeholder: '输入 2~8 字短别名...',
+        defaultValue: getEntryAlias(itemKey),
+        confirmText: '保存',
+        confirmClass: 'primary',
+        onConfirm: (val) => {
+          setEntryAlias(itemKey, val);
+          uiCtx.renderMainBodyOnly();
+          if (state.liteOpen) uiCtx.renderLitePanel();
+          notify('success', String(val || '').trim() ? '已保存条目短别名' : '已清除短别名');
+        },
+      });
+      return true;
+    }
+    if (state.selectPopup?.type === 'entryAliasManager') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      const syncDraftsFromDom = () => {
+        sp.drafts = sp.drafts || {};
+        selectLayerEl?.querySelectorAll("input[data-role='alias-input']").forEach((inp) => {
+          const k = inp.getAttribute('data-item-key');
+          if (k) sp.drafts[k] = inp.value;
+        });
+      };
+      if (action === 'alias-ai-gen') {
+        const items = collectSchemeUniqueItems(getActiveScheme());
+        if (items.length === 0) return true;
+        syncDraftsFromDom();
+        withBtnLoading(actionEl, async () => {
+          const apiCfg = state.store?.settings?.aiEditConfig || {};
+          const aliasMap = await runAiGenerateAliases({ items, apiCfg });
+          Object.assign(sp.drafts, aliasMap);
+          uiCtx.renderSelectPopup();
+          notify('success', `已生成 ${Object.keys(aliasMap).length} 个短别名预览，请核对后点击「保存别名」`);
+        }, '生成中...').catch((err) => {
+          logError('AI 生成短别名失败', err);
+          notify('error', err?.message || String(err));
+        });
+        return true;
+      }
+      if (action === 'alias-clear-all') {
+        const keys = collectSchemeUniqueItems(getActiveScheme()).map((x) => x.key);
+        confirmBySetting('clearAndTrash', {
+          title: '清空本方案短别名确认',
+          message: '确定要清空当前方案下所有条目的短别名吗？原条目名称不受影响。',
+          confirmText: '确认清空',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            clearEntryAliasesByKeys(keys);
+            sp.drafts = {};
+            if (state.liteOpen) uiCtx.renderLitePanel();
+            uiCtx.renderMainBodyOnly();
+            uiCtx.renderSelectPopup();
+            notify('info', '已清空本方案短别名');
+          },
+        });
+        return true;
+      }
+      if (action === 'alias-save-all') {
+        syncDraftsFromDom();
+        setEntryAliasesBatch(sp.drafts || {});
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderMainBodyOnly();
+        if (state.liteOpen) uiCtx.renderLitePanel();
+        notify('success', '已保存短别名设置');
+        return true;
+      }
     }
     if (action === 'toggle-item-drawer') {
       e.stopPropagation();

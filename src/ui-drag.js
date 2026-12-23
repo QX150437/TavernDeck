@@ -68,11 +68,12 @@ function getIdleOrbCoords(pos, vp, sz) {
   const hideOffset = Math.round(sz * 0.34);
   let x = pos.x;
   let y = pos.y;
-  if (pos.x <= EDGE) x = -hideOffset;
-  else if (pos.x >= vp.w - sz - EDGE) x = vp.w - sz + hideOffset;
-  else if (pos.y <= EDGE) y = -hideOffset;
-  else if (pos.y >= vp.h - sz - EDGE) y = vp.h - sz + hideOffset;
-  return { x, y };
+  let edge = '';
+  if (pos.x <= EDGE) { x = -hideOffset; edge = 'left'; }
+  else if (pos.x >= vp.w - sz - EDGE) { x = vp.w - sz + hideOffset; edge = 'right'; }
+  else if (pos.y <= EDGE) { y = -hideOffset; edge = 'top'; }
+  else if (pos.y >= vp.h - sz - EDGE) { y = vp.h - sz + hideOffset; edge = 'bottom'; }
+  return { x, y, edge };
 }
 
 export function clearOrbIdleTimer() {
@@ -116,15 +117,21 @@ export function applyOrbVisualState() {
     svg.style.width = `${iconSz}px`;
     svg.style.height = `${iconSz}px`;
   }
+  const autoEdge = state.store.settings.orbAutoEdge !== false;
+  const isIdle = !!state.orbIdle && !isAnyOpen && !orbDragging;
   orbEl.style.opacity = String(opacity);
   orbEl.classList.toggle('is-open', isAnyOpen);
-  orbEl.classList.toggle('is-idle', !!state.orbIdle && !isAnyOpen && !orbDragging);
+  orbEl.classList.toggle('is-idle', isIdle);
 
-  const drawPos = state.orbIdle && !isAnyOpen && !orbDragging
+  const idleInfo = isIdle && autoEdge
     ? getIdleOrbCoords(basePos, vp, sz)
-    : basePos;
-  orbEl.style.left = `${Math.round(vp.x + drawPos.x)}px`;
-  orbEl.style.top = `${Math.round(vp.y + drawPos.y)}px`;
+    : { x: basePos.x, y: basePos.y, edge: '' };
+  orbEl.classList.toggle('is-edge-peek', !!idleInfo.edge);
+  if (idleInfo.edge) orbEl.setAttribute('data-edge', idleInfo.edge);
+  else orbEl.removeAttribute('data-edge');
+
+  orbEl.style.left = `${Math.round(vp.x + idleInfo.x)}px`;
+  orbEl.style.top = `${Math.round(vp.y + idleInfo.y)}px`;
 }
 
 export function positionLitePanel() {
@@ -135,35 +142,95 @@ export function positionLitePanel() {
   const orbPos = getOrbPosition();
   const gap = 10;
   const margin = 8;
-  const width = Math.min(296, Math.max(220, Math.round(vp.w - margin * 2)));
-  const maxH = Math.min(460, Math.max(180, Math.round(vp.h * 0.64)));
+  const isMob = isMobileViewport();
 
-  liteEl.style.width = `${width}px`;
-  liteEl.style.maxHeight = `${maxH}px`;
+  const desiredW = isMob
+    ? Math.min(300, Math.max(220, Math.round(vp.w - margin * 2)))
+    : Math.min(340, Math.max(280, Math.round(vp.w * 0.34)));
+  const desiredMaxH = isMob
+    ? Math.min(460, Math.max(180, Math.round(vp.h * 0.62)))
+    : Math.min(560, Math.max(220, Math.round(vp.h * 0.68)));
 
-  const measuredH = Math.min(maxH, liteEl.offsetHeight || 260);
-  const orbCenterX = orbPos.x + sz / 2;
-  const orbCenterY = orbPos.y + sz / 2;
+  const leftSpace = Math.floor(orbPos.x - gap - margin);
+  const rightSpace = Math.floor(vp.w - (orbPos.x + sz) - gap - margin);
+  const topSpace = Math.floor(orbPos.y - gap - margin);
+  const bottomSpace = Math.floor(vp.h - (orbPos.y + sz) - gap - margin);
 
-  let left;
-  if (orbCenterX >= vp.w / 2) {
-    left = orbPos.x - width - gap;
-    if (left < margin) left = Math.max(margin, Math.min(vp.w - width - margin, orbPos.x + sz - width));
+  const bestSideX = rightSpace >= leftSpace ? 'right' : 'left';
+  const maxSideX = Math.max(leftSpace, rightSpace);
+  const bestSideY = bottomSpace >= topSpace ? 'bottom' : 'top';
+  const maxSideY = Math.max(topSpace, bottomSpace);
+
+  let width = desiredW;
+  let maxH = desiredMaxH;
+  let left = margin;
+  let top = margin;
+
+  const canPlaceHorizontally = maxSideX >= 210 && (maxSideX >= desiredW || maxSideX >= maxSideY);
+  if (canPlaceHorizontally) {
+    width = Math.min(desiredW, maxSideX);
+    maxH = desiredMaxH;
+    liteEl.style.width = `${width}px`;
+    liteEl.style.maxHeight = `${maxH}px`;
+    const measuredH = Math.min(maxH, liteEl.offsetHeight || 260);
+    left = bestSideX === 'left'
+      ? Math.max(margin, orbPos.x - width - gap)
+      : Math.min(vp.w - width - margin, orbPos.x + sz + gap);
+    top = (orbPos.y + sz / 2) > vp.h * 0.58
+      ? orbPos.y + sz - measuredH
+      : orbPos.y;
+    top = Math.max(margin, Math.min(vp.h - measuredH - margin, top));
   } else {
-    left = orbPos.x + sz + gap;
-    if (left + width > vp.w - margin) left = Math.max(margin, Math.min(vp.w - width - margin, orbPos.x));
+    width = Math.min(desiredW, Math.max(200, Math.round(vp.w - margin * 2)));
+    maxH = Math.max(140, Math.min(desiredMaxH, maxSideY));
+    liteEl.style.width = `${width}px`;
+    liteEl.style.maxHeight = `${maxH}px`;
+    const measuredH = Math.min(maxH, liteEl.offsetHeight || 220);
+    top = bestSideY === 'bottom'
+      ? Math.min(vp.h - measuredH - margin, orbPos.y + sz + gap)
+      : Math.max(margin, orbPos.y - measuredH - gap);
+    left = Math.round(orbPos.x + sz / 2 - width / 2);
+    left = Math.max(margin, Math.min(vp.w - width - margin, left));
   }
-
-  let top;
-  if (orbCenterY > vp.h * 0.58) {
-    top = orbPos.y + sz - measuredH;
-  } else {
-    top = orbPos.y;
-  }
-  top = Math.max(margin, Math.min(vp.h - measuredH - margin, top));
 
   liteEl.style.left = `${Math.round(vp.x + left)}px`;
   liteEl.style.top = `${Math.round(vp.y + top)}px`;
+}
+
+let liteStickyRaf = 0;
+
+export function updateLiteStickyHeaders() {
+  const liteEl = uiCtx.getLiteEl ? uiCtx.getLiteEl() : null;
+  if (!liteEl || !state.liteOpen) return;
+  const bodyEl = liteEl.querySelector('.td-lite-body');
+  if (!bodyEl) return;
+  const bodyTop = bodyEl.getBoundingClientRect().top;
+  bodyEl.querySelectorAll('.td-lite-group').forEach((grp) => {
+    const head = Array.from(grp.children).find((el) => el.classList.contains('td-lite-group-head'));
+    if (!head) return;
+    if (grp.classList.contains('collapsed')) {
+      head.classList.remove('is-stuck');
+      return;
+    }
+    const gRect = grp.getBoundingClientRect();
+    const hRect = head.getBoundingClientRect();
+    const isStuck = gRect.top < bodyTop - 0.5 && gRect.bottom > bodyTop + hRect.height + 4;
+    head.classList.toggle('is-stuck', isStuck);
+  });
+}
+
+export function bindLiteStickyScroll() {
+  const liteEl = uiCtx.getLiteEl ? uiCtx.getLiteEl() : null;
+  const bodyEl = liteEl?.querySelector('.td-lite-body');
+  if (!bodyEl || bodyEl.dataset.tdLiteStickyBound) return;
+  bodyEl.dataset.tdLiteStickyBound = '1';
+  bodyEl.addEventListener('scroll', () => {
+    if (liteStickyRaf) return;
+    liteStickyRaf = requestAnimationFrame(() => {
+      liteStickyRaf = 0;
+      updateLiteStickyHeaders();
+    });
+  }, { passive: true });
 }
 
 export function getDefaultPanelSize() {
