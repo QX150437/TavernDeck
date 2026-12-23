@@ -14,7 +14,7 @@ import {
   buildDefaultWorldbookEntry, disableAllRecursionInEntries,
 } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal, focusListRow,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -373,8 +373,6 @@ export const worldbooksUiModule = {
               <button type='button' class='td-btn sm primary' data-action='wbd-add-entry' style='min-height:30px;'>${ICONS.plus} 新增</button>
             </div>
             <div class='td-compact-actions'>
-              <button type='button' class='td-btn xs ${batchMode ? 'primary' : ''}' data-action='wbd-toggle-batch'>${batchMode ? `退出批量 (${selectedSet.size})` : '批量移动'}</button>
-              ${batchMode ? `<button type='button' class='td-btn xs warn' data-action='wbd-batch-move'>移动所选</button>` : ''}
               <button type='button' class='td-btn xs' data-action='wbd-batch-enable' data-val='1' title='开启当前筛选可见条目'>全开</button>
               <button type='button' class='td-btn xs' data-action='wbd-batch-enable' data-val='0' title='关闭当前筛选可见条目'>全关</button>
               <button type='button' class='td-btn xs warn' data-action='wbd-disable-recursion' title='一键禁止全部条目递归'>${ICONS.ban} 禁递归</button>
@@ -386,6 +384,11 @@ export const worldbooksUiModule = {
           <div class='td-modal-foot'><span data-role='wbd-dirty-label' style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>${isDirty ? '有未保存修改' : '已同步'}</span><button class='td-btn' data-action='wbd-back-list'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button><button class='td-btn primary' data-action='wbd-save-book'>${ICONS.save} 保存世界书</button></div>
         </div>`;
       uiCtx.syncOverlayBounds();
+      if (typeof m._pendingFocusIdx === 'number' && m._pendingFocusIdx >= 0) {
+        const focusIdx = m._pendingFocusIdx;
+        m._pendingFocusIdx = -1;
+        focusListRow(modalLayerEl, `.td-mgr-row[data-idx='${focusIdx}']`);
+      }
       return true;
     }
 
@@ -801,6 +804,8 @@ export const worldbooksUiModule = {
         copy.uid = state.modal.entries.reduce((mx, x) => Math.max(mx, Number(x.uid) || 0), 0) + 1;
         copy.name = `${copy.name || '条目'} (副本)`;
         state.modal.entries.splice(idx + 1, 0, copy); state.modal.dirty = true;
+        state.modal.query = '';
+        state.modal._pendingFocusIdx = idx + 1;
         if (state.modal.selectedIdx instanceof Set) state.modal.selectedIdx.clear();
         uiCtx.renderModal();
       }
@@ -875,6 +880,8 @@ export const worldbooksUiModule = {
       if (previewLayerEl?.querySelector('#td-edit-content')) eObj.content = snap?.content ?? '';
       if (state.previewCtx.isNew) {
         state.modal.entries.push(eObj);
+        state.modal.query = '';
+        state.modal._pendingFocusIdx = state.modal.entries.length - 1;
         clearEntryEditDraft(makeEntryDraftKey('wbNewEntry', state.modal.bookName));
       } else {
         state.modal.entries[state.previewCtx.idx] = eObj;

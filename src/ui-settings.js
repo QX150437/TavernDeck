@@ -293,6 +293,23 @@ function applyMoveTargetPick(sp, rawIdx) {
   const beforeIdx = Number(rawIdx);
   if (!m || Number.isNaN(beforeIdx)) return;
 
+  if (sp.type === 'moveRegexTarget' && m.type === 'regexManager') {
+    if (movePromptsBatchBeforeIndex(m.regexes, sp.fromIndices, beforeIdx)) {
+      const movedCount = Array.isArray(sp.fromIndices) ? sp.fromIndices.length : 1;
+      const focusIdx = Math.max(0, Math.min(m.regexes.length - 1, beforeIdx >= m.regexes.length ? m.regexes.length - movedCount : beforeIdx));
+      m._pendingFocusIdx = focusIdx;
+      state.selectPopup = null;
+      renderSelectPopup();
+      if (typeof sp.onAfterMove === 'function') sp.onAfterMove();
+      else uiCtx.renderModal();
+    } else {
+      notify('info', '正则位置未发生变化');
+      state.selectPopup = null;
+      renderSelectPopup();
+    }
+    return;
+  }
+
   if (sp.type === 'moveWbTarget' && m.type === 'worldbookDetail') {
     if (moveWorldbookEntriesBatchBeforeIndex(m.entries, sp.fromIndices, beforeIdx)) {
       m.dirty = true;
@@ -513,22 +530,77 @@ export function renderSelectPopup() {
   }
 
   if ((sp.type === 'movePromptTarget' && state.modal?.type === 'presetDetail')
-    || (sp.type === 'moveWbTarget' && state.modal?.type === 'worldbookDetail')) {
+    || (sp.type === 'moveWbTarget' && state.modal?.type === 'worldbookDetail')
+    || (sp.type === 'moveRegexTarget' && state.modal?.type === 'regexManager')) {
     const isWb = sp.type === 'moveWbTarget';
+    const isRm = sp.type === 'moveRegexTarget';
+    const isInsert = !isWb && !isRm && sp.mode === 'insertFromUnused';
+    const sourceList = isWb
+      ? (state.modal.entries || [])
+      : (isRm
+        ? (state.modal.regexes || [])
+        : (isInsert
+          ? (state.modal.data.prompts_unused || [])
+          : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || []))));
     const targetList = isWb
       ? (state.modal.entries || [])
-      : (sp.mode === 'insertFromUnused'
-        ? (state.modal.data.prompts || [])
-        : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || [])));
+      : (isRm
+        ? (state.modal.regexes || [])
+        : (isInsert
+          ? (state.modal.data.prompts || [])
+          : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || []))));
     const fromSet = new Set(sp.fromIndices || []);
-    const isInsert = !isWb && sp.mode === 'insertFromUnused';
+    const itemLabel = (item) => isWb ? (item.name || `条目 #${item.uid}`) : (item.script_name || item.name || item.id);
+    const unitWord = isRm ? '正则' : '条目';
+
+    if (sp.batchSelect) {
+      const selRowsHtml = sourceList.map((item, idx) => {
+        const chk = fromSet.has(idx);
+        return `
+          <div class='td-picker-row ${chk ? 'checked' : ''}' style='min-height:38px;padding:6px 10px;'>
+            <div class='td-picker-left'>
+              <input type='checkbox' class='td-checkbox' data-action='move-batch-check' data-idx='${idx}' ${chk ? 'checked' : ''} />
+              <span class='td-idx-badge'>#${idx + 1}</span>
+              <span class='td-item-name' style='font-size:12.5px;' title='${escapeHtml(itemLabel(item))}'>${escapeHtml(itemLabel(item))}</span>
+            </div>
+          </div>`;
+      }).join('');
+
+      layer.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>批量移动 · 勾选要移动的${unitWord}</div>
+            <div class='td-modal-head-actions'>
+              <button type='button' class='td-btn xs' data-action='move-toggle-batch'>返回单条</button>
+              <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+            </div>
+          </div>
+          <div class='td-modal-body'>
+            <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+              <span class='td-mode-tag multi' data-role='move-batch-count'>已选 ${fromSet.size}</span>
+              <button type='button' class='td-chip sm' data-action='move-batch-all'>全选 (${sourceList.length})</button>
+              <button type='button' class='td-chip sm' data-action='move-batch-none'>清空</button>
+            </div>
+            <div class='td-select-list td-scroll' style='max-height:320px;overflow-y:auto;'>
+              ${selRowsHtml || `<div class='td-group-empty'>暂无可选${unitWord}</div>`}
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='move-batch-next' data-role='move-batch-next-btn' ${fromSet.size === 0 ? 'disabled' : ''}>选择目标位置 (${fromSet.size})</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return;
+    }
+
     const title = isInsert
       ? `加入主列表（${fromSet.size} 项）· 选择插入位置`
-      : (fromSet.size > 1 ? `批量移动 ${fromSet.size} 个条目` : `移动 #${(sp.fromIndices?.[0] ?? 0) + 1} 条目`);
+      : (fromSet.size > 1 ? `批量移动 ${fromSet.size} 个${unitWord}` : `移动 #${(sp.fromIndices?.[0] ?? 0) + 1} ${unitWord}`);
 
     const itemsHtml = targetList.map((item, idx) => {
       const isSelf = !isInsert && fromSet.has(idx);
-      const label = isWb ? (item.name || `条目 #${item.uid}`) : (item.script_name || item.name || item.id);
+      const label = itemLabel(item);
       return `
         <button type='button' class='td-select-option ${isSelf ? 'active' : ''}' data-action='select-popup-pick' data-value='${idx}'>
           <span class='td-select-option-left'>
@@ -541,7 +613,13 @@ export function renderSelectPopup() {
 
     layer.innerHTML = `
       <div class='td-modal td-modal-sm'>
-        <div class='td-modal-head'><div class='td-modal-title'>${escapeHtml(title)}</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
+        <div class='td-modal-head'>
+          <div class='td-modal-title'>${escapeHtml(title)}</div>
+          <div class='td-modal-head-actions'>
+            <button type='button' class='td-btn xs ${fromSet.size > 1 ? 'warn' : 'primary'}' data-action='move-toggle-batch' title='切换为多选批量移动'>${fromSet.size > 1 ? `重选 (${fromSet.size})` : '批量移动'}</button>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+        </div>
         <div class='td-modal-body'>
           <div style='display:grid;grid-template-columns:1fr 1fr;gap:6px;'>
             <button type='button' class='td-btn primary' data-action='select-popup-pick' data-value='0'>移到最头部 (#1前)</button>
@@ -1075,8 +1153,69 @@ export const settingsUiModule = {
       renderSelectPopup();
       return true;
     }
+    if (action === 'move-toggle-batch'
+      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
+      const sp = state.selectPopup;
+      sp.batchSelect = !sp.batchSelect;
+      if (!Array.isArray(sp.fromIndices)) sp.fromIndices = [];
+      renderSelectPopup();
+      return true;
+    }
+    if (action === 'move-batch-check'
+      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
+      const sp = state.selectPopup;
+      const idx = Number(actionEl.getAttribute('data-idx'));
+      if (Number.isNaN(idx)) return true;
+      const set = new Set(Array.isArray(sp.fromIndices) ? sp.fromIndices : []);
+      if (set.has(idx)) set.delete(idx);
+      else set.add(idx);
+      sp.fromIndices = Array.from(set).sort((a, b) => a - b);
+      actionEl.closest('.td-picker-row')?.classList.toggle('checked', set.has(idx));
+      const cntEl = selectLayerEl?.querySelector("[data-role='move-batch-count']");
+      if (cntEl) cntEl.textContent = `已选 ${sp.fromIndices.length}`;
+      const nextBtn = selectLayerEl?.querySelector("[data-role='move-batch-next-btn']");
+      if (nextBtn) {
+        nextBtn.disabled = sp.fromIndices.length === 0;
+        nextBtn.textContent = `选择目标位置 (${sp.fromIndices.length})`;
+      }
+      return true;
+    }
+    if (action === 'move-batch-all'
+      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
+      const sp = state.selectPopup;
+      const isWb = sp.type === 'moveWbTarget';
+      const isRm = sp.type === 'moveRegexTarget';
+      const isInsert = !isWb && !isRm && sp.mode === 'insertFromUnused';
+      const src = isWb
+        ? (state.modal?.entries || [])
+        : (isRm
+          ? (state.modal?.regexes || [])
+          : (isInsert
+            ? (state.modal?.data?.prompts_unused || [])
+            : (sp.listName === 'regex' ? (state.modal?.regexes || []) : (state.modal?.data?.[sp.listName] || []))));
+      sp.fromIndices = src.map((_, i) => i);
+      renderSelectPopup();
+      return true;
+    }
+    if (action === 'move-batch-none'
+      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
+      state.selectPopup.fromIndices = [];
+      renderSelectPopup();
+      return true;
+    }
+    if (action === 'move-batch-next'
+      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
+      const sp = state.selectPopup;
+      if (!Array.isArray(sp.fromIndices) || sp.fromIndices.length === 0) {
+        notify('warning', '请先勾选至少一项');
+        return true;
+      }
+      sp.batchSelect = false;
+      renderSelectPopup();
+      return true;
+    }
     if (action === 'move-by-number'
-      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget')) {
+      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
       const val = Number(selectLayerEl?.querySelector('#td-move-idx-input')?.value);
       if (Number.isNaN(val) || val < 1) { notify('warning', '请输入有效序号（>= 1）'); return true; }
       applyMoveTargetPick(state.selectPopup, val - 1);
@@ -1084,7 +1223,7 @@ export const settingsUiModule = {
     }
     if (action === 'select-popup-pick' && state.selectPopup) {
       const val = actionEl.getAttribute('data-value') || '', t = state.selectPopup.type;
-      if (t === 'movePromptTarget' || t === 'moveWbTarget') { applyMoveTargetPick(state.selectPopup, val); return true; }
+      if (t === 'movePromptTarget' || t === 'moveWbTarget' || t === 'moveRegexTarget') { applyMoveTargetPick(state.selectPopup, val); return true; }
       if (t === 'theme') state.store.settings.theme = val || 'dark';
       else if (t === 'orbStyle') state.store.settings.orbStyle = val || 'indigo';
       else if (t === 'groupTextColor') state.store.settings.groupTextColor = val;

@@ -6,7 +6,7 @@ import { isInActiveChat } from './worldbook-manager.js';
 import { runAiPersonaEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { redactSecrets } from './api-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, editHistory,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, focusListRow, editHistory,
   readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import {
@@ -219,6 +219,7 @@ function persistPersonaAiDraft(ai) {
   if (!draftKey) return;
 
   const instruction = typeof ai.instruction === 'string' ? ai.instruction : '';
+  const refExternalText = typeof ai.refExternalText === 'string' ? ai.refExternalText : '';
   const refSelected = Array.from(ai.refSelectedKeys instanceof Set ? ai.refSelectedKeys : []);
   const selectedTemplateId = typeof ai.selectedTemplateId === 'string' ? ai.selectedTemplateId : '';
   const templateText = selectedTemplateId && typeof ai.templateText === 'string' ? ai.templateText : '';
@@ -227,6 +228,7 @@ function persistPersonaAiDraft(ai) {
   const includeCharContext = !!ai.includeCharContext;
 
   const isDefault = !instruction
+    && !refExternalText
     && refSelected.length === 0
     && !selectedTemplateId
     && !templateText
@@ -241,6 +243,7 @@ function persistPersonaAiDraft(ai) {
   } else {
     drafts[draftKey] = {
       instruction,
+      refExternalText,
       refSelected,
       selectedTemplateId,
       templateText,
@@ -322,6 +325,7 @@ function createPersonaAiPreviewCtx(targetPersona) {
     refOnlySelected: false,
     refExpanded: false,
     refSearch: '',
+    refExternalText: typeof rawDraft?.refExternalText === 'string' ? rawDraft.refExternalText : '',
     includeCurrentPersona: targetPersona
       ? (typeof rawDraft?.includeCurrentPersona === 'boolean' ? rawDraft.includeCurrentPersona : true)
       : false,
@@ -679,6 +683,7 @@ export const personasUiModule = {
           <div class='td-modal-head'>
             <div class='td-modal-title'>AI ${ai.persona ? `编辑 User 人设 · ${escapeHtml(ai.persona.name)}` : '生成新 User 人设'}</div>
             <div class='td-modal-head-actions'>
+              <button type='button' class='td-btn xs warn' data-action='per-ai-clear-all' title='一键清空参考条目、外部参考、模板与指令'>全部清空</button>
               <button class='td-icon-btn' data-action='open-help' data-help-key='personaAiEdit' title='功能说明'>${ICONS.help}</button>
               <button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
             </div>
@@ -961,6 +966,25 @@ export const personasUiModule = {
       })) {
         return true;
       }
+      if (action === 'per-ai-clear-all') {
+        confirmBySetting('clearAiInputs', {
+          title: '全部清空确认',
+          message: '确定要一键清空参考条目、外部参考粘贴内容、已选人设模板与指令吗？',
+          confirmText: '全部清空',
+          confirmClass: 'warn',
+          onConfirm: () => {
+            ai.refSelectedKeys?.clear();
+            ai.refSelectedData?.clear();
+            ai.refExternalText = '';
+            ai.selectedTemplateId = '';
+            ai.templateText = '';
+            ai.instruction = '';
+            persistPersonaAiDraft(ai);
+            uiCtx.renderPreviewModal();
+          },
+        });
+        return true;
+      }
       if (action === 'per-ai-clear-instruction') {
         confirmBySetting('clearAiInputs', {
           title: '清空指令确认',
@@ -1100,6 +1124,7 @@ export const personasUiModule = {
               persona: ai.persona,
               templateText: ai.selectedTemplateId ? ai.templateText : '',
               referenceItems,
+              externalRefText: ai.refExternalText || '',
               characterContext: ai.includeCharContext ? getCurrentCharContextText() : '',
               includeCurrentPersona: ai.includeCurrentPersona !== false,
               instruction: ai.instruction,
@@ -1208,6 +1233,11 @@ export const personasUiModule = {
         state.previewCtx.instruction = target.value;
         const clrBtn = uiCtx.getPreviewLayer()?.querySelector("[data-action='per-ai-clear-instruction']");
         if (clrBtn) clrBtn.disabled = !target.value;
+        scheduleSavePersonaAiDraft(state.previewCtx);
+        return true;
+      }
+      if (id === 'td-ai-ref-external-text') {
+        state.previewCtx.refExternalText = target.value;
         scheduleSavePersonaAiDraft(state.previewCtx);
         return true;
       }

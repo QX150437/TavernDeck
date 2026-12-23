@@ -44,6 +44,7 @@ import { mergeDialogsUiModule } from './ui-merge-dialogs.js';
 import { mergePanelUiModule, updateDualMergeBody } from './ui-merge-panel.js';
 import { presetsUiModule } from './ui-presets.js';
 import { regexTestUiModule } from './ui-regex-test.js';
+import { regexManagerUiModule } from './ui-regex-manager.js';
 import { worldbooksUiModule } from './ui-worldbooks.js';
 import { personasUiModule, flushPersonaAiDraft } from './ui-personas.js';
 import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
@@ -64,6 +65,7 @@ const UI_MODULES = [
   snapshotsUiModule,
   presetsUiModule,
   regexTestUiModule,
+  regexManagerUiModule,
   presetVarsUiModule,
   worldbooksUiModule,
   charactersUiModule,
@@ -305,6 +307,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     snapshots: { action: 'open-snapshots', icon: ICONS.camera, label: '快照中心', badge: snapCount > 0 ? ` (${snapCount})` : '' },
     presetMerge: { action: 'open-preset-merge', icon: ICONS.gitMerge, label: '预设对比缝合' },
     wbMerge: { action: 'open-wb-merge', icon: ICONS.gitMerge, label: '世界书对比缝合' },
+    regexManager: { action: 'open-regex-manager', icon: ICONS.code, label: '正则管理' },
     apiManager: { action: 'open-api-manager', icon: ICONS.link, label: 'API 管理' },
     storageManager: { action: 'open-storage-manager', icon: ICONS.database, label: '存储空间' },
     logs: { action: 'open-logs', icon: ICONS.code, label: '运行日志' },
@@ -548,6 +551,7 @@ function describeCurrentUiLocation() {
       wbMergeSelect: '世界书缝合选择',
       wbMerge: '世界书对比缝合',
       mvuViewer: 'MVU变量查看',
+      regexManager: '正则管理',
       apiManager: 'API 管理',
       settings: '设置',
       storageManager: '存储空间',

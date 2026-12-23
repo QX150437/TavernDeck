@@ -680,7 +680,7 @@ export function extractJsonFromAiReply(rawText) {
   return extractAiEditResponse(rawText).entries;
 }
 
-export async function runAiPresetEdit({ selectedItems = [], referenceItems = [], instruction, apiCfg, generationId, signal }) {
+export async function runAiPresetEdit({ selectedItems = [], referenceItems = [], externalRefText = '', instruction, apiCfg, generationId, signal }) {
   const hasTargets = Array.isArray(selectedItems) && selectedItems.length > 0;
   const hasRefs = Array.isArray(referenceItems) && referenceItems.length > 0;
   if (!hasTargets && !hasRefs) {
@@ -776,6 +776,9 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
   ].join('\n');
 
   const blocks = [`【指令需求】\n${cleanInstruction}`];
+  if (String(externalRefText || '').trim()) {
+    blocks.push(`【外部粘贴参考信息】\n${String(externalRefText).trim()}`);
+  }
   if (refPayload.length > 0) {
     blocks.push(`【参考条目（仅作上下文/风格/结构参考，请勿直接修改）】\n${JSON.stringify(refPayload, null, 2)}`);
   }
@@ -929,7 +932,7 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
   }
 }
 
-export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = [], instruction, apiCfg, generationId, signal }) {
+export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = [], externalRefText = '', instruction, apiCfg, generationId, signal }) {
   const hasTargets = Array.isArray(selectedItems) && selectedItems.length > 0;
   const hasRefs = Array.isArray(referenceItems) && referenceItems.length > 0;
   if (!hasTargets && !hasRefs) {
@@ -1012,6 +1015,9 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
   ].join('\n');
 
   const blocks = [`【指令需求】\n${cleanInstruction}`];
+  if (String(externalRefText || '').trim()) {
+    blocks.push(`【外部粘贴参考信息】\n${String(externalRefText).trim()}`);
+  }
   if (refPayload.length > 0) {
     blocks.push(`【参考条目（仅作上下文/世界观/格式参考，请勿直接修改）】\n${JSON.stringify(refPayload, null, 2)}`);
   }
@@ -1177,6 +1183,7 @@ export async function runAiPersonaEdit({
   persona = null,
   templateText = '',
   referenceItems = [],
+  externalRefText = '',
   characterContext = '',
   includeCurrentPersona = true,
   instruction,
@@ -1210,6 +1217,9 @@ export async function runAiPersonaEdit({
 
   if (cleanTpl) {
     blocks.push(`【人设参考模板（请按此结构/风格组织正文）】\n${cleanTpl}`);
+  }
+  if (String(externalRefText || '').trim()) {
+    blocks.push(`【外部粘贴参考信息】\n${String(externalRefText).trim()}`);
   }
 
   const refPayload = (referenceItems || []).map((it) => {
@@ -1315,6 +1325,150 @@ export async function runAiPersonaEdit({
         description: stripped,
       },
     };
+  } catch (err) {
+    if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    throw err;
+  }
+}
+
+export async function runAiRegexEdit({
+  selectedItems = [],
+  referenceItems = [],
+  externalRefText = '',
+  instruction,
+  scopeLabel = '',
+  apiCfg,
+  generationId,
+  signal,
+}) {
+  const cleanInstruction = String(instruction || '').trim();
+  if (!cleanInstruction) throw new Error('请输入正则修改或生成指令');
+
+  const inputPayload = (selectedItems || []).map((it) => ({
+    uidKey: it.uidKey,
+    index: it.index + 1,
+    id: it.regex.id,
+    script_name: it.regex.script_name || it.regex.id,
+    enabled: !!it.regex.enabled,
+    find_regex: typeof it.regex.find_regex === 'string' ? it.regex.find_regex : '',
+    replace_string: typeof it.regex.replace_string === 'string' ? it.regex.replace_string : '',
+  }));
+
+  const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'regex' || it.regex) {
+      const r = it.regex || it;
+      return {
+        sourceType: 'regex',
+        sourceName: it.sourceName || '',
+        script_name: r.script_name || r.id,
+        find_regex: typeof r.find_regex === 'string' ? r.find_regex : '',
+        replace_string: typeof r.replace_string === 'string' ? r.replace_string : '',
+      };
+    }
+    if (it.kind === 'worldbook' || it.entry) {
+      const e = it.entry || it;
+      return { sourceType: 'worldbook', sourceName: it.sourceName || '', name: e.name || '', content: e.content || '' };
+    }
+    if (it.kind === 'persona' || it.persona) {
+      const per = it.persona || it;
+      return { sourceType: 'persona', name: per.name || '', description: per.description || '' };
+    }
+    const p = it.prompt || it;
+    return { sourceType: 'preset', sourceName: it.sourceName || '', name: p.name || '', content: p.content || '' };
+  });
+
+  const systemPrompt = [
+    `你是一个专业的 SillyTavern (酒馆) 正则表达式与前端美化卡片助手。当前作用域：${scopeLabel || '正则管理'}。`,
+    '你可以修改待编辑正则（action: "update"），也可以根据用户需求新增正则（action: "add"）。',
+    '输出要求（必须严格遵守）：',
+    '1. 必须输出合法 JSON 对象（推荐置于 ```json ... ``` 代码块中），根结构严格为：{"summary": "整体说明（可选）", "entries": [正则对象...]}。',
+    '2. 正则对象格式：{"action": "update"|"add", "uidKey": "修改时填原样uidKey；新增留空", "script_name": "正则名称", "enabled": true, "find_regex": "查找正则表达式", "replace_string": "替换文本/HTML", "note": "说明"}。',
+    '3. 确保 JSON 转义合法：换行转义为 \\n，双引号转义为 \\"，不得有多余尾逗号。',
+  ].join('\n');
+
+  const blocks = [`【指令需求】\n${cleanInstruction}`];
+  if (String(externalRefText || '').trim()) {
+    blocks.push(`【外部粘贴参考信息】\n${String(externalRefText).trim()}`);
+  }
+  if (refPayload.length > 0) {
+    blocks.push(`【参考条目（仅作上下文参考）】\n${JSON.stringify(refPayload, null, 2)}`);
+  }
+  blocks.push(inputPayload.length > 0
+    ? `【待编辑正则列表 JSON】\n${JSON.stringify(inputPayload, null, 2)}`
+    : '【待编辑正则列表 JSON】\n[]（请根据需求生成 action: "add" 的新正则）');
+
+  recordOpStep('发送 AI 正则编辑请求', `待编辑 ${inputPayload.length} 项 / 参考 ${refPayload.length} 项`);
+  const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
+  const replyText = await runConfiguredAiRequest({
+    jbPrompts,
+    systemPrompt,
+    userPrompt: blocks.join('\n\n'),
+    apiCfg,
+    generationId,
+    signal,
+  });
+
+  try {
+    const { entries: list, summary } = extractAiEditResponse(replyText);
+    if (!list || list.length === 0) throw new Error('AI 未返回有效的正则结果');
+    const byUidKey = new Map((selectedItems || []).map((it) => [it.uidKey, it]));
+    const results = [];
+    list.forEach((out) => {
+      if (!out || typeof out !== 'object') return;
+      const explicitAdd = out.action === 'add' || out.isNew === true;
+      const match = !explicitAdd
+        ? (byUidKey.get(out.uidKey) || (selectedItems || []).find((x) => out.id && x.regex?.id === out.id))
+        : null;
+      const rawName = typeof out.script_name === 'string' ? out.script_name : (typeof out.name === 'string' ? out.name : '');
+      const rawFind = out.find_regex ?? out.findRegex;
+      const rawRep = out.replace_string ?? out.replaceString;
+      if (!match) {
+        results.push({
+          itemType: 'regex',
+          uidKey: `ai_new::${results.length}`,
+          isAiNew: true,
+          writeMode: 'add',
+          index: -1,
+          oldRegex: null,
+          newName: rawName.trim() || `AI 新增正则 #${results.length + 1}`,
+          newEnabled: typeof out.enabled === 'boolean' ? out.enabled : true,
+          newFindRegex: typeof rawFind === 'string' ? rawFind : '',
+          newReplaceString: typeof rawRep === 'string' ? rawRep : '',
+          newSource: { user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false },
+          newDestination: { display: true, prompt: false },
+          newRunOnEdit: true,
+          newMinDepth: null,
+          newMaxDepth: null,
+          newTrimStrings: [],
+          note: typeof out.note === 'string' ? out.note : '',
+          accepted: true,
+        });
+      } else {
+        const mr = match.regex;
+        results.push({
+          itemType: 'regex',
+          uidKey: match.uidKey,
+          isAiNew: false,
+          writeMode: 'overwrite',
+          index: match.index,
+          oldRegex: JSON.parse(JSON.stringify(mr)),
+          newName: rawName.trim() || (mr.script_name || mr.id),
+          newEnabled: typeof out.enabled === 'boolean' ? out.enabled : !!mr.enabled,
+          newFindRegex: typeof rawFind === 'string' ? rawFind : (mr.find_regex || ''),
+          newReplaceString: typeof rawRep === 'string' ? rawRep : (mr.replace_string || ''),
+          newSource: Object.assign({ user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false }, mr.source || {}),
+          newDestination: Object.assign({ display: true, prompt: false }, mr.destination || {}),
+          newRunOnEdit: mr.run_on_edit !== undefined ? !!mr.run_on_edit : true,
+          newMinDepth: mr.min_depth ?? null,
+          newMaxDepth: mr.max_depth ?? null,
+          newTrimStrings: Array.isArray(mr.trim_strings) ? mr.trim_strings.slice() : [],
+          note: typeof out.note === 'string' ? out.note : '',
+          accepted: true,
+        });
+      }
+    });
+    if (results.length === 0) throw new Error('AI 未返回有效正则条目');
+    return { rawReply: replyText, summary, results };
   } catch (err) {
     if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
     throw err;

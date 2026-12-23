@@ -288,6 +288,7 @@ export function createAiEditPreviewCtx(type) {
     refOnlySelected: false,
     refExpanded: false,
     refSearch: '',
+    refExternalText: typeof rawDraft?.refExternalText === 'string' ? rawDraft.refExternalText : '',
     instruction: typeof rawDraft?.instruction === 'string' ? rawDraft.instruction : '',
     search: '',
     loading: false,
@@ -307,17 +308,19 @@ export function persistAiEditDraft(ai) {
   if (!draftKey) return;
 
   const instruction = typeof ai.instruction === 'string' ? ai.instruction : '';
+  const refExternalText = typeof ai.refExternalText === 'string' ? ai.refExternalText : '';
   const selected = encodeAiKeySet(ai.type, ai.selectedKeys);
   const refSelected = Array.from(ai.refSelectedKeys instanceof Set ? ai.refSelectedKeys : []);
 
   state.store.extensions = state.store.extensions || {};
   const drafts = (state.store.extensions.aiEditDrafts = state.store.extensions.aiEditDrafts || {});
-  if (!instruction && selected.length === 0 && refSelected.length === 0) {
+  if (!instruction && !refExternalText && selected.length === 0 && refSelected.length === 0) {
     delete drafts[draftKey];
     if (Object.keys(drafts).length === 0) delete state.store.extensions.aiEditDrafts;
   } else {
     drafts[draftKey] = {
       instruction,
+      refExternalText,
       selected,
       refSelected,
       updatedAt: Date.now(),
@@ -530,20 +533,29 @@ export function syncAiPreviewDraftInputs(previewLayerEl) {
   if (!pc || !previewLayerEl) return;
   if (pc.type === 'pmAiEdit' || pc.type === 'wbAiEdit') {
     const instrEl = previewLayerEl.querySelector('#td-ai-instruction');
+    const extRefEl = previewLayerEl.querySelector('#td-ai-ref-external-text');
     const tplNameEl = previewLayerEl.querySelector('#td-ai-tpl-name');
     const tplContEl = previewLayerEl.querySelector('#td-ai-tpl-content');
     if (instrEl) pc.instruction = instrEl.value;
+    if (extRefEl) pc.refExternalText = extRefEl.value;
     if (tplNameEl) pc.tplDraftName = tplNameEl.value;
     if (tplContEl) pc.tplDraftContent = tplContEl.value;
   } else if (pc.type === 'personaAiEdit') {
     const ins = previewLayerEl.querySelector('#td-per-ai-instruction');
+    const extRefEl = previewLayerEl.querySelector('#td-ai-ref-external-text');
     const tplPrev = previewLayerEl.querySelector('#td-per-ai-tpl-preview');
     const tplName = previewLayerEl.querySelector('#td-per-tpl-name');
     const tplCont = previewLayerEl.querySelector('#td-per-tpl-content');
     if (ins) pc.instruction = ins.value;
+    if (extRefEl) pc.refExternalText = extRefEl.value;
     if (tplPrev) pc.templateText = tplPrev.value;
     if (tplName) pc.tplDraftName = tplName.value;
     if (tplCont) pc.tplDraftContent = tplCont.value;
+  } else if (pc.type === 'regexAiEdit') {
+    const ins = previewLayerEl.querySelector('#td-rm-ai-instruction');
+    const extRefEl = previewLayerEl.querySelector('#td-ai-ref-external-text');
+    if (ins) pc.instruction = ins.value;
+    if (extRefEl) pc.refExternalText = extRefEl.value;
   } else if (pc.type === 'mvuAiUpdate') {
     const mc = previewLayerEl.querySelector('#td-mvu-ai-msgcount');
     const fl = previewLayerEl.querySelector('#td-mvu-ai-floor');
@@ -637,19 +649,17 @@ function renderAiEditSetupHtml({ title, ai, items, itemLabelFn }) {
     return !q || itemLabelFn(it).toLowerCase().includes(q);
   });
   const anySubExpanded = !!ai.apiExpanded || !!ai.refExpanded || !!ai.tplExpanded;
-  const regexCount = ai.type === 'pmAiEdit' ? items.filter((it) => it.listName === 'regex').length : 0;
   const targetFilterBarHtml = ai.type === 'pmAiEdit' ? `
     <div class='td-filter-bar'>
       <button type='button' class='td-chip sm ${tFilter === 'all' ? 'active' : ''}' data-action='ai-set-target-filter' data-filter='all'>全部 (${items.length})</button>
       <button type='button' class='td-chip sm ${tFilter === 'prompts' ? 'active' : ''}' data-action='ai-set-target-filter' data-filter='prompts'>主列表</button>
-      <button type='button' class='td-chip sm ${tFilter === 'unused' ? 'active' : ''}' data-action='ai-set-target-filter' data-filter='unused'>未添加</button>
-      <button type='button' class='td-chip sm ${tFilter === 'regex' ? 'active' : ''}' data-action='ai-set-target-filter' data-filter='regex'>正则 (${regexCount})</button>
+      <button type='button' class='td-chip sm ${tFilter === 'unused' ? 'active' : ''}' data-action='ai-set-target-filter' data-filter='unused'>未添加池</button>
       <button type='button' class='td-chip sm ${tFilter === 'selected' ? 'active' : ''}' data-action='ai-set-target-filter' data-filter='selected' data-role='ai-target-selected-chip'>已选 (${ai.selectedKeys.size})</button>
     </div>` : '';
 
   return `
     <div class='td-modal td-modal-tall'>
-      <div class='td-modal-head'><div class='td-modal-title'>${escapeHtml(title)}</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='aiEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
+      <div class='td-modal-head'><div class='td-modal-title'>${escapeHtml(title)}</div><div class='td-modal-head-actions'><button type='button' class='td-btn xs warn' data-action='ai-clear-all' title='一键清空参考条目、外部参考、修改指令与待编辑勾选'>全部清空</button><button class='td-icon-btn' data-action='open-help' data-help-key='aiEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
       <div class='td-modal-body ${anySubExpanded ? '' : 'td-picker-body'}' style='gap:7px;'>
         ${renderCollapsibleAiApiBoxHtml(ai)}
         ${renderReferencePickerHtml(ai)}
@@ -1048,11 +1058,9 @@ export const aiAssistantUiModule = {
       }
 
       const pList = state.modal.data.prompts || [], uList = state.modal.data.prompts_unused || [];
-      const rList = Array.isArray(state.modal.regexes) ? state.modal.regexes : [];
       const items = [
         ...pList.map((p, i) => ({ key: `prompts::${i}`, listName: 'prompts', index: i, label: `[主列表 #${i + 1}] ${p.name || p.id}` })),
         ...uList.map((p, i) => ({ key: `prompts_unused::${i}`, listName: 'prompts_unused', index: i, label: `[未添加 #${i + 1}] ${p.name || p.id}` })),
-        ...rList.map((r, i) => ({ key: `regex::${i}`, listName: 'regex', index: i, label: `[正则 #${i + 1}] ${r.script_name || r.id}` })),
       ];
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = renderAiEditSetupHtml({ title: 'AI 智能编辑预设条目', ai, items, itemLabelFn: (it) => it.label });
@@ -1248,6 +1256,26 @@ export const aiAssistantUiModule = {
       uiCtx.renderPreviewModal();
       return true;
     }
+    if (action === 'ai-clear-all' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
+      confirmBySetting('clearAiInputs', {
+        title: '全部清空确认',
+        message: '确定要一键清空参考条目、外部参考粘贴内容、修改/生成指令和已选待编辑条目吗？（API 与模型选择会保留）',
+        confirmText: '全部清空',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          const ai = state.previewCtx;
+          ai.refSelectedKeys?.clear();
+          ai.refSelectedData?.clear();
+          ai.refExternalText = '';
+          ai.instruction = '';
+          ai.selectedKeys?.clear();
+          persistAiEditDraft(ai);
+          uiCtx.renderPreviewModal();
+          notify('info', '已清空全部 AI 编辑输入');
+        },
+      });
+      return true;
+    }
     if (action === 'ai-clear-instruction' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
       confirmBySetting('clearAiInputs', {
         title: '清空指令确认',
@@ -1386,10 +1414,6 @@ export const aiAssistantUiModule = {
             if (ai.selectedKeys.has(uk)) selectedItems.push({ itemType: 'prompt', uidKey: uk, listName, index: idx, prompt: p });
           });
         });
-        (state.modal.regexes || []).forEach((r, idx) => {
-          const uk = `regex::${idx}`;
-          if (ai.selectedKeys.has(uk)) selectedItems.push({ itemType: 'regex', uidKey: uk, listName: 'regex', index: idx, regex: r });
-        });
       } else {
         (state.modal.entries || []).forEach((entry, idx) => {
           if (ai.selectedKeys.has(String(idx))) selectedItems.push({ index: idx, entry });
@@ -1425,6 +1449,7 @@ export const aiAssistantUiModule = {
           return runner({
             selectedItems,
             referenceItems,
+            externalRefText: ai.refExternalText || '',
             instruction: ai.instruction,
             apiCfg: cfg,
             generationId: ai._generationId,
@@ -1787,6 +1812,8 @@ export const aiAssistantUiModule = {
         });
         if (addedEntries.length > 0) {
           state.modal.entries.unshift(...addedEntries);
+          state.modal.query = '';
+          state.modal._pendingFocusIdx = 0;
         }
         if (updated + added > 0) state.modal.dirty = true;
         if (state.previewCtx.draftKey) getAiJobsMap().delete(state.previewCtx.draftKey);
@@ -1820,6 +1847,11 @@ export const aiAssistantUiModule = {
 
     if (id === 'td-ai-tpl-name' && state.previewCtx) { state.previewCtx.tplDraftName = target.value; return true; }
     if (id === 'td-ai-tpl-content' && state.previewCtx) { state.previewCtx.tplDraftContent = target.value; return true; }
+    if (id === 'td-ai-ref-external-text' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
+      state.previewCtx.refExternalText = target.value;
+      scheduleSaveAiEditDraft(state.previewCtx);
+      return true;
+    }
     if (id === 'td-ai-ref-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit')) { state.previewCtx.refSearch = target.value; scheduleAiPreviewRender(); return true; }
     if (id === 'td-ai-search' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) { state.previewCtx.search = target.value; scheduleAiPreviewRender(); return true; }
     return false;

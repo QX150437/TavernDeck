@@ -357,6 +357,26 @@ export function scheduleEditSnapshot() {
   editHistory.timer = setTimeout(() => pushEditSnapshot(false), 320);
 }
 
+export function focusListRow(containerEl, selector, listSelector = '.td-picker-list') {
+  if (!containerEl || !selector) return;
+  const run = () => {
+    const box = containerEl.querySelector(listSelector) || containerEl;
+    const row = box?.querySelector(selector);
+    if (!box || !row) return;
+    if (box !== containerEl) {
+      const boxRect = box.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      box.scrollTo({ top: Math.max(0, box.scrollTop + (rowRect.top - boxRect.top) - 10), behavior: 'smooth' });
+    } else if (typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    row.style.transition = 'box-shadow 0.25s ease';
+    row.style.boxShadow = '0 0 0 2px var(--td-accent)';
+    setTimeout(() => { if (row.isConnected) row.style.boxShadow = ''; }, 1800);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(run));
+}
+
 export function renderTagCheckboxesHtml({
   allTags = [],
   selectedTags = [],
