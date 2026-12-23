@@ -293,6 +293,23 @@ function applyMoveTargetPick(sp, rawIdx) {
   const beforeIdx = Number(rawIdx);
   if (!m || Number.isNaN(beforeIdx)) return;
 
+  if (sp.type === 'moveRegexTarget' && m.type === 'regexManager') {
+    if (movePromptsBatchBeforeIndex(m.regexes, sp.fromIndices, beforeIdx)) {
+      const movedCount = Array.isArray(sp.fromIndices) ? sp.fromIndices.length : 1;
+      const focusIdx = Math.max(0, Math.min(m.regexes.length - 1, beforeIdx >= m.regexes.length ? m.regexes.length - movedCount : beforeIdx));
+      m._pendingFocusIdx = focusIdx;
+      state.selectPopup = null;
+      renderSelectPopup();
+      if (typeof sp.onAfterMove === 'function') sp.onAfterMove();
+      else uiCtx.renderModal();
+    } else {
+      notify('info', '正则位置未发生变化');
+      state.selectPopup = null;
+      renderSelectPopup();
+    }
+    return;
+  }
+
   if (sp.type === 'moveWbTarget' && m.type === 'worldbookDetail') {
     if (moveWorldbookEntriesBatchBeforeIndex(m.entries, sp.fromIndices, beforeIdx)) {
       m.dirty = true;
@@ -513,18 +530,22 @@ export function renderSelectPopup() {
   }
 
   if ((sp.type === 'movePromptTarget' && state.modal?.type === 'presetDetail')
-    || (sp.type === 'moveWbTarget' && state.modal?.type === 'worldbookDetail')) {
+    || (sp.type === 'moveWbTarget' && state.modal?.type === 'worldbookDetail')
+    || (sp.type === 'moveRegexTarget' && state.modal?.type === 'regexManager')) {
     const isWb = sp.type === 'moveWbTarget';
+    const isRm = sp.type === 'moveRegexTarget';
     const targetList = isWb
       ? (state.modal.entries || [])
-      : (sp.mode === 'insertFromUnused'
-        ? (state.modal.data.prompts || [])
-        : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || [])));
+      : (isRm
+        ? (state.modal.regexes || [])
+        : (sp.mode === 'insertFromUnused'
+          ? (state.modal.data.prompts || [])
+          : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || []))));
     const fromSet = new Set(sp.fromIndices || []);
-    const isInsert = !isWb && sp.mode === 'insertFromUnused';
+    const isInsert = !isWb && !isRm && sp.mode === 'insertFromUnused';
     const title = isInsert
       ? `加入主列表（${fromSet.size} 项）· 选择插入位置`
-      : (fromSet.size > 1 ? `批量移动 ${fromSet.size} 个条目` : `移动 #${(sp.fromIndices?.[0] ?? 0) + 1} 条目`);
+      : (fromSet.size > 1 ? `批量移动 ${fromSet.size} 个条目` : `移动 #${(sp.fromIndices?.[0] ?? 0) + 1} ${isRm ? '正则' : '条目'}`);
 
     const itemsHtml = targetList.map((item, idx) => {
       const isSelf = !isInsert && fromSet.has(idx);
@@ -1076,7 +1097,7 @@ export const settingsUiModule = {
       return true;
     }
     if (action === 'move-by-number'
-      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget')) {
+      && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
       const val = Number(selectLayerEl?.querySelector('#td-move-idx-input')?.value);
       if (Number.isNaN(val) || val < 1) { notify('warning', '请输入有效序号（>= 1）'); return true; }
       applyMoveTargetPick(state.selectPopup, val - 1);
@@ -1084,7 +1105,7 @@ export const settingsUiModule = {
     }
     if (action === 'select-popup-pick' && state.selectPopup) {
       const val = actionEl.getAttribute('data-value') || '', t = state.selectPopup.type;
-      if (t === 'movePromptTarget' || t === 'moveWbTarget') { applyMoveTargetPick(state.selectPopup, val); return true; }
+      if (t === 'movePromptTarget' || t === 'moveWbTarget' || t === 'moveRegexTarget') { applyMoveTargetPick(state.selectPopup, val); return true; }
       if (t === 'theme') state.store.settings.theme = val || 'dark';
       else if (t === 'orbStyle') state.store.settings.orbStyle = val || 'indigo';
       else if (t === 'groupTextColor') state.store.settings.groupTextColor = val;

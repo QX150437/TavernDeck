@@ -415,7 +415,7 @@ export function renderReferencePickerHtml(ai) {
               <button type='button' class='td-pv-seg-btn ${srcType === 'persona' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='persona'>人设</button>
               <button type='button' class='td-pv-seg-btn ${srcType === 'regex' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='regex'>正则</button>
             </div>
-            <select class='td-select' id='td-ai-ref-source-name' style='height:28px;font-size:12px;' ${srcType === 'persona' ? 'disabled' : ''}>${sourceOptionsHtml}</select>
+            <select class='td-select' id='td-ai-ref-source-name' style='height:30px;font-size:12px;' ${srcType === 'persona' ? 'disabled' : ''}>${sourceOptionsHtml}</select>
           </div>
           <div style='display:flex;gap:5px;align-items:center;flex-wrap:wrap;'>
             <input class='td-input' id='td-ai-ref-search' type='text' placeholder='筛选参考条目...' value='${escapeHtml(ai.refSearch || '')}' style='flex:1;min-width:95px;height:28px;font-size:12px;' />
@@ -594,18 +594,28 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
   if (action === 'ai-ref-paste-external') {
     ensureAiRefDefaults(ai);
     syncDraftInputs(previewLayerEl);
+    const focusExternalInput = (tipText) => {
+      const ta = previewLayerEl?.querySelector('#td-ai-ref-external-text');
+      if (ta) {
+        ta.focus();
+        try { ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+      }
+      notify('info', tipText, { skipLog: true });
+    };
     if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
-      notify('warning', '当前浏览器不支持一键读取剪贴板，请直接粘贴到文本框');
+      focusExternalInput('当前环境不支持自动读取剪贴板，已聚焦文本框，请手动粘贴');
       return true;
     }
     navigator.clipboard.readText().then((txt) => {
       const clean = String(txt || '');
-      if (!clean) { notify('info', '剪贴板为空'); return; }
+      if (!clean) { notify('info', '剪贴板为空', { skipLog: true }); return; }
       ai.refExternalText = ai.refExternalText ? `${ai.refExternalText}\n${clean}` : clean;
       persistDraft(ai);
       uiCtx.renderPreviewModal();
       notify('success', '已粘贴到外部参考信息');
-    }).catch(() => notify('warning', '无法读取剪贴板权限，请手动粘贴到文本框'));
+    }).catch(() => {
+      focusExternalInput('当前环境限制自动读取剪贴板，已聚焦文本框，请长按或 Ctrl+V 粘贴');
+    });
     return true;
   }
   if (action === 'ai-ref-clear-external') {

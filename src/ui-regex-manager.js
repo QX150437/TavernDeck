@@ -165,8 +165,7 @@ function renderRegexManagerModal(m, modalLayerEl) {
           <button type='button' class='td-btn sm primary' data-action='rm-edit-content' data-idx='${idx}' title='编辑查找与替换正文'>${ICONS.fileText} 内容</button>
           <button type='button' class='td-btn sm icon-only' data-action='rm-edit-attrs' data-idx='${idx}' title='编辑正则属性'>${ICONS.sliders}</button>
           <button type='button' class='td-btn sm icon-only' data-action='rm-test-regex' data-idx='${idx}' title='实时测试与渲染预览'>${ICONS.play}</button>
-          ${idx > 0 ? `<button type='button' class='td-btn sm icon-only' data-action='rm-move' data-idx='${idx}' data-dir='-1' title='上移'>↑</button>` : ''}
-          ${idx < regexes.length - 1 ? `<button type='button' class='td-btn sm icon-only' data-action='rm-move' data-idx='${idx}' data-dir='1' title='下移'>↓</button>` : ''}
+          <button type='button' class='td-btn sm icon-only' data-action='rm-move-before' data-idx='${idx}' title='移动到指定位置'>${ICONS.move}</button>
           <button type='button' class='td-btn sm icon-only' data-action='rm-dup' data-idx='${idx}' title='复制正则'>${ICONS.copy}</button>
           <button type='button' class='td-btn sm icon-only danger' data-action='rm-del' data-idx='${idx}' title='删除正则'>${ICONS.trash}</button>
         </div>
@@ -535,18 +534,21 @@ export const regexManagerUiModule = {
         });
         return true;
       }
-      if (action === 'rm-move') {
+      if (action === 'rm-move-before') {
         const idx = Number(actionEl.getAttribute('data-idx'));
-        const dir = Number(actionEl.getAttribute('data-dir')) || 0;
-        const targetIdx = idx + dir;
-        if (idx >= 0 && idx < m.regexes.length && targetIdx >= 0 && targetIdx < m.regexes.length) {
-          const [moved] = m.regexes.splice(idx, 1);
-          m.regexes.splice(targetIdx, 0, moved);
-          m._pendingFocusIdx = targetIdx;
-          saveRegexListForScope(m.scopeType, m.presetName, m.regexes)
-            .then(() => uiCtx.renderModal())
-            .catch((err) => { logError('移动正则失败', err); notify('error', err.message || String(err)); });
-        }
+        state.selectPopup = {
+          type: 'moveRegexTarget',
+          fromIndices: [idx],
+          onAfterMove: () => {
+            saveRegexListForScope(m.scopeType, m.presetName, m.regexes)
+              .then(() => {
+                uiCtx.renderModal();
+                notify('success', '已调整正则顺序');
+              })
+              .catch((err) => { logError('移动正则失败', err); notify('error', err.message || String(err)); });
+          },
+        };
+        uiCtx.renderSelectPopup();
         return true;
       }
       if (action === 'rm-dup') {

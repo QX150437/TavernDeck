@@ -12,24 +12,33 @@ function buildRegexTestResultView(ctx) {
     trimStrings: ctx.trimStrings,
     applyMacros: !!ctx.applyMacros,
   });
-  const viewTab = ctx.viewTab || 'render';
+  const viewTab = ctx.viewTab || 'matches';
   let resultPanelHtml = '';
   if (!res.ok) {
     resultPanelHtml = `<div class='td-attr-warn-banner'>正则表达式语法错误：${escapeHtml(res.error)}</div>`;
   } else if (viewTab === 'text') {
-    resultPanelHtml = `<textarea class='td-textarea td-scroll' id='td-rtest-output' readonly style='flex:1;min-height:170px;'>${escapeHtml(res.outputText)}</textarea>`;
+    resultPanelHtml = `<textarea class='td-textarea td-scroll' id='td-rtest-output' readonly style='flex:1;min-height:190px;'>${escapeHtml(res.outputText)}</textarea>`;
   } else if (viewTab === 'matches') {
-    resultPanelHtml = res.matches.length === 0
+    const matchCards = res.matches.length === 0
       ? "<div class='td-group-empty'>测试样本中未匹配到该正则表达式</div>"
-      : `<div class='td-regex-match-list td-scroll'>${res.matches.map((mt, idx) => `
-          <div class='td-mgr-row' style='padding:7px 9px;'>
+      : res.matches.map((mt, idx) => `
+          <div class='td-mgr-row' style='padding:7px 9px;gap:6px;'>
             <div class='td-mgr-row-head'>
               <span class='td-idx-badge'>#${idx + 1}</span>
               <span class='td-src-badge'>位置 ${mt.offset} · 长度 ${mt.fullMatch.length}</span>
             </div>
-            <div class='td-code-block' style='max-height:74px;overflow-y:auto;'>匹配: ${escapeHtml(mt.fullMatch)}</div>
-            <div class='td-code-block' style='max-height:74px;overflow-y:auto;border-color:var(--td-accent);'>结果: ${escapeHtml(mt.replaced)}</div>
-          </div>`).join('')}</div>`;
+            <div class='td-code-block td-scroll' style='min-height:92px;max-height:220px;overflow-y:auto;'>匹配: ${escapeHtml(mt.fullMatch)}</div>
+            <div class='td-code-block td-scroll' style='min-height:92px;max-height:220px;overflow-y:auto;border-color:var(--td-accent);'>结果: ${escapeHtml(mt.replaced)}</div>
+          </div>`).join('');
+    resultPanelHtml = `
+      <div class='td-regex-match-list td-scroll' style='gap:8px;'>
+        ${res.matches.length > 0 ? `
+          <div class='td-field' style='gap:4px;flex-shrink:0;'>
+            <label class='td-label' style='margin:0;font-size:11.5px;'>匹配后渲染预览</label>
+            <iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(res.renderedSrcdoc)}" style='min-height:150px;height:190px;flex:0 0 auto;'></iframe>
+          </div>` : ''}
+        ${matchCards}
+      </div>`;
   } else {
     resultPanelHtml = `<iframe class='td-regex-render-frame' sandbox='' srcdoc="${escapeHtml(res.renderedSrcdoc)}"></iframe>`;
   }
@@ -332,7 +341,7 @@ export function openRegexTestPreview({
     trimStrings: Array.isArray(trimStrings) ? trimStrings.slice() : [],
     sampleText: defaultSample,
     applyMacros: true,
-    viewTab: 'render',
+    viewTab: 'matches',
     onApplyBack,
     returnPreviewCtx,
     returnPreviewKey,
@@ -346,7 +355,7 @@ export const regexTestUiModule = {
     if (!ctx || ctx.type !== 'pmRegexTest') return false;
 
     const { res, resultPanelHtml, statusBadge } = buildRegexTestResultView(ctx);
-    const viewTab = ctx.viewTab || 'render';
+    const viewTab = ctx.viewTab || 'matches';
     const isModified = ctx.findRegex !== ctx.origFindRegex || ctx.replaceString !== ctx.origReplaceString;
 
     previewLayerEl.classList.add('is-open');
@@ -385,7 +394,8 @@ export const regexTestUiModule = {
                   <input type='checkbox' class='td-checkbox sm' id='td-rtest-macro-cb' ${ctx.applyMacros ? 'checked' : ''} />
                   <span>替换宏</span>
                 </span>
-                <button type='button' class='td-chip sm' data-action='rtest-fill-latest'>取最新楼层</button>
+                <button type='button' class='td-chip sm' data-action='rtest-fill-latest' data-role='assistant'>AI 最新楼</button>
+                <button type='button' class='td-chip sm' data-action='rtest-fill-latest' data-role='user'>User 最新楼</button>
                 <button type='button' class='td-chip sm' data-action='rtest-clear-sample'>清空</button>
               </div>
             </div>
@@ -399,9 +409,9 @@ export const regexTestUiModule = {
                 <span data-role='rtest-status-badge'>${statusBadge}</span>
               </div>
               <div class='td-pv-seg'>
+                <button type='button' class='td-pv-seg-btn ${viewTab === 'matches' ? 'active' : ''}' data-action='rtest-set-tab' data-tab='matches'>匹配 (${res.matchCount})</button>
                 <button type='button' class='td-pv-seg-btn ${viewTab === 'render' ? 'active' : ''}' data-action='rtest-set-tab' data-tab='render'>渲染结果</button>
                 <button type='button' class='td-pv-seg-btn ${viewTab === 'text' ? 'active' : ''}' data-action='rtest-set-tab' data-tab='text'>替换文本</button>
-                <button type='button' class='td-pv-seg-btn ${viewTab === 'matches' ? 'active' : ''}' data-action='rtest-set-tab' data-tab='matches'>匹配 (${res.matchCount})</button>
               </div>
             </div>
             <div data-role='rtest-result-box' style='flex:1;min-height:170px;display:flex;flex-direction:column;'>
@@ -450,18 +460,33 @@ export const regexTestUiModule = {
       return true;
     }
     if (action === 'rtest-fill-latest') {
+      const targetRole = actionEl.getAttribute('data-role') === 'user' ? 'user' : 'assistant';
       try {
         if (hasTH('getChatMessages')) {
-          const msg = callTH('getChatMessages', -1)?.[0];
-          if (msg?.message) {
-            ctx.sampleText = String(msg.message);
+          const lastId = hasTH('getLastMessageId') ? Number(callTH('getLastMessageId')) : -1;
+          let picked = null;
+          if (!Number.isNaN(lastId) && lastId >= 0) {
+            const startId = Math.max(0, lastId - 30);
+            const arr = callTH('getChatMessages', `${startId}-${lastId}`) || [];
+            for (let i = arr.length - 1; i >= 0; i--) {
+              if (arr[i]?.role === targetRole && arr[i]?.message) {
+                picked = arr[i];
+                break;
+              }
+            }
+          } else {
+            const latest = callTH('getChatMessages', -1)?.[0];
+            if (latest?.role === targetRole && latest?.message) picked = latest;
+          }
+          if (picked?.message) {
+            ctx.sampleText = String(picked.message);
             uiCtx.renderPreviewModal();
-            notify('success', `已填入最新楼层 (#${msg.message_id}) 原文`);
+            notify('success', `已填入最新 ${targetRole === 'user' ? 'User' : 'AI'} 楼层 (#${picked.message_id}) 原文`);
             return true;
           }
         }
       } catch (err) {}
-      notify('warning', '当前聊天暂无可用消息楼层');
+      notify('warning', `当前聊天暂无可用的 ${targetRole === 'user' ? 'User' : 'AI'} 消息楼层`);
       return true;
     }
     if (action === 'rtest-copy-out') {
