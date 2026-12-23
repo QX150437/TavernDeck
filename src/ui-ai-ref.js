@@ -1,4 +1,4 @@
-import { escapeHtml, formatKeysInput, hasTH, callTH, logWarn } from './utils.js';
+import { escapeHtml, formatKeysInput, hasTH, callTH, notify, logWarn } from './utils.js';
 import { state } from './store.js';
 import { getPresetRegexes } from './preset-manager.js';
 import { ICONS, uiCtx, confirmBySetting } from './ui-common.js';
@@ -15,6 +15,60 @@ function extractWbNameFromRefKey(rk) {
   if (!s.startsWith('wb::')) return '';
   const m = s.match(/^wb::([\s\S]+)::(?:uid|idx)::/);
   return m ? m[1] : s.slice(4).split('::')[0];
+}
+
+function extractRegexSourceFromRefKey(rk) {
+  const s = String(rk || '');
+  if (!s.startsWith('regex::')) return '';
+  const m = s.match(/^regex::([\s\S]+)::(?:id|idx)::/);
+  return m ? m[1] : '';
+}
+
+export function getRegexRefItems(ai, sourceKey) {
+  const key = String(sourceKey || 'global');
+  ai.refCache = ai.refCache || { presets: {}, worldbooks: {}, personas: null, regexes: {} };
+  ai.refCache.regexes = ai.refCache.regexes || {};
+  if (Array.isArray(ai.refCache.regexes[key])) return ai.refCache.regexes[key];
+  let list = [];
+  let sourceLabel = '全局正则';
+  try {
+    if (key === 'global') {
+      list = hasTH('getTavernRegexes') ? (callTH('getTavernRegexes', { type: 'global' }) || []) : [];
+      sourceLabel = '全局正则';
+    } else if (key === 'character') {
+      list = hasTH('getTavernRegexes') ? (callTH('getTavernRegexes', { type: 'character', name: 'current' }) || []) : [];
+      sourceLabel = '当前角色卡正则';
+    } else if (key.startsWith('preset:')) {
+      const pName = key.slice(7);
+      list = getPresetRegexes(pName);
+      sourceLabel = `预设正则: ${pName === 'in_use' ? (state.presetName || 'in_use') : pName}`;
+    }
+  } catch (e) {
+    logWarn(`读取参考正则「${key}」失败`, e);
+    list = [];
+  }
+  const seen = new Set();
+  const out = (Array.isArray(list) ? list : []).map((r, idx) => {
+    if (!r) return null;
+    const base = r.id ? `regex::${key}::id::${r.id}` : `regex::${key}::idx::${idx}`;
+    const refKey = seen.has(base) ? `${base}::${idx}` : base;
+    seen.add(refKey);
+    const name = r.script_name || r.id || `正则 #${idx + 1}`;
+    return {
+      refKey,
+      kind: 'regex',
+      sourceName: sourceLabel,
+      sourceLabel,
+      index: idx,
+      badge: `[正则 #${idx + 1}]`,
+      name,
+      label: `[#${idx + 1}] ${name}`,
+      enabled: !!r.enabled,
+      regex: r,
+    };
+  }).filter(Boolean);
+  ai.refCache.regexes[key] = out;
+  return out;
 }
 
 export function buildPresetRefItemsList(presetName, presetData, regexListOverride = null) {
@@ -45,30 +99,6 @@ export function buildPresetRefItemsList(presetName, presetData, regexListOverrid
         enabled: !!p.enabled,
         prompt: p,
       });
-    });
-  });
-  const regList = Array.isArray(regexListOverride)
-    ? regexListOverride
-    : getPresetRegexes(presetName, presetData);
-  regList.forEach((r, idx) => {
-    if (!r) return;
-    const base = r.id ? `preset::${presetName}::regex::id::${r.id}` : `preset::${presetName}::regex::idx::${idx}`;
-    const refKey = seen.has(base) ? `${base}::${idx}` : base;
-    seen.add(refKey);
-    const badge = `[正则 #${idx + 1}]`;
-    const name = r.script_name || r.id || `正则 #${idx + 1}`;
-    out.push({
-      refKey,
-      kind: 'regex',
-      sourceName: presetName,
-      sourceLabel: `预设: ${displayPreset}`,
-      listName: 'regex',
-      index: idx,
-      badge,
-      name,
-      label: `${badge} ${name}`,
-      enabled: !!r.enabled,
-      regex: r,
     });
   });
   return out;
@@ -211,6 +241,10 @@ export function hydrateSelectedRefData(ai) {
     } else if (rk.startsWith('persona::')) {
       const hit = getPersonaRefItems(ai).find((x) => x.refKey === rk);
       if (hit) ai.refSelectedData.set(rk, hit);
+    } else if (rk.startsWith('regex::')) {
+      const sKey = extractRegexSourceFromRefKey(rk);
+      const hit = getRegexRefItems(ai, sKey).find((x) => x.refKey === rk);
+      if (hit) ai.refSelectedData.set(rk, hit);
     }
   });
 }
@@ -247,22 +281,23 @@ export async function resolveAllSelectedReferenceItems(ai) {
 export function ensureAiRefDefaults(ai) {
   if (!(ai.refSelectedKeys instanceof Set)) ai.refSelectedKeys = new Set();
   if (!(ai.refSelectedData instanceof Map)) ai.refSelectedData = new Map();
-  if (!ai.refCache) ai.refCache = { presets: {}, worldbooks: {}, personas: null };
+  if (!ai.refCache) ai.refCache = { presets: {}, worldbooks: {}, personas: null, regexes: {} };
   if (!ai.refLoadingBooks) ai.refLoadingBooks = {};
-  if (ai.refSourceType !== 'preset' && ai.refSourceType !== 'worldbook' && ai.refSourceType !== 'persona') {
-    ai.refSourceType = (ai.type === 'wbAiEdit' || ai.type === 'personaAiEdit') ? 'worldbook' : 'preset';
+  if (!['preset', 'worldbook', 'persona', 'regex'].includes(ai.refSourceType)) {
+    ai.refSourceType = (ai.type === 'wbAiEdit' || ai.type === 'personaAiEdit') ? 'worldbook' : (ai.type === 'regexAiEdit' ? 'regex' : 'preset');
   }
   if (typeof ai.refOnlySelected !== 'boolean') ai.refOnlySelected = false;
   if (typeof ai.refExpanded !== 'boolean') ai.refExpanded = false;
   if (typeof ai.refSearch !== 'string') ai.refSearch = '';
+  if (typeof ai.refExternalText !== 'string') ai.refExternalText = '';
 }
 
 export function renderReferencePickerHtml(ai) {
   const refOpen = !!ai.refExpanded;
   const rq = (ai.refSearch || '').trim().toLowerCase();
-  const srcType = ai.refSourceType === 'worldbook'
-    ? 'worldbook'
-    : (ai.refSourceType === 'persona' ? 'persona' : 'preset');
+  const srcType = ['worldbook', 'persona', 'regex'].includes(ai.refSourceType)
+    ? ai.refSourceType
+    : 'preset';
   const presetNames = getAllSavedPresetNames();
   const bookNames = getAllWorldbookNames();
   const editingPreset = state.modal?.type === 'presetDetail' ? state.modal.presetName : '';
@@ -301,6 +336,21 @@ export function renderReferencePickerHtml(ai) {
           return `<option value='${escapeHtml(bn)}' ${bn === ai.refSourceName ? 'selected' : ''}>${escapeHtml(label)}</option>`;
         }).join('')
       : "<option value=''>（暂无可用世界书）</option>";
+  } else if (srcType === 'regex') {
+    const validRegexSources = [
+      { v: 'global', t: '全局正则' },
+      ...(hasTH('getCurrentCharacterId') && callTH('getCurrentCharacterId') ? [{ v: 'character', t: '当前角色卡正则' }] : []),
+      { v: 'preset:in_use', t: `实时预设 (${state.presetName || 'in_use'})` },
+      ...presetNames.map((pn) => ({ v: `preset:${pn}`, t: `预设: ${pn}` })),
+    ];
+    if (!ai.refSourceName || !validRegexSources.some((o) => o.v === ai.refSourceName)) {
+      ai.refSourceName = ai.refLastRegex || 'global';
+    }
+    ai.refLastRegex = ai.refSourceName;
+    if (refOpen) sourceItems = getRegexRefItems(ai, ai.refSourceName);
+    sourceOptionsHtml = validRegexSources.map((o) => (
+      `<option value='${escapeHtml(o.v)}' ${o.v === ai.refSourceName ? 'selected' : ''}>${escapeHtml(o.t)}</option>`
+    )).join('');
   } else {
     if (refOpen) sourceItems = getPersonaRefItems(ai);
     sourceOptionsHtml = "<option value='__persona_all__'>全部 User 人设列表</option>";
@@ -345,12 +395,14 @@ export function renderReferencePickerHtml(ai) {
     }
   }
 
+  const extLen = (ai.refExternalText || '').trim().length;
+  const sumText = `参考条目（已选 ${ai.refSelectedKeys.size} 项${extLen > 0 ? ` · 含粘贴 ${extLen} 字` : ''}）`;
   return `
     <div class='td-ai-ref-box'>
       <div class='td-ai-ref-head'>
-        <span class='td-ai-compact-summary' data-role='ai-ref-summary'>参考条目（默认折叠 · 已选 ${ai.refSelectedKeys.size} 项）</span>
+        <span class='td-ai-compact-summary' data-role='ai-ref-summary'>${sumText}</span>
         <div style='display:flex;align-items:center;gap:5px;flex-shrink:0;'>
-          <button type='button' class='td-chip sm' data-action='ai-ref-clear' ${ai.refSelectedKeys.size === 0 ? 'disabled' : ''} title='清除已选参考条目'>清除</button>
+          <button type='button' class='td-chip sm' data-action='ai-ref-clear' ${ai.refSelectedKeys.size === 0 && extLen === 0 ? 'disabled' : ''} title='清除已选参考条目与粘贴内容'>清除</button>
           <button type='button' class='td-chip sm ${refOpen ? 'active' : ''}' data-action='ai-toggle-ref-box'>${refOpen ? '收起参考' : '展开参考'}</button>
         </div>
       </div>
@@ -361,6 +413,7 @@ export function renderReferencePickerHtml(ai) {
               <button type='button' class='td-pv-seg-btn ${srcType === 'preset' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='preset'>预设</button>
               <button type='button' class='td-pv-seg-btn ${srcType === 'worldbook' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='worldbook'>世界书</button>
               <button type='button' class='td-pv-seg-btn ${srcType === 'persona' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='persona'>人设</button>
+              <button type='button' class='td-pv-seg-btn ${srcType === 'regex' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='regex'>正则</button>
             </div>
             <select class='td-select' id='td-ai-ref-source-name' style='height:28px;font-size:12px;' ${srcType === 'persona' ? 'disabled' : ''}>${sourceOptionsHtml}</select>
           </div>
@@ -369,8 +422,18 @@ export function renderReferencePickerHtml(ai) {
             <button type='button' class='td-chip sm ${ai.refOnlySelected ? 'active' : ''}' data-action='ai-ref-toggle-selected-view' data-role='ai-ref-selected-chip'>已选 (${ai.refSelectedKeys.size})</button>
             <button type='button' class='td-chip sm' data-action='ai-ref-select-enabled' ${ai.refOnlySelected ? 'disabled' : ''}>全选启用</button>
           </div>
-          <div class='td-picker-list td-scroll' style='max-height:165px;min-height:80px;border:1px solid var(--td-border);border-radius:9px;padding:5px;'>
+          <div class='td-picker-list td-scroll' style='max-height:150px;min-height:76px;border:1px solid var(--td-border);border-radius:9px;padding:5px;'>
             ${listContentHtml}
+          </div>
+          <div class='td-field' style='gap:4px;margin-top:2px;'>
+            <div class='td-ai-sec-row'>
+              <label class='td-label' style='margin:0;font-size:11.5px;'>外部参考信息（可粘贴规则/示例/HTML 等）</label>
+              <div style='display:flex;gap:4px;'>
+                <button type='button' class='td-chip sm' data-action='ai-ref-paste-external'>粘贴</button>
+                <button type='button' class='td-chip sm' data-action='ai-ref-clear-external' ${extLen === 0 ? 'disabled' : ''}>清空</button>
+              </div>
+            </div>
+            <textarea class='td-textarea td-scroll' id='td-ai-ref-external-text' style='min-height:68px;height:76px;font-size:12px;padding:6px 8px;font-family:inherit;' placeholder='粘贴外部参考内容，发送时将一并提供给 AI...'>${escapeHtml(ai.refExternalText || '')}</textarea>
           </div>
         </div>` : ''}
     </div>`;
@@ -378,7 +441,7 @@ export function renderReferencePickerHtml(ai) {
 
 export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraftInputs, persistDraft }) {
   const ai = state.previewCtx;
-  if (!ai || (ai.type !== 'pmAiEdit' && ai.type !== 'wbAiEdit' && ai.type !== 'personaAiEdit')) return false;
+  if (!ai || (ai.type !== 'pmAiEdit' && ai.type !== 'wbAiEdit' && ai.type !== 'personaAiEdit' && ai.type !== 'regexAiEdit')) return false;
 
   if (action === 'ai-preview-ref-item') {
     e.stopPropagation();
@@ -393,6 +456,8 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
         it = getWorldbookRefItemsSync(ai, extractWbNameFromRefKey(rk)).items.find((x) => x.refKey === rk);
       } else if (rk.startsWith('persona::')) {
         it = getPersonaRefItems(ai).find((x) => x.refKey === rk);
+      } else if (rk.startsWith('regex::')) {
+        it = getRegexRefItems(ai, extractRegexSourceFromRefKey(rk)).find((x) => x.refKey === rk);
       }
     }
     if (!it) return true;
@@ -453,13 +518,15 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
     ensureAiRefDefaults(ai);
     syncDraftInputs(previewLayerEl);
     const rawType = actionEl.getAttribute('data-type');
-    const nextType = rawType === 'worldbook' ? 'worldbook' : (rawType === 'persona' ? 'persona' : 'preset');
+    const nextType = ['worldbook', 'persona', 'regex'].includes(rawType) ? rawType : 'preset';
     if (ai.refSourceType !== nextType) {
       ai.refSourceType = nextType;
       ai.refOnlySelected = false;
       ai.refSourceName = nextType === 'worldbook'
         ? (ai.refLastWorldbook || '')
-        : (nextType === 'preset' ? (ai.refLastPreset || '') : '__persona_all__');
+        : (nextType === 'preset'
+          ? (ai.refLastPreset || '')
+          : (nextType === 'regex' ? (ai.refLastRegex || 'global') : '__persona_all__'));
       uiCtx.renderPreviewModal();
     }
     return true;
@@ -488,6 +555,9 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
       } else if (k.startsWith('persona::')) {
         const hit = getPersonaRefItems(ai).find((x) => x.refKey === k);
         if (hit) ai.refSelectedData.set(k, hit);
+      } else if (k.startsWith('regex::')) {
+        const hit = getRegexRefItems(ai, extractRegexSourceFromRefKey(k)).find((x) => x.refKey === k);
+        if (hit) ai.refSelectedData.set(k, hit);
       }
     }
     persistDraft(ai);
@@ -508,7 +578,9 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
     ensureAiRefDefaults(ai);
     const items = ai.refSourceType === 'worldbook'
       ? getWorldbookRefItemsSync(ai, ai.refSourceName).items
-      : (ai.refSourceType === 'persona' ? getPersonaRefItems(ai) : getPresetRefItems(ai, ai.refSourceName));
+      : (ai.refSourceType === 'persona'
+        ? getPersonaRefItems(ai)
+        : (ai.refSourceType === 'regex' ? getRegexRefItems(ai, ai.refSourceName) : getPresetRefItems(ai, ai.refSourceName)));
     items.forEach((it) => {
       if (it.enabled) {
         ai.refSelectedKeys.add(it.refKey);
@@ -519,16 +591,41 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
     uiCtx.renderPreviewModal();
     return true;
   }
+  if (action === 'ai-ref-paste-external') {
+    ensureAiRefDefaults(ai);
+    syncDraftInputs(previewLayerEl);
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+      notify('warning', '当前浏览器不支持一键读取剪贴板，请直接粘贴到文本框');
+      return true;
+    }
+    navigator.clipboard.readText().then((txt) => {
+      const clean = String(txt || '');
+      if (!clean) { notify('info', '剪贴板为空'); return; }
+      ai.refExternalText = ai.refExternalText ? `${ai.refExternalText}\n${clean}` : clean;
+      persistDraft(ai);
+      uiCtx.renderPreviewModal();
+      notify('success', '已粘贴到外部参考信息');
+    }).catch(() => notify('warning', '无法读取剪贴板权限，请手动粘贴到文本框'));
+    return true;
+  }
+  if (action === 'ai-ref-clear-external') {
+    ensureAiRefDefaults(ai);
+    ai.refExternalText = '';
+    persistDraft(ai);
+    uiCtx.renderPreviewModal();
+    return true;
+  }
   if (action === 'ai-ref-clear') {
     confirmBySetting('clearAiInputs', {
-      title: '清空参考条目确认',
-      message: '确定要清除所有已选参考条目吗？',
+      title: '清空参考信息确认',
+      message: '确定要清除所有已选参考条目和外部粘贴内容吗？',
       confirmText: '确认清除',
       confirmClass: 'warn',
       onConfirm: () => {
         ensureAiRefDefaults(ai);
         ai.refSelectedKeys.clear();
         ai.refSelectedData.clear();
+        ai.refExternalText = '';
         persistDraft(ai);
         uiCtx.renderPreviewModal();
       },
@@ -541,12 +638,13 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
 export function handleAiRefChange(target, { syncDraftInputs }) {
   if (target?.id !== 'td-ai-ref-source-name') return false;
   const ai = state.previewCtx;
-  if (!ai || (ai.type !== 'pmAiEdit' && ai.type !== 'wbAiEdit' && ai.type !== 'personaAiEdit')) return false;
+  if (!ai || (ai.type !== 'pmAiEdit' && ai.type !== 'wbAiEdit' && ai.type !== 'personaAiEdit' && ai.type !== 'regexAiEdit')) return false;
   ensureAiRefDefaults(ai);
   syncDraftInputs(uiCtx.getPreviewLayer());
   ai.refSourceName = target.value;
   ai.refOnlySelected = false;
   if (ai.refSourceType === 'worldbook') ai.refLastWorldbook = target.value;
+  else if (ai.refSourceType === 'regex') ai.refLastRegex = target.value;
   else ai.refLastPreset = target.value;
   uiCtx.renderPreviewModal();
   return true;

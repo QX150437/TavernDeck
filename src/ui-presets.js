@@ -10,7 +10,7 @@ import {
   detectDuplicatePresets, importPresetWithAutoConfirm,
 } from './preset-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal, focusListRow,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -411,10 +411,9 @@ export const presetsUiModule = {
             <div class='td-modal-head-actions'><button class='td-btn sm' data-action='pm-open-snapshots'>${ICONS.camera} 快照</button><button class='td-btn sm' data-action='pm-back-list'>返回</button><button class='td-icon-btn' data-action='open-help' data-help-key='presetDetail' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div>
           </div>
           <div class='td-modal-body td-picker-body'>
-            <div class='td-source-tabs'>
+            <div class='td-source-tabs' style='grid-template-columns:1fr 1fr 1fr;'>
               <button class='td-source-tab ${tab === 'prompts' ? 'active' : ''}' data-action='pm-detail-tab' data-tab='prompts'>提示词 (${data.prompts.length})</button>
               <button class='td-source-tab ${tab === 'unused' ? 'active' : ''}' data-action='pm-detail-tab' data-tab='unused'>未添加 (${data.prompts_unused.length})</button>
-              <button class='td-source-tab ${tab === 'regex' ? 'active' : ''}' data-action='pm-detail-tab' data-tab='regex'>正则 (${regexes.length})</button>
               <button class='td-source-tab ${tab === 'settings' ? 'active' : ''}' data-action='pm-detail-tab' data-tab='settings'>生成参数</button>
             </div>
             ${bodyHtml}
@@ -422,6 +421,11 @@ export const presetsUiModule = {
           <div class='td-modal-foot'><span data-role='pm-dirty-label' style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>${isDirty ? '有未保存修改' : '已同步'}</span><button class='td-btn' data-action='pm-back-list'>返回</button><button class='td-btn primary' data-action='pm-save-detail'>${ICONS.save} 保存预设</button></div>
         </div>`;
       uiCtx.syncOverlayBounds();
+      if (typeof m._pendingFocusIdx === 'number' && m._pendingFocusIdx >= 0) {
+        const focusIdx = m._pendingFocusIdx;
+        m._pendingFocusIdx = -1;
+        focusListRow(modalLayerEl, `.td-mgr-row[data-idx='${focusIdx}']`);
+      }
       return true;
     }
 
@@ -1369,6 +1373,9 @@ export const presetsUiModule = {
       const targetList = state.modal.data[state.previewCtx.listName];
       if (state.previewCtx.isNew) {
         targetList.push(p);
+        state.modal.tab = state.previewCtx.listName === 'prompts_unused' ? 'unused' : 'prompts';
+        state.modal.query = '';
+        state.modal._pendingFocusIdx = targetList.length - 1;
         clearEntryEditDraft(makeEntryDraftKey('pmNewPrompt', state.modal.presetName, state.previewCtx.listName));
       } else {
         targetList[state.previewCtx.idx] = p;

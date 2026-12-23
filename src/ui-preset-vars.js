@@ -472,21 +472,22 @@ export function analyzePresetVariables(presetData, preferredInitSpec, ignoredSta
 }
 
 function initializeVariablesToTarget(presetData, varSpecs, targetSpec) {
-  if (!Array.isArray(varSpecs) || varSpecs.length === 0) return { added: 0, resolvedSpec: targetSpec };
+  if (!Array.isArray(varSpecs) || varSpecs.length === 0) return { added: 0, resolvedSpec: targetSpec, addedText: '' };
   const macrosText = buildInitMacroListText(varSpecs);
   const macrosToAdd = macrosText ? macrosText.split('\n') : [];
-  if (macrosToAdd.length === 0) return { added: 0, resolvedSpec: targetSpec };
+  if (macrosToAdd.length === 0) return { added: 0, resolvedSpec: targetSpec, addedText: '' };
 
   if (!targetSpec || targetSpec === '__new__') {
+    const addedText = macrosToAdd.join('\n');
     const entry = buildNewPromptEntry({
       name: '变量初始化 (Variable Init)',
       enabled: true,
       role: 'system',
-      content: macrosToAdd.join('\n'),
+      content: addedText,
     });
     presetData.prompts = presetData.prompts || [];
     presetData.prompts.unshift(entry);
-    return { added: macrosToAdd.length, resolvedSpec: 'prompts::0' };
+    return { added: macrosToAdd.length, resolvedSpec: 'prompts::0', addedText };
   }
 
   const [listName, idxStr] = String(targetSpec).split('::');
@@ -494,13 +495,14 @@ function initializeVariablesToTarget(presetData, varSpecs, targetSpec) {
   if (!target) throw new Error('未找到目标初始化条目，请重新选择');
 
   const existingText = typeof target.content === 'string' ? target.content : '';
-  const appendLines = macrosToAdd.filter((m) => !existingText.includes(m));
-  if (appendLines.length === 0) return { added: 0, resolvedSpec: targetSpec };
+  const prependLines = macrosToAdd.filter((m) => !existingText.includes(m));
+  if (prependLines.length === 0) return { added: 0, resolvedSpec: targetSpec, addedText: '' };
 
-  target.content = existingText.trimEnd()
-    ? `${existingText.replace(/\s+$/, '')}\n${appendLines.join('\n')}`
-    : appendLines.join('\n');
-  return { added: appendLines.length, resolvedSpec: targetSpec };
+  const addedText = prependLines.join('\n');
+  target.content = existingText.trimStart()
+    ? `${addedText}\n${existingText.replace(/^\s+/, '')}`
+    : addedText;
+  return { added: prependLines.length, resolvedSpec: targetSpec, addedText };
 }
 
 function referenceVariablesToTarget(presetData, varSpecs, targetSpec) {
@@ -606,7 +608,6 @@ function renderEntryCardHtml(em, needsInit, highlightUnrefOnly = false) {
       <div class='td-var-chips'>${allChips.join('')}</div>
       <div class='td-mgr-row-actions'>
         ${!em.ignored && !highlightUnrefOnly && em.missingInitVars.length > 0 ? `<button type='button' class='td-btn sm primary' data-action='pv-reg-entry' data-list='${escapeHtml(em.listName)}' data-idx='${em.idx}'>一键初始化本条目 (${em.missingInitVars.length})</button>` : ''}
-        ${!em.ignored && em.unreferencedVars.length > 0 && (highlightUnrefOnly || em.missingInitVars.length === 0) ? `<button type='button' class='td-btn sm primary' data-action='pv-ref-entry' data-list='${escapeHtml(em.listName)}' data-idx='${em.idx}'>一键引用本条目 (${em.unreferencedVars.length})</button>` : ''}
         <button type='button' class='td-btn sm ${em.ignored ? 'warn' : ''}' data-action='pv-toggle-ignore-entry' data-ekey='${escapeHtml(em.ignoreKey)}'>${em.ignored ? '取消忽略' : '忽略'}</button>
         <button type='button' class='td-btn sm' data-action='pv-jump-entry' data-list='${escapeHtml(em.listName)}' data-idx='${em.idx}'>定位条目</button>
       </div>
@@ -707,7 +708,6 @@ export const presetVarsUiModule = {
             </div>
             <div class='td-mgr-row-actions'>
               ${needReg ? `<button type='button' class='td-btn sm primary' data-action='pv-reg-one' data-vkey='${escapeHtml(v.key)}'>一键初始化</button>` : ''}
-              ${isUnusedInit ? `<button type='button' class='td-btn sm primary' data-action='pv-ref-one' data-vkey='${escapeHtml(v.key)}'>一键引用</button>` : ''}
               <button type='button' class='td-btn sm ${v.ignored ? 'warn' : ''}' data-action='pv-toggle-ignore-var' data-vkey='${escapeHtml(v.key)}'>${v.ignored ? '取消忽略' : '忽略'}</button>
               <button type='button' class='td-btn sm' data-action='pv-copy-macro' data-macro='${escapeHtml(initMacro)}'>复制初始化宏</button>
               <button type='button' class='td-btn sm' data-action='pv-copy-macro' data-macro='${escapeHtml(readMacro)}'>复制读取宏</button>
@@ -805,14 +805,7 @@ export const presetVarsUiModule = {
               <button type='button' class='td-btn sm warn' data-action='pv-clear-ignored'>全部取消忽略</button>
             </div>` : ''}
 
-          ${showRefBar ? `
-            <div class='td-pv-target-bar'>
-              <span class='td-bar-label' style='width:auto;font-size:11.5px;'>引用到</span>
-              <select class='td-select' id='td-pv-ref-target-sel' style='height:30px;font-size:12px;'>${refTargetOpts}</select>
-              ${unusedTargetCount > 0
-                ? `<button type='button' class='td-btn sm primary' data-action='pv-ref-all'>一键引用 (${unusedTargetCount})</button>`
-                : "<span class='td-mode-tag ok'>✓ 暂无待引用</span>"}
-            </div>` : ''}
+
 
           <div class='td-picker-list td-scroll'>${listHtml}</div>
         </div>
@@ -914,44 +907,27 @@ export const presetVarsUiModule = {
         if (res.added > 0) {
           state.modal.dirty = true;
           if (res.resolvedSpec) vc.targetSpec = res.resolvedSpec;
+          const [ln, idxStr] = String(res.resolvedSpec || '').split('::');
+          const tIdx = Number(idxStr);
+          const targetPrompt = data?.[ln]?.[tIdx];
+          if (targetPrompt) {
+            state.previewKey = null;
+            state.snapshotDetailId = null;
+            state.previewCtx = {
+              type: 'pmContentEdit',
+              listName: ln,
+              idx: tIdx,
+              prompt: JSON.parse(JSON.stringify(targetPrompt)),
+              returnPreviewCtx: vc,
+              initialSearchQuery: res.addedText || '',
+              initialSearchOffset: 0,
+            };
+          }
           uiCtx.renderPreviewModal();
           uiCtx.renderModal();
-          notify('success', `已一键初始化 ${res.added} 个变量（请记得点击「保存预设」持久化）`);
+          notify('success', `已在条目开头初始化 ${res.added} 个变量并高亮展示（请记得保存预设）`);
         } else {
           notify('info', '目标条目已包含所选变量的初始化宏');
-        }
-      } catch (err) {
-        notify('error', err.message || String(err));
-      }
-      return true;
-    }
-    if (action === 'pv-ref-one' || action === 'pv-ref-entry' || action === 'pv-ref-all') {
-      const report = analyzePresetVariables(data, vc.targetSpec || undefined, getIgnoredPresetVarsState());
-      const q = (vc.query || '').trim().toLowerCase();
-      let specs = [];
-      if (action === 'pv-ref-one') {
-        const v = report.variables.find((x) => x.key === actionEl.getAttribute('data-vkey'));
-        if (v) specs = [v];
-      } else if (action === 'pv-ref-entry') {
-        const ln = actionEl.getAttribute('data-list');
-        const idx = Number(actionEl.getAttribute('data-idx'));
-        const em = report.entries.find((x) => x.listName === ln && x.idx === idx);
-        if (em) specs = em.unreferencedVars;
-      } else {
-        specs = report.stats.unusedInitList.filter((v) => !q || v.name.toLowerCase().includes(q)
-          || [...v.inits, ...v.assigns, ...v.reads].some((l) => l.name.toLowerCase().includes(q)));
-      }
-      if (specs.length === 0) { notify('info', '没有需要引用的变量'); return true; }
-      const targetSpec = vc.refTargetSpec || report.readCandidateTargets[0]?.spec || '';
-      try {
-        const added = referenceVariablesToTarget(data, specs, targetSpec);
-        if (added > 0) {
-          state.modal.dirty = true;
-          uiCtx.renderPreviewModal();
-          uiCtx.renderModal();
-          notify('success', `已一键引用 ${added} 个变量（请记得点击「保存预设」持久化）`);
-        } else {
-          notify('info', '目标条目已包含所选变量的读取宏');
         }
       } catch (err) {
         notify('error', err.message || String(err));

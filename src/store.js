@@ -257,7 +257,7 @@ export function clearAllMergeDrafts() {
 
 export const DEFAULT_TOOLS_LAYOUT = {
   common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
-  tools: ['snapshots', 'presetMerge', 'wbMerge', 'apiManager'],
+  tools: ['snapshots', 'presetMerge', 'wbMerge', 'regexManager', 'apiManager'],
   system: ['storageManager', 'logs'],
 };
 
