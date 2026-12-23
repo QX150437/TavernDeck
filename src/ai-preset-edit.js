@@ -1474,3 +1474,61 @@ export async function runAiRegexEdit({
     throw err;
   }
 }
+
+export async function runAiGenerateAliases({ items = [], apiCfg, generationId, signal }) {
+  const cleanItems = (Array.isArray(items) ? items : [])
+    .filter((it) => it && it.key && it.name)
+    .map((it, idx) => ({ idx, name: String(it.name).trim() }));
+  if (cleanItems.length === 0) throw new Error('当前方案没有可生成别名的条目');
+
+  const systemPrompt = [
+    '你是一个界面文案精简助手。请将下列酒馆条目名称精简为适合窄浮窗展示的中文短别名。',
+    '要求：',
+    '1. 每条别名控制在 2~8 个汉字或等效短词，保留核心语义，去掉序号、版本号、装饰符号、括号说明与冗余前缀。',
+    '2. 仅输出合法 JSON 对象：{"aliases": [{"idx": 0, "alias": "短别名"}, ...]}，不要输出任何多余解释。',
+    '3. 确保 idx 与输入完全一致，且每条都要有结果。',
+  ].join('\n');
+
+  const userPrompt = JSON.stringify(cleanItems, null, 2);
+  recordOpStep('发送 AI 短别名精简请求', `条目 ${cleanItems.length} 个（仅名称）`);
+  const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
+  const replyText = await runConfiguredAiRequest({
+    jbPrompts,
+    systemPrompt,
+    userPrompt,
+    apiCfg,
+    generationId,
+    signal,
+  });
+
+  const stripped = String(replyText || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim();
+  let parsed = tryParseFlexibleJson(stripped);
+  if (!parsed) {
+    const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence) parsed = tryParseFlexibleJson(fence[1]);
+  }
+  if (!parsed) {
+    const spans = scanBalancedJsonSpans(stripped);
+    for (let i = 0; i < spans.length; i++) {
+      const cand = tryParseFlexibleJson(spans[i].text);
+      if (cand && (Array.isArray(cand) || Array.isArray(cand.aliases))) {
+        parsed = cand;
+        break;
+      }
+    }
+  }
+  const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.aliases) ? parsed.aliases : (Array.isArray(parsed?.entries) ? parsed.entries : null));
+  if (!arr || arr.length === 0) throw new Error('AI 未返回有效的别名 JSON');
+
+  const aliasMap = {};
+  arr.forEach((entry) => {
+    if (!entry || typeof entry !== 'object') return;
+    const idx = Number(entry.idx);
+    const alias = String(entry.alias || '').trim().slice(0, 18);
+    if (!Number.isNaN(idx) && items[idx]?.key && alias) {
+      aliasMap[items[idx].key] = alias;
+    }
+  });
+  if (Object.keys(aliasMap).length === 0) throw new Error('未能解析出任何有效短别名');
+  return aliasMap;
+}

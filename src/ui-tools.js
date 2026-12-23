@@ -103,6 +103,113 @@ function saveIgnoredLsKeysSet(set) {
 
 export const toolsUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'storageItemManager') {
+      const mgrType = sp.mgrType || '';
+      const d = getStorageDiagnostics(getDevLogs('ALL').length);
+      const gv = d.globalVar;
+      const bk = d.backend;
+      if (!(sp.selectedIds instanceof Set)) sp.selectedIds = new Set();
+      const selSize = sp.selectedIds.size;
+
+      let title = '存储项管理';
+      let items = [];
+      let allowMulti = true;
+      let clearAllLabel = '清空全部';
+      let showViewBtn = false;
+
+      if (mgrType === 'aiTpls') {
+        title = 'AI 指令模板管理';
+        items = gv.aiTplsItems.map((it) => ({ id: it.id, title: it.name, sub: `${it.contentPreview || '（空内容）'} · ${formatByteSize(it.bytes)}` }));
+      } else if (mgrType === 'quickTpls') {
+        title = '快捷插入自定义模板管理';
+        items = gv.quickTplsItems.map((it) => ({ id: it.id, title: it.name, sub: `${it.contentPreview || '（空内容）'} · ${formatByteSize(it.bytes)}` }));
+      } else if (mgrType === 'aiDrafts') {
+        title = 'AI 编辑草稿管理';
+        items = gv.aiDraftItems.map((it) => ({ id: it.draftKey, title: it.label, sub: `指令 ${it.instructionLen} 字 · 待编辑 ${it.selectedCount} 项 · ${formatByteSize(it.bytes)}` }));
+      } else if (mgrType === 'ignoredVars') {
+        title = '变量检测忽略记录管理';
+        items = gv.ignoredVarItems.map((it) => ({ id: it.presetKey, title: it.presetKey, sub: `${it.varCount} 变量 / ${it.entryCount} 条目 · ${formatByteSize(it.bytes)}` }));
+      } else if (mgrType === 'mvu') {
+        title = 'MVU 加精记录管理';
+        items = gv.mvuItems.map((it) => ({ id: it.chatKey, title: it.chatKey, sub: `${it.count} 项 · ${formatByteSize(it.bytes)}` }));
+      } else if (mgrType === 'backendSnaps') {
+        title = '后端快照文件管理';
+        items = bk.items.map((it) => ({ id: it.id, title: it.name, sub: `${it.kind === 'worldbook' ? '世界书' : '预设'} · ${it.fileName}${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}` }));
+      } else if (mgrType === 'backendLogs' || mgrType === 'backendHostLogs') {
+        const isHost = mgrType === 'backendHostLogs';
+        title = isHost ? '酒馆/扩展日志存档管理' : '总控台日志存档管理';
+        showViewBtn = true;
+        items = (isHost ? (bk.hostLogItems || []) : bk.logItems).map((it) => ({
+          id: it.date,
+          title: it.date,
+          sub: `错误 ${it.errCount} · 警告 ${it.warnCount} · 共 ${it.count} 条${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}`,
+          logKind: isHost ? 'host' : 'td',
+        }));
+      } else if (mgrType === 'favorites') {
+        title = '收藏夹后端文件管理';
+        allowMulti = false;
+        clearAllLabel = '清空收藏夹';
+        items = bk.favoritesMeta ? [{ id: '__all__', title: bk.favoritesMeta.fileName, sub: `${bk.favoritesMeta.count} 条 · ${bk.favoritesMeta.folderCount} 文件夹 · ${formatByteSize(bk.favoritesMeta.bytes)}` }] : [];
+      } else if (mgrType === 'notes') {
+        title = '聊天笔记后端文件管理';
+        allowMulti = false;
+        clearAllLabel = '清空笔记';
+        items = bk.notesMeta ? [{ id: '__all__', title: bk.notesMeta.fileName, sub: `${bk.notesMeta.count} 条 · ${bk.notesMeta.folderCount} 文件夹 · ${formatByteSize(bk.notesMeta.bytes)}` }] : [];
+      } else if (mgrType === 'apiSecrets') {
+        title = '插件 API 密钥文件管理';
+        allowMulti = false;
+        clearAllLabel = '清空密钥与主密码';
+        items = bk.apiSecretsMeta ? [{ id: '__all__', title: bk.apiSecretsMeta.fileName, sub: `${bk.apiSecretsMeta.encrypted ? '已加密' : '未加密'} · ${formatByteSize(bk.apiSecretsMeta.bytes)}` }] : [];
+      } else if (mgrType === 'orbImage') {
+        title = '自定义悬浮球图标管理';
+        allowMulti = false;
+        clearAllLabel = '清除图标恢复默认';
+        items = gv.hasOrbImage ? [{ id: '__all__', title: '自定义悬浮球图标', sub: `当前占用 ${formatByteSize(gv.orbImageBytes)}` }] : [];
+      }
+
+      const rowsHtml = items.length === 0
+        ? "<div class='td-group-empty'>暂无数据</div>"
+        : items.map((it) => {
+            const chk = allowMulti && sp.selectedIds.has(it.id);
+            return `
+              <div class='td-storage-row ${chk ? 'checked' : ''}' style='padding:7px 10px;'>
+                <div class='td-picker-left' style='gap:8px;'>
+                  ${allowMulti ? `<input type='checkbox' class='td-checkbox' data-action='storage-mgr-check' data-id='${escapeHtml(it.id)}' ${chk ? 'checked' : ''} />` : ''}
+                  <div class='td-storage-info'>
+                    <div class='td-storage-title'>${escapeHtml(it.title)}</div>
+                    <div class='td-storage-sub'>${escapeHtml(it.sub)}</div>
+                  </div>
+                </div>
+                ${showViewBtn ? `<button type='button' class='td-btn xs primary' data-action='storage-view-log-day' data-kind='${escapeHtml(it.logKind)}' data-date='${escapeHtml(it.id)}'>查看</button>` : ''}
+              </div>`;
+          }).join('');
+
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>${escapeHtml(title)} (${items.length})</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:8px;'>
+            ${allowMulti && items.length > 0 ? `
+              <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+                <span class='td-mode-tag multi' data-role='smgr-sel-count'>已选 ${selSize}</span>
+                <button type='button' class='td-chip sm' data-action='storage-mgr-all'>全选 (${items.length})</button>
+                <button type='button' class='td-chip sm' data-action='storage-mgr-none'>清空选择</button>
+              </div>` : ''}
+            <div class='td-picker-list td-scroll' style='max-height:320px;min-height:110px;'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot' style='justify-content:space-between;'>
+            <button type='button' class='td-btn danger' data-action='storage-mgr-clear-all' ${items.length === 0 ? 'disabled' : ''}>${escapeHtml(clearAllLabel)}</button>
+            <div style='display:flex;gap:6px;'>
+              <button type='button' class='td-btn' data-action='close-select-popup'>关闭</button>
+              ${allowMulti ? `<button type='button' class='td-btn primary' data-action='storage-mgr-del-selected' data-role='smgr-del-btn' ${selSize === 0 ? 'disabled' : ''}>删除所选 (${selSize})</button>` : ''}
+            </div>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
     if (sp.type !== 'lsValuePreview') return false;
     const info = getLocalStorageItemPreview(sp.key);
     selectLayerEl.innerHTML = `
@@ -180,24 +287,6 @@ export const toolsUiModule = {
             </div>`).join('');
 
       const hostLogItems = Array.isArray(bk.hostLogItems) ? bk.hostLogItems : [];
-      const backendHostLogRowsHtml = hostLogItems.length === 0
-        ? "<div class='td-group-empty'>暂无酒馆/扩展警告/错误日志存档</div>"
-        : hostLogItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-head-row'>
-                  <span class='td-storage-title'>${escapeHtml(it.date)}</span>
-                  ${it.errCount > 0 ? `<span class='td-mode-tag del'>错误 ${it.errCount}</span>` : ''}
-                  ${it.warnCount > 0 ? `<span class='td-mode-tag single'>警告 ${it.warnCount}</span>` : ''}
-                  <span class='td-src-badge'>共 ${it.count} 条${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}</span>
-                </div>
-                <div class='td-storage-sub'>${escapeHtml(it.fileName)}</div>
-              </div>
-              <div class='td-storage-actions'>
-                <button type='button' class='td-btn sm primary' data-action='storage-view-log-day' data-kind='host' data-date='${escapeHtml(it.date)}'>查看</button>
-                <button type='button' class='td-btn sm danger' data-action='storage-del-log-day' data-kind='host' data-date='${escapeHtml(it.date)}'>删除</button>
-              </div>
-            </div>`).join('');
       const logRemindHtml = getBackendLogCleanupReminderHtml('storage');
 
       const mvuRowsHtml = gv.mvuItems.length === 0
@@ -303,7 +392,6 @@ export const toolsUiModule = {
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>外观与界面设置${gv.hasOrbImage ? `（含悬浮球图标 ${formatByteSize(gv.orbImageBytes)}）` : ''}</span>
                   <span class='td-src-badge'>${formatByteSize(gv.settingsBytes)}</span>
-                  ${gv.hasOrbImage ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-orb-img'>清除图标</button>` : ''}
                 </div>
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>快照轻量索引元数据 (${gv.snapshotCount} 条)</span>
@@ -313,41 +401,31 @@ export const toolsUiModule = {
                   <span style='flex:1;font-size:12.5px;'>后端日志按天索引 (${gv.backendLogMetaCount} 天)</span>
                   <span class='td-src-badge'>${formatByteSize(gv.backendLogMetaBytes)}</span>
                 </div>
-                <details class='td-attr-diff-box' ${m.aiTplsOpen ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='aiTplsOpen'>
-                    <span>AI 指令模板 (${gv.aiTplsCount} 条 · ${formatByteSize(gv.aiTplsBytes)})</span>
-                    ${gv.aiTplsCount > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-ai-tpls'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:200px;overflow-y:auto;border-top:1px solid var(--td-border);'>${aiTplRowsHtml}</div>
-                </details>
-                <details class='td-attr-diff-box' ${m.quickTplsOpen ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='quickTplsOpen'>
-                    <span>快捷插入自定义模板 (${gv.quickTplsCount} 条 · ${formatByteSize(gv.quickTplsBytes)})</span>
-                    ${gv.quickTplsCount > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-quick-tpls'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:200px;overflow-y:auto;border-top:1px solid var(--td-border);'>${quickTplRowsHtml}</div>
-                </details>
-                <details class='td-attr-diff-box' ${m.aiDraftsOpen ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='aiDraftsOpen'>
-                    <span>AI 编辑指令与勾选草稿 (${gv.aiDraftItems.length} 项 · ${formatByteSize(gv.aiDraftsBytes)})</span>
-                    ${gv.aiDraftItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-ai-drafts-all'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:200px;overflow-y:auto;border-top:1px solid var(--td-border);'>${aiDraftRowsHtml}</div>
-                </details>
-                <details class='td-attr-diff-box' ${m.ignoredVarsOpen ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='ignoredVarsOpen'>
-                    <span>变量检测忽略记录 (${gv.ignoredVarItems.length} 个预设 · ${formatByteSize(gv.ignoredVarsBytes)})</span>
-                    ${gv.ignoredVarItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-ignored-vars-all'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:180px;overflow-y:auto;border-top:1px solid var(--td-border);'>${ignoredVarRowsHtml}</div>
-                </details>
-                <details class='td-attr-diff-box' ${m.mvuOpen ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='mvuOpen'>
-                    <span>MVU 加精记录 (${gv.mvuItems.length} 个聊天 · ${formatByteSize(gv.mvuBytes)})</span>
-                    ${gv.mvuItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-mvu-all'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;border-top:1px solid var(--td-border);'>${mvuRowsHtml}</div>
-                </details>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>AI 指令模板 (${gv.aiTplsCount} 条)</span>
+                  <span class='td-src-badge'>${formatByteSize(gv.aiTplsBytes)}</span>
+                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='aiTpls'>管理</button>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>快捷插入自定义模板 (${gv.quickTplsCount} 条)</span>
+                  <span class='td-src-badge'>${formatByteSize(gv.quickTplsBytes)}</span>
+                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='quickTpls'>管理</button>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>AI 编辑指令与勾选草稿 (${gv.aiDraftItems.length} 项)</span>
+                  <span class='td-src-badge'>${formatByteSize(gv.aiDraftsBytes)}</span>
+                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='aiDrafts'>管理</button>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>变量检测忽略记录 (${gv.ignoredVarItems.length} 个预设)</span>
+                  <span class='td-src-badge'>${formatByteSize(gv.ignoredVarsBytes)}</span>
+                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='ignoredVars'>管理</button>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>MVU 加精记录 (${gv.mvuItems.length} 个聊天)</span>
+                  <span class='td-src-badge'>${formatByteSize(gv.mvuBytes)}</span>
+                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='mvu'>管理</button>
+                </div>
                 ${gv.otherExtBytes > 0 ? `
                   <div class='td-storage-row'>
                     <span style='flex:1;font-size:12.5px;'>其他扩展字段 (${escapeHtml(gv.otherExtKeys.join(', '))})</span>
@@ -365,46 +443,31 @@ export const toolsUiModule = {
               <div class='td-storage-module-body'>
               <div class='td-storage-desc'>完整快照与按天分类的警告/错误日志保存于酒馆服务端文件夹，不占浏览器配额。</div>
               <div class='td-storage-sublist'>
-                <details class='td-attr-diff-box' ${m.backendOpen !== false ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='backendOpen'>
-                    <span>快照文件列表 (${bk.items.length} 个 · ${formatByteSize(bk.snapTotalBytes)})</span>
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendRowsHtml}</div>
-                </details>
-                <details class='td-attr-diff-box' ${m.logsOpen !== false ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='logsOpen'>
-                    <span>总控台警告/错误日志存档 (${bk.logItems.length} 天 · ${formatByteSize(bk.logTotalBytes)})</span>
-                    ${bk.logItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-all-logs-backend'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendLogRowsHtml}</div>
-                </details>
-                <details class='td-attr-diff-box' ${m.hostLogsOpen !== false ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='hostLogsOpen'>
-                    <span>酒馆/扩展警告/错误日志存档 (${hostLogItems.length} 天 · ${formatByteSize(bk.hostLogTotalBytes || 0)})</span>
-                    ${hostLogItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-all-host-logs-backend'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendHostLogRowsHtml}</div>
-                </details>
                 <div class='td-storage-row'>
-                  <div class='td-storage-info'>
-                    <div class='td-storage-title'>收藏夹 (${bk.favoritesMeta ? `${bk.favoritesMeta.count} 条 · ${bk.favoritesMeta.folderCount} 文件夹` : '暂无'})</div>
-                    <div class='td-storage-sub'>${escapeHtml(bk.favoritesMeta?.fileName || 'taverndeck_favorites.json')}${bk.favoritesMeta?.bytes ? ` · ${formatByteSize(bk.favoritesMeta.bytes)}` : ''}</div>
-                  </div>
-                  ${bk.favoritesMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-favorites'>清空</button>` : ''}
+                  <span style='flex:1;font-size:12.5px;'>快照文件列表 (${bk.items.length} 个)</span>
+                  <span class='td-src-badge'>${formatByteSize(bk.snapTotalBytes)}</span>
                 </div>
                 <div class='td-storage-row'>
-                  <div class='td-storage-info'>
-                    <div class='td-storage-title'>聊天笔记 (${bk.notesMeta ? `${bk.notesMeta.count} 条 · ${bk.notesMeta.folderCount} 文件夹` : '暂无'})</div>
-                    <div class='td-storage-sub'>${escapeHtml(bk.notesMeta?.fileName || 'taverndeck_notes.json')}${bk.notesMeta?.bytes ? ` · ${formatByteSize(bk.notesMeta.bytes)}` : ''}</div>
-                  </div>
-                  ${bk.notesMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-notes'>清空</button>` : ''}
+                  <span style='flex:1;font-size:12.5px;'>总控台警告/错误日志存档 (${bk.logItems.length} 天)</span>
+                  <span class='td-src-badge'>${formatByteSize(bk.logTotalBytes)}</span>
+                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='backendLogs'>管理</button>
                 </div>
                 <div class='td-storage-row'>
-                  <div class='td-storage-info'>
-                    <div class='td-storage-title'>插件 API 密钥 (${bk.apiSecretsMeta ? (bk.apiSecretsMeta.encrypted ? '已加密' : '未加密') : '暂无'})</div>
-                    <div class='td-storage-sub'>${escapeHtml(bk.apiSecretsMeta?.fileName || 'taverndeck_api_secrets.json')}${bk.apiSecretsMeta?.bytes ? ` · ${formatByteSize(bk.apiSecretsMeta.bytes)}` : ''}</div>
-                  </div>
-                  ${bk.apiSecretsMeta ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-api-secrets'>清空</button>` : ''}
+                  <span style='flex:1;font-size:12.5px;'>酒馆/扩展警告/错误日志存档 (${hostLogItems.length} 天)</span>
+                  <span class='td-src-badge'>${formatByteSize(bk.hostLogTotalBytes || 0)}</span>
+                  <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='backendHostLogs'>管理</button>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>收藏夹 (${bk.favoritesMeta ? `${bk.favoritesMeta.count} 条 · ${bk.favoritesMeta.folderCount} 文件夹` : '暂无'})</span>
+                  <span class='td-src-badge'>${formatByteSize(bk.favoritesMeta?.bytes || 0)}</span>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>聊天笔记 (${bk.notesMeta ? `${bk.notesMeta.count} 条 · ${bk.notesMeta.folderCount} 文件夹` : '暂无'})</span>
+                  <span class='td-src-badge'>${formatByteSize(bk.notesMeta?.bytes || 0)}</span>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>插件 API 密钥 (${bk.apiSecretsMeta ? (bk.apiSecretsMeta.encrypted ? '已加密' : '未加密') : '暂无'})</span>
+                  <span class='td-src-badge'>${formatByteSize(bk.apiSecretsMeta?.bytes || 0)}</span>
                 </div>
               </div>
               </div>
@@ -415,7 +478,7 @@ export const toolsUiModule = {
                 <span class='td-storage-module-title'>3. 浏览器本地存储 (localStorage)</span>
                 <div style='display:flex;align-items:center;gap:6px;'>
                   <span class='td-mode-tag single'>${formatByteSize(ls.tdTotalBytes)}</span>
-                  <button type='button' class='td-btn sm primary' data-action='storage-open-ls-manager'>管理 / 清理</button>
+                  <button type='button' class='td-btn sm primary' data-action='storage-open-ls-manager'>管理</button>
                 </div>
               </summary>
               <div class='td-storage-module-body'>
@@ -439,34 +502,6 @@ export const toolsUiModule = {
                     <span class='td-src-badge'>${formatByteSize(ls.otherBytes)}</span>
                   </div>
                 </div>
-              </div>
-              </div>
-            </details>
-
-            <details class='td-storage-card td-storage-module' ${m.sec4Open ? 'open' : ''}>
-              <summary class='td-storage-card-head td-storage-module-head' data-action='storage-toggle-sec' data-sec='sec4Open'>
-                <span class='td-storage-module-title'>4. 运行时内存缓存 (Memory)</span>
-                <span class='td-mode-tag ok'>临时</span>
-              </summary>
-              <div class='td-storage-module-body'>
-              <div class='td-storage-sublist'>
-                <div class='td-storage-row'>
-                  <span style='flex:1;font-size:12.5px;'>运行日志与操作轨迹 (${mem.devLogCount} / 200 条 · ${mem.opStepCount} 步 · ${formatByteSize(mem.devLogBytes)})</span>
-                  <button type='button' class='td-btn sm' data-action='open-logs'>查看</button>
-                  <button type='button' class='td-btn sm danger' data-action='storage-clear-logs'>清空</button>
-                </div>
-                ${mem.pendingBackendLogCount > 0 ? `
-                  <div class='td-storage-row'>
-                    <span style='flex:1;font-size:12.5px;'>待写入后端日志队列 (${mem.pendingBackendLogCount} 条)</span>
-                    <button type='button' class='td-btn sm primary' data-action='storage-refresh'>立即写入</button>
-                  </div>` : ''}
-                <details class='td-attr-diff-box' ${m.extraBooksOpen ? 'open' : ''}>
-                  <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='extraBooksOpen'>
-                    <span>已临时加载未绑定世界书索引 (${mem.extraLoadedBooksCount} 本)</span>
-                    ${mem.extraLoadedBooksCount > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-extra-books'>清空全部</button>` : ''}
-                  </summary>
-                  <div class='td-storage-sublist' style='padding:6px;max-height:180px;overflow-y:auto;border-top:1px solid var(--td-border);'>${extraBookRowsHtml}</div>
-                </details>
               </div>
               </div>
             </details>
@@ -891,9 +926,9 @@ export const toolsUiModule = {
           sec2Open: false,
           sec3Open: false,
           sec4Open: false,
-          backendOpen: true,
-          logsOpen: true,
-          hostLogsOpen: true,
+          backendOpen: false,
+          logsOpen: false,
+          hostLogsOpen: false,
           payloadsOpen: false,
           aiTplsOpen: false,
           quickTplsOpen: false,
@@ -948,9 +983,9 @@ export const toolsUiModule = {
       else if (sec === 'sec2Open') state.modal.sec2Open = !state.modal.sec2Open;
       else if (sec === 'sec3Open') state.modal.sec3Open = !state.modal.sec3Open;
       else if (sec === 'sec4Open') state.modal.sec4Open = !state.modal.sec4Open;
-      else if (sec === 'backendOpen') state.modal.backendOpen = state.modal.backendOpen === false;
-      else if (sec === 'logsOpen') state.modal.logsOpen = state.modal.logsOpen === false;
-      else if (sec === 'hostLogsOpen') state.modal.hostLogsOpen = state.modal.hostLogsOpen === false;
+      else if (sec === 'backendOpen') state.modal.backendOpen = !state.modal.backendOpen;
+      else if (sec === 'logsOpen') state.modal.logsOpen = !state.modal.logsOpen;
+      else if (sec === 'hostLogsOpen') state.modal.hostLogsOpen = !state.modal.hostLogsOpen;
       else if (sec === 'payloadsOpen') state.modal.payloadsOpen = !state.modal.payloadsOpen;
       else if (sec === 'aiTplsOpen') state.modal.aiTplsOpen = !state.modal.aiTplsOpen;
       else if (sec === 'quickTplsOpen') state.modal.quickTplsOpen = !state.modal.quickTplsOpen;
@@ -966,6 +1001,10 @@ export const toolsUiModule = {
       if (!date) return true;
       const loader = logKind === 'host' ? getBackendHostLogDayDetail(date) : getBackendLogDayDetail(date);
       withBtnLoading(actionEl, () => loader.then((res) => {
+        if (state.selectPopup?.type === 'storageItemManager') {
+          state.selectPopup = null;
+          uiCtx.renderSelectPopup();
+        }
         state.previewKey = null;
         state.snapshotDetailId = null;
         state.previewCtx = { type: 'backendLogDay', logKind, date: res.date, fileName: res.fileName, logs: res.logs, missing: res.missing, filter: 'ALL' };
@@ -1038,6 +1077,138 @@ export const toolsUiModule = {
         },
       });
       return true;
+    }
+    if (action === 'storage-open-mgr-popup') {
+      const mgrType = actionEl.getAttribute('data-mgr-type') || '';
+      if (!mgrType) return true;
+      state.selectPopup = { type: 'storageItemManager', mgrType, selectedIds: new Set() };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (state.selectPopup?.type === 'storageItemManager') {
+      const sp = state.selectPopup;
+      const mgrType = sp.mgrType || '';
+      const selectLayerEl = uiCtx.getSelectLayer();
+      if (!(sp.selectedIds instanceof Set)) sp.selectedIds = new Set();
+
+      if (action === 'storage-mgr-check') {
+        const id = actionEl.getAttribute('data-id') || '';
+        if (!id) return true;
+        if (sp.selectedIds.has(id)) sp.selectedIds.delete(id);
+        else sp.selectedIds.add(id);
+        actionEl.closest('.td-storage-row')?.classList.toggle('checked', sp.selectedIds.has(id));
+        const cntEl = selectLayerEl?.querySelector("[data-role='smgr-sel-count']");
+        if (cntEl) cntEl.textContent = `已选 ${sp.selectedIds.size}`;
+        const delBtn = selectLayerEl?.querySelector("[data-role='smgr-del-btn']");
+        if (delBtn) {
+          delBtn.disabled = sp.selectedIds.size === 0;
+          delBtn.textContent = `删除所选 (${sp.selectedIds.size})`;
+        }
+        return true;
+      }
+      if (action === 'storage-mgr-all') {
+        const ids = [];
+        selectLayerEl?.querySelectorAll("[data-action='storage-mgr-check']").forEach((cb) => {
+          const id = cb.getAttribute('data-id');
+          if (id) ids.push(id);
+        });
+        sp.selectedIds = new Set(ids);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'storage-mgr-none') {
+        sp.selectedIds = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'storage-mgr-del-selected') {
+        const ids = Array.from(sp.selectedIds);
+        if (ids.length === 0) return true;
+        confirmBySetting('deleteData', {
+          title: `批量删除确认 (${ids.length} 项)`,
+          message: `确定要删除选中的 ${ids.length} 项数据吗？此操作不可撤销。`,
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            withBtnLoading(actionEl, async () => {
+              if (mgrType === 'aiTpls') ids.forEach((id) => deleteAiInstructionTemplate(id));
+              else if (mgrType === 'quickTpls') ids.forEach((id) => deleteQuickTemplate(id));
+              else if (mgrType === 'aiDrafts') ids.forEach((id) => clearAiEditDraftItem(id));
+              else if (mgrType === 'ignoredVars') ids.forEach((id) => clearIgnoredPresetVarsItem(id));
+              else if (mgrType === 'mvu') ids.forEach((id) => clearMvuStarredChat(id));
+              else if (mgrType === 'backendSnaps') {
+                for (const sid of ids) {
+                  const snap = (state.store.snapshots || []).find((s) => s.id === sid);
+                  await deleteSnapshotPayload(snap || sid);
+                  state.store.snapshots = (state.store.snapshots || []).filter((s) => s.id !== sid);
+                  if (state.lastUndoSnapshotId === sid) state.lastUndoSnapshotId = null;
+                }
+                saveStore(state.store);
+                uiCtx.renderMain();
+              } else if (mgrType === 'backendLogs') {
+                for (const dt of ids) await deleteBackendLogDay(dt);
+              } else if (mgrType === 'backendHostLogs') {
+                for (const dt of ids) await deleteBackendHostLogDay(dt);
+              }
+              sp.selectedIds = new Set();
+              uiCtx.renderSelectPopup();
+              if (state.modal?.type === 'storageManager') uiCtx.renderModal();
+              notify('info', `已删除 ${ids.length} 项数据`);
+            }, '删除中...').catch((err) => { logError('批量删除存储项失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+        return true;
+      }
+      if (action === 'storage-mgr-clear-all') {
+        confirmBySetting('clearAndTrash', {
+          title: '清空确认',
+          message: '确定要清空该分类下的全部数据吗？此操作不可撤销。',
+          confirmText: '确认清空',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            withBtnLoading(actionEl, async () => {
+              if (mgrType === 'aiTpls') clearAiInstructionTemplates();
+              else if (mgrType === 'quickTpls') clearQuickTemplates();
+              else if (mgrType === 'aiDrafts') clearAllAiEditDrafts();
+              else if (mgrType === 'ignoredVars') clearAllIgnoredPresetVars();
+              else if (mgrType === 'mvu') clearAllMvuStarred();
+              else if (mgrType === 'orbImage') {
+                state.store.settings.orbImage = '';
+                saveStore(state.store);
+                uiCtx.renderOrb();
+              } else if (mgrType === 'backendSnaps') {
+                const snaps = (state.store.snapshots || []).filter((s) => s && s.payloadFile);
+                for (const s of snaps) await deleteSnapshotPayload(s);
+                const delIds = new Set(snaps.map((s) => s.id));
+                state.store.snapshots = (state.store.snapshots || []).filter((s) => !delIds.has(s.id));
+                saveStore(state.store);
+                uiCtx.renderMain();
+              } else if (mgrType === 'backendLogs') {
+                await clearAllBackendLogDays();
+                if (state.store?.extensions && !state.store.extensions.backendHostLogDays) {
+                  delete state.store.extensions.backendLogRemindAckAt;
+                  saveStore(state.store);
+                }
+              } else if (mgrType === 'backendHostLogs') {
+                await clearAllBackendHostLogDays();
+                if (state.store?.extensions && !state.store.extensions.backendLogDays) {
+                  delete state.store.extensions.backendLogRemindAckAt;
+                  saveStore(state.store);
+                }
+              } else if (mgrType === 'favorites') await clearAllFavorites();
+              else if (mgrType === 'notes') await clearAllNotes();
+              else if (mgrType === 'apiSecrets') await resetAllApiSecrets();
+
+              state.selectPopup = null;
+              uiCtx.renderSelectPopup();
+              if (state.modal?.type === 'storageManager') uiCtx.renderModal();
+              if (state.previewCtx) uiCtx.renderPreviewModal();
+              notify('info', '已清空全部数据');
+            }, '清空中...').catch((err) => { logError('清空存储项失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+        return true;
+      }
     }
     if (action === 'storage-log-filter' && state.previewCtx?.type === 'backendLogDay') {
       state.previewCtx.filter = actionEl.getAttribute('data-filter') || 'ALL';

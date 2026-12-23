@@ -5,7 +5,7 @@ import {
 import {
   state, saveStore, ensureSchemesPool, getBoundSchemeIds, getVisibleSchemes,
   getActiveScheme, getSchemeSources, setPresetBindingsForPreset, removeSchemeSource,
-  setActiveSchemeId, findGroupNode,
+  setActiveSchemeId, findGroupNode, getEntryAlias, setEntryAlias, setEntryAliasesBatch, clearEntryAliasesByKeys,
   createOrUpdateScheme, deleteActiveScheme, createOrUpdateGroup,
   clearGroupContents, deleteGroup, removeEntryFromGroup, setGroupItems,
 } from './store.js';
@@ -15,7 +15,9 @@ import {
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
-import { ICONS, uiCtx, openConfirm, confirmBySetting, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
+import { runAiGenerateAliases, fetchModelsForApiTarget, stopAiGenerationRequest } from './ai-preset-edit.js';
+import { CUSTOM_API_PREFIX, getCustomApiList, getCustomApiById, isApiSecretsLocked } from './api-manager.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
@@ -92,6 +94,7 @@ export function renderGroupItemsListHtml(group) {
       ? `
         <div class='td-item-drawer'>
           ${foldBadge && !isOtherPreset ? `<span class='td-src-badge'>类型: ${escapeHtml(typeBadge)}</span>` : ''}
+          <button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='edit-entry-alias' data-item-key='${escapeHtml(k)}' data-item-name='${escapeHtml(name)}'>${ICONS.edit} 别名${getEntryAlias(k) ? `:${escapeHtml(getEntryAlias(k))}` : ''}</button>
           ${foldPreview && !unavailable ? `<button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.eye} 预览与编辑</button>` : ''}
           ${foldRemove ? `<button class='td-group-menu-btn danger' style='flex:0 1 auto;' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.minusCircle} 移出</button>` : ''}
         </div>`
@@ -334,7 +337,99 @@ export function updatePickerList() {
   if (selectedChipEl) selectedChipEl.textContent = `已勾选 (${selectedMap.size})`;
 }
 
+function collectSchemeUniqueItems(scheme) {
+  const seen = new Set();
+  const out = [];
+  const walk = (groups) => {
+    (groups || []).forEach((g) => {
+      (g.items || []).forEach((ref) => {
+        const st = resolveGroupItemStatus(ref, scheme);
+        const k = st.key;
+        if (!k || seen.has(k)) return;
+        seen.add(k);
+        const name = st.entry ? st.entry.name : String(ref.name || ref.id || ref.uid || k);
+        out.push({ key: k, name });
+      });
+      if (Array.isArray(g.children) && g.children.length > 0) walk(g.children);
+    });
+  };
+  walk(scheme?.groups || []);
+  return out;
+}
+
 export const groupsUiModule = {
+  renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type !== 'entryAliasManager') return false;
+    const scheme = getActiveScheme();
+    const items = collectSchemeUniqueItems(scheme);
+    if (!sp.drafts || typeof sp.drafts !== 'object') {
+      sp.drafts = {};
+      items.forEach((it) => { sp.drafts[it.key] = getEntryAlias(it.key); });
+    }
+    const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
+    const customApis = getCustomApiList();
+    const rawTarget = String(cfg.proxyPreset || '');
+    const selectedApi = rawTarget.startsWith(CUSTOM_API_PREFIX)
+      ? getCustomApiById(rawTarget.slice(CUSTOM_API_PREFIX.length))
+      : null;
+    const isCustom = !!selectedApi;
+    const apiOpts = [
+      `<option value='' ${!isCustom ? 'selected' : ''}>跟随酒馆当前连接</option>`,
+      ...customApis.map((api) => {
+        const val = `${CUSTOM_API_PREFIX}${api.id}`;
+        const suffix = api.keyStorage === 'session' ? ' (临时)' : (isApiSecretsLocked() ? ' [已锁定]' : '');
+        return `<option value='${escapeHtml(val)}' ${val === rawTarget ? 'selected' : ''}>${escapeHtml(api.name + suffix)}</option>`;
+      }),
+    ].join('');
+    const fetched = Array.isArray(state.aiFetchedModels) ? state.aiFetchedModels.slice() : [];
+    if (selectedApi?.model && !fetched.includes(selectedApi.model)) fetched.unshift(selectedApi.model);
+    if (cfg.model && !fetched.includes(cfg.model)) fetched.unshift(cfg.model);
+    const modelOpts = [
+      `<option value=''>${isCustom ? (selectedApi.model ? `默认 (${escapeHtml(selectedApi.model)})` : '未设默认模型') : '跟随酒馆当前模型'}</option>`,
+      ...fetched.map((m) => `<option value='${escapeHtml(m)}' ${m === cfg.model ? 'selected' : ''}>${escapeHtml(m)}</option>`),
+    ].join('');
+
+    const aiSec = sp.aiLoading ? Math.max(0, Math.floor((Date.now() - (sp.startedAt || Date.now())) / 1000)) : 0;
+    const rowsHtml = items.length === 0
+      ? "<div class='td-group-empty'>当前方案暂无条目</div>"
+      : items.map((it) => `
+          <div class='td-storage-row' style='padding:6px 9px;gap:6px;'>
+            <div style='flex:1;min-width:120px;font-size:12px;word-break:break-word;' title='${escapeHtml(it.name)}'>${escapeHtml(it.name)}</div>
+            <input type='text' class='td-input' data-role='alias-input' data-item-key='${escapeHtml(it.key)}' value='${escapeHtml(sp.drafts[it.key] ?? '')}' placeholder='短别名（留空用原名）' style='width:124px;height:28px;font-size:12px;border-radius:7px;flex-shrink:0;' />
+          </div>`).join('');
+
+    selectLayerEl.innerHTML = `
+      <div class='td-modal td-modal-tall'>
+        <div class='td-modal-head'>
+          <div class='td-modal-title'>${ICONS.sparkles} 条目短别名管理 · ${escapeHtml(scheme.name)} (${items.length})</div>
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
+        <div class='td-modal-body td-picker-body' style='gap:8px;'>
+          <div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>
+            仅用于轻量模式显示精简名称，<strong>绝不修改原预设或条目</strong>。AI 生成时仅发送条目名称（不带正文，极省 token）。
+          </div>
+          <div class='td-form-grid' style='gap:6px;flex-shrink:0;'>
+            <select class='td-select' id='td-alias-api-select' style='height:30px;font-size:12px;'>${apiOpts}</select>
+            <div style='display:flex;gap:5px;align-items:center;'>
+              <select class='td-select' id='td-alias-model-select' style='flex:1;min-width:0;height:30px;font-size:12px;'>${modelOpts}</select>
+              <button type='button' class='td-btn xs' data-action='alias-fetch-models' style='height:30px;flex-shrink:0;' ${state.aiFetchingModels ? 'disabled' : ''}>${state.aiFetchingModels ? '拉取中' : '拉取'}</button>
+            </div>
+          </div>
+          <div style='display:flex;gap:6px;flex-wrap:wrap;'>
+            <button type='button' class='td-btn sm ${sp.aiLoading ? 'danger' : 'warn'}' data-action='alias-ai-gen' ${items.length === 0 ? 'disabled' : ''}>${sp.aiLoading ? `停止生成 (${aiSec}s)` : `${ICONS.sparkles} AI 一键生成短别名`}</button>
+            <button type='button' class='td-btn sm danger' data-action='alias-clear-all' ${items.length === 0 ? 'disabled' : ''}>清空本方案别名</button>
+          </div>
+          <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+        </div>
+        <div class='td-modal-foot'>
+          <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+          <button type='button' class='td-btn primary' data-action='alias-save-all'>${ICONS.save} 保存别名</button>
+        </div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return true;
+  },
+
   renderModal(m, modalLayerEl) {
     if (m.type === 'schemeForm') {
       const title = m.mode === 'rename' ? '重命名方案' : (m.mode === 'duplicate' ? '复制方案' : '新建方案');
@@ -469,6 +564,149 @@ export const groupsUiModule = {
       actionEl.remove();
       uiCtx.updateGroupItemsDom(groupId);
       return true;
+    }
+    if (action === 'edit-entry-alias') {
+      e.stopPropagation();
+      const origName = actionEl.getAttribute('data-item-name') || itemKey;
+      openPrompt({
+        title: '设置条目短别名（仅轻量模式生效）',
+        message: `原名称：${origName}\n留空则恢复显示原名称，不会修改原预设。`,
+        placeholder: '输入 2~8 字短别名...',
+        defaultValue: getEntryAlias(itemKey),
+        confirmText: '保存',
+        confirmClass: 'primary',
+        onConfirm: (val) => {
+          setEntryAlias(itemKey, val);
+          uiCtx.renderMainBodyOnly();
+          if (state.liteOpen) uiCtx.renderLitePanel();
+          notify('success', String(val || '').trim() ? '已保存条目短别名' : '已清除短别名');
+        },
+      });
+      return true;
+    }
+    if (state.selectPopup?.type === 'entryAliasManager') {
+      const sp = state.selectPopup;
+      const selectLayerEl = uiCtx.getSelectLayer();
+      const syncDraftsFromDom = () => {
+        sp.drafts = sp.drafts || {};
+        selectLayerEl?.querySelectorAll("input[data-role='alias-input']").forEach((inp) => {
+          const k = inp.getAttribute('data-item-key');
+          if (k) sp.drafts[k] = inp.value;
+        });
+      };
+      if (action === 'alias-fetch-models') {
+        syncDraftsFromDom();
+        const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
+        if (state.aiFetchingModels) return true;
+        state.aiFetchingModels = true;
+        uiCtx.renderSelectPopup();
+        fetchModelsForApiTarget(cfg.proxyPreset || '')
+          .then(({ models }) => {
+            state.aiFetchingModels = false;
+            state.aiFetchedModels = Array.isArray(models) ? models : [];
+            if (state.selectPopup?.type === 'entryAliasManager') uiCtx.renderSelectPopup();
+            notify(state.aiFetchedModels.length > 0 ? 'success' : 'warning', state.aiFetchedModels.length > 0 ? `已拉取 ${state.aiFetchedModels.length} 个模型` : '未获取到可用模型');
+          })
+          .catch((err) => {
+            state.aiFetchingModels = false;
+            if (state.selectPopup?.type === 'entryAliasManager') uiCtx.renderSelectPopup();
+            notify('error', `拉取模型失败: ${err?.message || err}`);
+          });
+        return true;
+      }
+      if (action === 'alias-ai-gen') {
+        if (sp.aiLoading) {
+          if (Date.now() - (sp.startedAt || 0) < 350) return true;
+          sp._cancelled = true;
+          sp.aiLoading = false;
+          if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
+          try { sp._abortController?.abort(); } catch (err) {}
+          if (sp._generationId) stopAiGenerationRequest(sp._generationId);
+          sp._abortController = null;
+          sp._generationId = '';
+          uiCtx.renderSelectPopup();
+          notify('info', '已取消 AI 短别名生成');
+          return true;
+        }
+        const items = collectSchemeUniqueItems(getActiveScheme());
+        if (items.length === 0) return true;
+        syncDraftsFromDom();
+        const apiCfg = state.store?.settings?.aiEditConfig || {};
+        sp._cancelled = false;
+        sp.aiLoading = true;
+        sp.startedAt = Date.now();
+        sp._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        sp._generationId = `td_alias_${Date.now().toString(36)}`;
+        if (sp._timerId) clearInterval(sp._timerId);
+        sp._timerId = setInterval(() => {
+          if (!sp.aiLoading) { clearInterval(sp._timerId); sp._timerId = null; return; }
+          const btn = uiCtx.getSelectLayer()?.querySelector("[data-action='alias-ai-gen']");
+          if (btn) {
+            const sec = Math.max(0, Math.floor((Date.now() - (sp.startedAt || Date.now())) / 1000));
+            btn.textContent = `停止生成 (${sec}s)`;
+          }
+        }, 1000);
+        uiCtx.renderSelectPopup();
+
+        runAiGenerateAliases({
+          items,
+          apiCfg,
+          generationId: sp._generationId,
+          signal: sp._abortController?.signal,
+        })
+          .then((aliasMap) => {
+            if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
+            if (sp._cancelled) return;
+            sp.aiLoading = false;
+            sp._abortController = null;
+            sp._generationId = '';
+            Object.assign(sp.drafts, aliasMap);
+            if (state.selectPopup === sp) uiCtx.renderSelectPopup();
+            notify('success', `已生成 ${Object.keys(aliasMap).length} 个短别名预览，请核对后点击「保存别名」`);
+          })
+          .catch((err) => {
+            if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
+            sp.aiLoading = false;
+            sp._abortController = null;
+            sp._generationId = '';
+            if (sp._cancelled || err?.isAiAborted) {
+              if (state.selectPopup === sp) uiCtx.renderSelectPopup();
+              return;
+            }
+            if (state.selectPopup === sp) uiCtx.renderSelectPopup();
+            logError('AI 生成短别名失败', err);
+            notify('error', err?.message || String(err));
+          });
+        return true;
+      }
+      if (action === 'alias-clear-all') {
+        const keys = collectSchemeUniqueItems(getActiveScheme()).map((x) => x.key);
+        confirmBySetting('clearAndTrash', {
+          title: '清空本方案短别名确认',
+          message: '确定要清空当前方案下所有条目的短别名吗？原条目名称不受影响。',
+          confirmText: '确认清空',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            clearEntryAliasesByKeys(keys);
+            sp.drafts = {};
+            if (state.liteOpen) uiCtx.renderLitePanel();
+            uiCtx.renderMainBodyOnly();
+            uiCtx.renderSelectPopup();
+            notify('info', '已清空本方案短别名');
+          },
+        });
+        return true;
+      }
+      if (action === 'alias-save-all') {
+        syncDraftsFromDom();
+        setEntryAliasesBatch(sp.drafts || {});
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderMainBodyOnly();
+        if (state.liteOpen) uiCtx.renderLitePanel();
+        notify('success', '已保存短别名设置');
+        return true;
+      }
     }
     if (action === 'toggle-item-drawer') {
       e.stopPropagation();
@@ -823,6 +1061,14 @@ export const groupsUiModule = {
     }
     if (id === 'td-group-name-input' && state.modal?.type === 'groupForm') { state.modal.name = target.value; return true; }
     if (id === 'td-scheme-name-input' && state.modal?.type === 'schemeForm') { state.modal.name = target.value; return true; }
+    if (target.getAttribute('data-role') === 'alias-input' && state.selectPopup?.type === 'entryAliasManager') {
+      const k = target.getAttribute('data-item-key');
+      if (k) {
+        state.selectPopup.drafts = state.selectPopup.drafts || {};
+        state.selectPopup.drafts[k] = target.value;
+      }
+      return true;
+    }
     if (id === 'td-picker-search' && state.modal?.type === 'picker') { state.modal.query = target.value; state.modal.rangeAnchorKey = null; updatePickerList(); return true; }
     return false;
   },
@@ -831,6 +1077,23 @@ export const groupsUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id;
+    if (state.selectPopup?.type === 'entryAliasManager' && (id === 'td-alias-api-select' || id === 'td-alias-model-select')) {
+      const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
+      if (id === 'td-alias-api-select') {
+        const v = String(target.value || '');
+        const nextVal = v.startsWith(CUSTOM_API_PREFIX) ? v : '';
+        if (nextVal !== cfg.proxyPreset) {
+          cfg.proxyPreset = nextVal;
+          cfg.model = '';
+          state.aiFetchedModels = [];
+        }
+      } else {
+        cfg.model = String(target.value || '');
+      }
+      saveStore(state.store);
+      uiCtx.renderSelectPopup();
+      return true;
+    }
     if (id === 'td-preset-select') {
       const nextPreset = target.value; if (!nextPreset || nextPreset === state.presetName) return true;
       const prevName = state.presetName;

@@ -351,7 +351,7 @@ export function renderSelectPopup() {
   const layer = uiCtx.getSelectLayer();
   if (!layer) return;
   const sp = state.selectPopup;
-  if (!sp || !state.panelOpen) {
+  if (!sp || (!state.panelOpen && !state.liteOpen)) {
     layer.classList.remove('is-open');
     layer.innerHTML = '';
     return;
@@ -868,7 +868,27 @@ export const settingsUiModule = {
               <span class='td-src-badge' data-role='settings-entry-badge'>已开 ${entryCount}/3</span>
             </summary>
             <div class='td-storage-module-body'>
-              <div class='td-setting-row'><div><div class='td-setting-title'>悬浮球入口</div><div class='td-setting-desc'>无操作自动缩小变淡，靠边自动贴边收纳</div></div><button type='button' class='td-switch ${showOrb ? 'on' : ''}' data-action='toggle-entry-switch' data-key='showOrb'></button></div>
+              <div class='td-setting-row'><div><div class='td-setting-title'>悬浮球入口</div><div class='td-setting-desc'>无操作自动缩小变淡</div></div><button type='button' class='td-switch ${showOrb ? 'on' : ''}' data-action='toggle-entry-switch' data-key='showOrb'></button></div>
+              <div class='td-setting-row' data-role='orb-auto-edge-row' style='display:${showOrb ? 'flex' : 'none'};'><div><div class='td-setting-title'>悬浮球自动贴边</div><div class='td-setting-desc'>开启后闲置时向屏幕边缘缩入并逆时针旋转 90° 探出头像；关闭后仅原地缩小变淡</div></div><button type='button' class='td-switch ${s.orbAutoEdge !== false ? 'on' : ''}' data-action='toggle-orb-auto-edge'></button></div>
+              <div class='td-setting-row'><div><div class='td-setting-title'>轻量模式（悬浮球快捷开关）</div><div class='td-setting-desc'>开启后点击悬浮球弹出跟随移动的极简开关浮窗（仅分组与条目开关；顶部栏/魔法棒仍打开完整版）</div></div><button type='button' class='td-switch ${s.liteMode ? 'on' : ''}' data-action='toggle-lite-mode'></button></div>
+              <div class='td-size-box' data-role='lite-size-row' style='display:${s.liteMode ? 'flex' : 'none'};'>
+                <div class='td-size-box-head'>
+                  <span class='td-setting-title'>轻量面板自定义尺寸 (px)</span>
+                  <button type='button' class='td-chip' data-action='apply-lite-preset-default'>恢复自动</button>
+                </div>
+                <div class='td-size-inputs'>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>宽度 (200 ~ ${maxW})</span>
+                    <input class='td-input' id='td-lite-width-input' type='number' min='200' max='${maxW}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.w ?? '')}' />
+                  </div>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>最大高度 (160 ~ ${maxH})</span>
+                    <input class='td-input' id='td-lite-height-input' type='number' min='160' max='${maxH}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.h ?? '')}' />
+                  </div>
+                  <button type='button' class='td-btn primary' data-action='apply-lite-size' style='height:38px;align-self:flex-end;'>应用</button>
+                </div>
+                <div class='td-setting-desc'>留空并应用或点击「恢复自动」即可按屏幕尺寸自适应（仍会自动避开悬浮球防遮挡）。</div>
+              </div>
               <div class='td-setting-row'><div><div class='td-setting-title'>嵌入酒馆顶部导航栏</div><div class='td-setting-desc'>在酒馆最顶部图标栏中插入总控台快捷按钮</div></div><button type='button' class='td-switch ${enableTopBar ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableTopBarButton'></button></div>
               <div class='td-setting-row' data-role='topbar-pos-row' style='display:${enableTopBar ? 'flex' : 'none'};'><div><div class='td-setting-title'>顶部栏嵌入位置</div><div class='td-setting-desc'>当前：${escapeHtml(topPosName)}</div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='topBarPosition'>选择位置</button></div>
               <div class='td-setting-row'><div><div class='td-setting-title'>左下角魔法棒拓展按钮</div><div class='td-setting-desc'>在魔法棒菜单中添加「总控台」快捷入口</div></div><button type='button' class='td-switch ${enableExt ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableExtButton'></button></div>
@@ -1372,13 +1392,80 @@ export const settingsUiModule = {
       s[key] = nextVal; saveStore(state.store);
       actionEl.classList.toggle('on', nextVal);
       syncSettingsBadges(modalLayerEl);
-      if (key === 'showOrb') uiCtx.applyOrbVisualState();
+      if (key === 'showOrb') {
+        uiCtx.applyOrbVisualState();
+        const edgeRow = modalLayerEl?.querySelector("[data-role='orb-auto-edge-row']");
+        if (edgeRow) edgeRow.style.display = nextVal ? 'flex' : 'none';
+      }
       if (key === 'enableExtButton') uiCtx.syncExtensionButton();
       if (key === 'enableTopBarButton') {
         uiCtx.syncTopBarUI();
         const posRow = modalLayerEl?.querySelector("[data-role='topbar-pos-row']");
         if (posRow) posRow.style.display = nextVal ? 'flex' : 'none';
       }
+      return true;
+    }
+    if (action === 'toggle-orb-auto-edge') {
+      const nextVal = !(state.store.settings.orbAutoEdge !== false);
+      state.store.settings.orbAutoEdge = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      uiCtx.applyOrbVisualState();
+      notify('info', nextVal ? '已开启悬浮球自动贴边（闲置缩入并旋转 90°）' : '已关闭自动贴边（闲置仅原地缩小变淡）');
+      return true;
+    }
+    if (action === 'toggle-lite-mode') {
+      const nextVal = !state.store.settings.liteMode;
+      state.store.settings.liteMode = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      const sizeRow = modalLayerEl?.querySelector("[data-role='lite-size-row']");
+      if (sizeRow) sizeRow.style.display = nextVal ? 'flex' : 'none';
+      if (!nextVal && state.liteOpen) uiCtx.setLiteOpen(false);
+      notify('info', nextVal ? '已开启轻量模式：点击悬浮球将弹出快捷开关浮窗' : '已关闭轻量模式：点击悬浮球将打开完整控制台');
+      return true;
+    }
+    if (action === 'apply-lite-preset-default') {
+      const wEl = modalLayerEl?.querySelector('#td-lite-width-input');
+      const hEl = modalLayerEl?.querySelector('#td-lite-height-input');
+      if (wEl) wEl.value = '';
+      if (hEl) hEl.value = '';
+      state.store.settings.litePanelSize = null;
+      saveStore(state.store);
+      if (state.liteOpen && typeof uiCtx.positionLitePanel === 'function') uiCtx.positionLitePanel();
+      notify('success', '轻量面板已恢复为自动自适应尺寸');
+      return true;
+    }
+    if (action === 'apply-lite-size') {
+      const vp = uiCtx.getViewportRect();
+      const maxW = Math.max(200, Math.round(vp.w - 16));
+      const maxH = Math.max(160, Math.round(vp.h - 16));
+      const wRaw = String(modalLayerEl?.querySelector('#td-lite-width-input')?.value ?? '').trim();
+      const hRaw = String(modalLayerEl?.querySelector('#td-lite-height-input')?.value ?? '').trim();
+      if (!wRaw && !hRaw) {
+        state.store.settings.litePanelSize = null;
+        saveStore(state.store);
+        if (state.liteOpen && typeof uiCtx.positionLitePanel === 'function') uiCtx.positionLitePanel();
+        notify('success', '轻量面板已恢复为自动自适应尺寸');
+        return true;
+      }
+      const wNum = wRaw ? Number(wRaw) : NaN;
+      const hNum = hRaw ? Number(hRaw) : NaN;
+      if ((wRaw && Number.isNaN(wNum)) || (hRaw && Number.isNaN(hNum))) {
+        notify('warning', '请输入有效的长宽数字');
+        return true;
+      }
+      const next = {};
+      if (!Number.isNaN(wNum)) next.w = Math.max(200, Math.min(maxW, Math.round(wNum)));
+      if (!Number.isNaN(hNum)) next.h = Math.max(160, Math.min(maxH, Math.round(hNum)));
+      state.store.settings.litePanelSize = next;
+      saveStore(state.store);
+      const wEl = modalLayerEl?.querySelector('#td-lite-width-input');
+      const hEl = modalLayerEl?.querySelector('#td-lite-height-input');
+      if (wEl && next.w !== undefined) wEl.value = String(next.w);
+      if (hEl && next.h !== undefined) hEl.value = String(next.h);
+      if (state.liteOpen && typeof uiCtx.positionLitePanel === 'function') uiCtx.positionLitePanel();
+      notify('success', `已应用轻量面板尺寸：${next.w ?? '自动'} × ${next.h ?? '自动'} px`);
       return true;
     }
     if (action === 'toggle-panel-drag') {

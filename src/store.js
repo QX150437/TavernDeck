@@ -326,6 +326,8 @@ export function createDefaultStore() {
       tdToastTheme: 'panel',
       tdSilentToast: false,
       showOrb: true,
+      orbAutoEdge: true,
+      liteMode: false,
       enableExtButton: false,
       enableTopBarButton: false,
       topBarPosition: 'after_extensions',
@@ -361,6 +363,7 @@ export function createDefaultStore() {
       orbPosition: null,
       panelPosition: null,
       panelSize: null,
+      litePanelSize: null,
       fullscreen: false,
     },
     schemes: [{ id: defId, name: '默认方案', groups: [], sources: [] }],
@@ -387,6 +390,7 @@ export const state = {
   loadingWorldbooks: false,
   extraLoadedBooks: {},
   panelOpen: false,
+  liteOpen: false,
   activeGroupMenuId: null,
   groupSearch: {},
   activeItemDrawerId: null,
@@ -439,6 +443,8 @@ export function loadStore() {
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;
+    settings.orbAutoEdge = raw.settings?.orbAutoEdge !== false;
+    settings.liteMode = !!settings.liteMode;
     settings.renderNativeOnToggle = !!settings.renderNativeOnToggle;
     settings.autoScrollToBottomOnChatOpen = !!settings.autoScrollToBottomOnChatOpen;
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;
@@ -1171,6 +1177,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
     'backendHostLogDays', 'backendLogRemindAckAt',
     'favoritesMeta', 'notesMeta',
     'customApis', 'apiSecretsMeta', 'apiSecurity',
+    'entryAliases',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(
@@ -1617,6 +1624,66 @@ export async function migrateLocalSnapshotsToBackend() {
     saveStore(state.store);
   }
   return { migrated, orphansRemoved };
+}
+
+export function getEntryAlias(itemKey) {
+  const map = state.store?.extensions?.entryAliases;
+  if (!map || typeof map !== 'object' || !itemKey) return '';
+  return typeof map[itemKey] === 'string' ? map[itemKey].trim() : '';
+}
+
+export function setEntryAlias(itemKey, alias) {
+  if (!itemKey) return;
+  state.store.extensions = state.store.extensions || {};
+  const map = (state.store.extensions.entryAliases = state.store.extensions.entryAliases && typeof state.store.extensions.entryAliases === 'object'
+    ? state.store.extensions.entryAliases
+    : {});
+  const clean = String(alias || '').trim();
+  if (!clean) delete map[itemKey];
+  else map[itemKey] = clean;
+  if (Object.keys(map).length === 0) delete state.store.extensions.entryAliases;
+  saveStore(state.store);
+}
+
+export function setEntryAliasesBatch(updates) {
+  if (!updates || typeof updates !== 'object') return 0;
+  state.store.extensions = state.store.extensions || {};
+  const map = (state.store.extensions.entryAliases = state.store.extensions.entryAliases && typeof state.store.extensions.entryAliases === 'object'
+    ? state.store.extensions.entryAliases
+    : {});
+  let cnt = 0;
+  Object.keys(updates).forEach((k) => {
+    const clean = String(updates[k] || '').trim();
+    if (!k) return;
+    if (!clean) {
+      if (Object.prototype.hasOwnProperty.call(map, k)) { delete map[k]; cnt++; }
+    } else if (map[k] !== clean) {
+      map[k] = clean;
+      cnt++;
+    }
+  });
+  if (Object.keys(map).length === 0) delete state.store.extensions.entryAliases;
+  saveStore(state.store);
+  return cnt;
+}
+
+export function clearEntryAliasesByKeys(keys) {
+  const map = state.store?.extensions?.entryAliases;
+  if (!map || typeof map !== 'object') return 0;
+  let cnt = 0;
+  if (Array.isArray(keys)) {
+    keys.forEach((k) => {
+      if (Object.prototype.hasOwnProperty.call(map, k)) { delete map[k]; cnt++; }
+    });
+  } else {
+    cnt = Object.keys(map).length;
+    delete state.store.extensions.entryAliases;
+  }
+  if (state.store.extensions.entryAliases && Object.keys(state.store.extensions.entryAliases).length === 0) {
+    delete state.store.extensions.entryAliases;
+  }
+  if (cnt > 0) saveStore(state.store);
+  return cnt;
 }
 
 configureStorageBackend({

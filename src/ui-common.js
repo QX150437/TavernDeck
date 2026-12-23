@@ -121,6 +121,7 @@ export function setSuppressClickUntil(ts) {
 export const uiCtx = {
   getRootEl: () => null,
   getOrbEl: () => null,
+  getLiteEl: () => null,
   getPanelEl: () => null,
   getPanelMainEl: () => null,
   getResizeHandleEl: () => null,
@@ -135,12 +136,15 @@ export const uiCtx = {
   getDefaultPanelSize: () => ({ w: 420, h: 560 }),
   syncOverlayBounds: () => {},
   repositionUI: () => {},
+  positionLitePanel: () => {},
   applyOrbVisualState: () => {},
   renderOrb: () => {},
   renderMain: () => {},
   renderMainBodyOnly: () => {},
+  renderLitePanel: () => {},
   updateGroupItemsDom: () => {},
   syncEntryStatesUI: () => {},
+  syncLiteEntryStatesUI: () => {},
   renderModal: () => {},
   renderPreviewModal: () => {},
   renderSelectPopup: () => {},
@@ -152,6 +156,7 @@ export const uiCtx = {
   applyThemeAttributes: () => {},
   performSwitchPreset: () => {},
   setPanelOpen: () => {},
+  setLiteOpen: () => {},
 };
 
 export function setUiContext(nextCtx) {
