@@ -103,6 +103,61 @@ function saveIgnoredLsKeysSet(set) {
 
 export const toolsUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'backendLogsBatchClean') {
+      const isHost = sp.logKind === 'host';
+      const ext = state.store?.extensions || {};
+      const mapObj = (isHost ? ext.backendHostLogDays : ext.backendLogDays) || {};
+      const days = Object.values(mapObj)
+        .filter((it) => it && it.date)
+        .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      if (!(sp.selectedDates instanceof Set)) sp.selectedDates = new Set();
+      const selSize = sp.selectedDates.size;
+
+      const rowsHtml = days.length === 0
+        ? "<div class='td-group-empty'>暂无可清理的日志存档</div>"
+        : days.map((it) => {
+            const chk = sp.selectedDates.has(it.date);
+            return `
+              <div class='td-storage-row ${chk ? 'checked' : ''}' style='padding:7px 10px;'>
+                <div class='td-picker-left' style='gap:8px;'>
+                  <input type='checkbox' class='td-checkbox' data-action='storage-lb-check' data-date='${escapeHtml(it.date)}' ${chk ? 'checked' : ''} />
+                  <div style='min-width:0;flex:1;'>
+                    <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+                      <span class='td-storage-title'>${escapeHtml(it.date)}</span>
+                      ${it.errCount > 0 ? `<span class='td-mode-tag del'>错误 ${Number(it.errCount) || 0}</span>` : ''}
+                      ${it.warnCount > 0 ? `<span class='td-mode-tag single'>警告 ${Number(it.warnCount) || 0}</span>` : ''}
+                      <span class='td-src-badge'>共 ${Number(it.count) || 0} 条${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>`;
+          }).join('');
+
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>批量清理${isHost ? '酒馆/扩展' : '总控台'}日志 (${days.length} 天)</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:8px;'>
+            <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+              <span class='td-mode-tag multi' data-role='lb-sel-count'>已选 ${selSize}</span>
+              <button type='button' class='td-chip sm' data-action='storage-lb-all'>全选 (${days.length})</button>
+              <button type='button' class='td-chip sm' data-action='storage-lb-none'>清空选择</button>
+            </div>
+            <div class='td-picker-list td-scroll' style='max-height:300px;min-height:120px;'>${rowsHtml}</div>
+          </div>
+          <div class='td-modal-foot' style='justify-content:space-between;'>
+            <button type='button' class='td-btn danger' data-action='storage-lb-del-all' ${days.length === 0 ? 'disabled' : ''}>清空全部</button>
+            <div style='display:flex;gap:6px;'>
+              <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+              <button type='button' class='td-btn primary' data-action='storage-lb-del-selected' data-role='lb-del-sel-btn' ${selSize === 0 ? 'disabled' : ''}>删除所选 (${selSize})</button>
+            </div>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
     if (sp.type !== 'lsValuePreview') return false;
     const info = getLocalStorageItemPreview(sp.key);
     selectLayerEl.innerHTML = `
@@ -365,23 +420,23 @@ export const toolsUiModule = {
               <div class='td-storage-module-body'>
               <div class='td-storage-desc'>完整快照与按天分类的警告/错误日志保存于酒馆服务端文件夹，不占浏览器配额。</div>
               <div class='td-storage-sublist'>
-                <details class='td-attr-diff-box' ${m.backendOpen !== false ? 'open' : ''}>
+                <details class='td-attr-diff-box' ${m.backendOpen ? 'open' : ''}>
                   <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='backendOpen'>
                     <span>快照文件列表 (${bk.items.length} 个 · ${formatByteSize(bk.snapTotalBytes)})</span>
                   </summary>
                   <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendRowsHtml}</div>
                 </details>
-                <details class='td-attr-diff-box' ${m.logsOpen !== false ? 'open' : ''}>
+                <details class='td-attr-diff-box' ${m.logsOpen ? 'open' : ''}>
                   <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='logsOpen'>
                     <span>总控台警告/错误日志存档 (${bk.logItems.length} 天 · ${formatByteSize(bk.logTotalBytes)})</span>
-                    ${bk.logItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-all-logs-backend'>清空全部</button>` : ''}
+                    ${bk.logItems.length > 0 ? `<button type='button' class='td-btn sm warn' data-action='storage-open-logs-batch' data-kind='td'>批量清理</button>` : ''}
                   </summary>
                   <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendLogRowsHtml}</div>
                 </details>
-                <details class='td-attr-diff-box' ${m.hostLogsOpen !== false ? 'open' : ''}>
+                <details class='td-attr-diff-box' ${m.hostLogsOpen ? 'open' : ''}>
                   <summary class='td-attr-diff-head' data-action='storage-toggle-sec' data-sec='hostLogsOpen'>
                     <span>酒馆/扩展警告/错误日志存档 (${hostLogItems.length} 天 · ${formatByteSize(bk.hostLogTotalBytes || 0)})</span>
-                    ${hostLogItems.length > 0 ? `<button type='button' class='td-btn sm danger' data-action='storage-clear-all-host-logs-backend'>清空全部</button>` : ''}
+                    ${hostLogItems.length > 0 ? `<button type='button' class='td-btn sm warn' data-action='storage-open-logs-batch' data-kind='host'>批量清理</button>` : ''}
                   </summary>
                   <div class='td-storage-sublist' style='padding:6px;max-height:220px;overflow-y:auto;border-top:1px solid var(--td-border);'>${backendHostLogRowsHtml}</div>
                 </details>
@@ -891,9 +946,9 @@ export const toolsUiModule = {
           sec2Open: false,
           sec3Open: false,
           sec4Open: false,
-          backendOpen: true,
-          logsOpen: true,
-          hostLogsOpen: true,
+          backendOpen: false,
+          logsOpen: false,
+          hostLogsOpen: false,
           payloadsOpen: false,
           aiTplsOpen: false,
           quickTplsOpen: false,
@@ -948,9 +1003,9 @@ export const toolsUiModule = {
       else if (sec === 'sec2Open') state.modal.sec2Open = !state.modal.sec2Open;
       else if (sec === 'sec3Open') state.modal.sec3Open = !state.modal.sec3Open;
       else if (sec === 'sec4Open') state.modal.sec4Open = !state.modal.sec4Open;
-      else if (sec === 'backendOpen') state.modal.backendOpen = state.modal.backendOpen === false;
-      else if (sec === 'logsOpen') state.modal.logsOpen = state.modal.logsOpen === false;
-      else if (sec === 'hostLogsOpen') state.modal.hostLogsOpen = state.modal.hostLogsOpen === false;
+      else if (sec === 'backendOpen') state.modal.backendOpen = !state.modal.backendOpen;
+      else if (sec === 'logsOpen') state.modal.logsOpen = !state.modal.logsOpen;
+      else if (sec === 'hostLogsOpen') state.modal.hostLogsOpen = !state.modal.hostLogsOpen;
       else if (sec === 'payloadsOpen') state.modal.payloadsOpen = !state.modal.payloadsOpen;
       else if (sec === 'aiTplsOpen') state.modal.aiTplsOpen = !state.modal.aiTplsOpen;
       else if (sec === 'quickTplsOpen') state.modal.quickTplsOpen = !state.modal.quickTplsOpen;
@@ -1038,6 +1093,99 @@ export const toolsUiModule = {
         },
       });
       return true;
+    }
+    if (action === 'storage-open-logs-batch') {
+      const logKind = actionEl.getAttribute('data-kind') === 'host' ? 'host' : 'td';
+      state.selectPopup = { type: 'backendLogsBatchClean', logKind, selectedDates: new Set() };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (state.selectPopup?.type === 'backendLogsBatchClean') {
+      const sp = state.selectPopup;
+      const isHost = sp.logKind === 'host';
+      const selectLayerEl = uiCtx.getSelectLayer();
+      const mapObj = (isHost ? state.store?.extensions?.backendHostLogDays : state.store?.extensions?.backendLogDays) || {};
+      const allDates = Object.keys(mapObj);
+      if (!(sp.selectedDates instanceof Set)) sp.selectedDates = new Set();
+
+      if (action === 'storage-lb-check') {
+        const dt = actionEl.getAttribute('data-date') || '';
+        if (!dt) return true;
+        if (sp.selectedDates.has(dt)) sp.selectedDates.delete(dt);
+        else sp.selectedDates.add(dt);
+        actionEl.closest('.td-storage-row')?.classList.toggle('checked', sp.selectedDates.has(dt));
+        const cntEl = selectLayerEl?.querySelector("[data-role='lb-sel-count']");
+        if (cntEl) cntEl.textContent = `已选 ${sp.selectedDates.size}`;
+        const delBtn = selectLayerEl?.querySelector("[data-role='lb-del-sel-btn']");
+        if (delBtn) {
+          delBtn.disabled = sp.selectedDates.size === 0;
+          delBtn.textContent = `删除所选 (${sp.selectedDates.size})`;
+        }
+        return true;
+      }
+      if (action === 'storage-lb-all') {
+        sp.selectedDates = new Set(allDates);
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'storage-lb-none') {
+        sp.selectedDates = new Set();
+        uiCtx.renderSelectPopup();
+        return true;
+      }
+      if (action === 'storage-lb-del-selected') {
+        const dates = Array.from(sp.selectedDates);
+        if (dates.length === 0) return true;
+        confirmBySetting('deleteData', {
+          title: `批量删除${isHost ? '酒馆/扩展' : '总控台'}日志 (${dates.length} 天)`,
+          message: `确定要永久删除选中的 ${dates.length} 天日志存档吗？此操作不可撤销。`,
+          details: dates.sort((a, b) => b.localeCompare(a)),
+          confirmText: '确认删除',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const delFn = isHost ? deleteBackendHostLogDay : deleteBackendLogDay;
+            withBtnLoading(actionEl, async () => {
+              for (const dt of dates) await delFn(dt);
+              if (state.previewCtx?.type === 'backendLogDay' && (state.previewCtx.logKind || 'td') === sp.logKind && dates.includes(state.previewCtx.date)) {
+                state.previewCtx = null;
+                uiCtx.renderPreviewModal();
+              }
+              state.selectPopup = null;
+              uiCtx.renderSelectPopup();
+              if (state.modal?.type === 'storageManager') uiCtx.renderModal();
+              notify('info', `已删除 ${dates.length} 天的${isHost ? '酒馆/扩展' : '总控台'}日志存档`);
+            }, '删除中...').catch((err) => { logError('批量删除后端日志失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+        return true;
+      }
+      if (action === 'storage-lb-del-all') {
+        confirmBySetting('clearAndTrash', {
+          title: `清空全部${isHost ? '酒馆/扩展' : '总控台'}日志确认`,
+          message: `确定要永久删除保存的所有${isHost ? '酒馆/扩展' : '总控台'}警告/错误后端日志文件吗？此操作不可撤销。`,
+          confirmText: '确认清空',
+          confirmClass: 'danger',
+          onConfirm: () => {
+            const clearFn = isHost ? clearAllBackendHostLogDays : clearAllBackendLogDays;
+            clearFn().then((cnt) => {
+              const otherKey = isHost ? 'backendLogDays' : 'backendHostLogDays';
+              if (state.store?.extensions && !state.store.extensions[otherKey]) {
+                delete state.store.extensions.backendLogRemindAckAt;
+                saveStore(state.store);
+              }
+              if (state.previewCtx?.type === 'backendLogDay' && (state.previewCtx.logKind || 'td') === sp.logKind) {
+                state.previewCtx = null;
+                uiCtx.renderPreviewModal();
+              }
+              state.selectPopup = null;
+              uiCtx.renderSelectPopup();
+              if (state.modal?.type === 'storageManager') uiCtx.renderModal();
+              notify('info', `已清空 ${cnt} 天的${isHost ? '酒馆/扩展' : '总控台'}后端日志存档`);
+            }).catch((err) => { logError('清空后端日志失败', err); notify('error', err.message || String(err)); });
+          },
+        });
+        return true;
+      }
     }
     if (action === 'storage-log-filter' && state.previewCtx?.type === 'backendLogDay') {
       state.previewCtx.filter = actionEl.getAttribute('data-filter') || 'ALL';

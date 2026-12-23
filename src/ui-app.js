@@ -6,9 +6,9 @@ import {
 import { setDevUiContext, recordOpStep } from './dev-tools.js';
 import {
   state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, getSchemeSources, findGroupNode,
-  normalizeToolsLayout, flushBackendLogQueue, flushBackendHostLogQueue,
+  setActiveSchemeId, normalizeToolsLayout, flushBackendLogQueue, flushBackendHostLogQueue,
 } from './store.js';
-import { refreshAllCatalogs, resolveGroupItemStatus } from './catalog.js';
+import { refreshAllCatalogs, resolveGroupItemStatus, toggleEntryInGroup, toggleMultiGroupAll } from './catalog.js';
 import { syncTopBarButton } from './native-ui.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { stopAiGenerationRequest } from './ai-preset-edit.js';
@@ -31,7 +31,7 @@ import {
 } from './ui-editor-search.js';
 import { presetVarsUiModule } from './ui-preset-vars.js';
 import {
-  getViewportRect, getDefaultPanelSize, getPanelSize, syncOverlayBounds, repositionUI,
+  getViewportRect, getDefaultPanelSize, getPanelSize, syncOverlayBounds, repositionUI, positionLitePanel,
   wakeOrb, scheduleOrbIdle, applyOrbVisualState, updateStickyGroupHeaders, bindBodyStickyScroll,
   bindDragListeners, unbindDragListeners,
 } from './ui-drag.js';
@@ -81,6 +81,7 @@ const UI_MODULES = [
 
 let rootEl = null;
 let orbEl = null;
+let liteEl = null;
 let panelEl = null;
 let panelMainEl = null;
 let resizeHandleEl = null;
@@ -261,6 +262,140 @@ export function syncEntryStatesUI() {
   }
   if (state.previewKey) syncPreviewStatusUi();
   if (state.modal?.type === 'picker') updatePickerList();
+  if (state.liteOpen) syncLiteEntryStatesUI();
+}
+
+function renderLiteGroupHtml(group, depth = 0) {
+  const activeScheme = getActiveScheme();
+  const items = group.items || [];
+  const children = group.children || [];
+  const isMulti = group.mode === 'multi';
+  const isMemory = isMulti && !!group.meta?.memoryToggle;
+  let validCount = 0;
+  let activeCount = 0;
+  items.forEach((ref) => {
+    const entry = resolveGroupItemStatus(ref, activeScheme).entry;
+    if (entry) { validCount++; if (entry.enabled) activeCount++; }
+  });
+  const isAllActive = validCount > 0 && activeCount === validCount;
+  const isSwitchOn = isMemory ? (validCount > 0 && activeCount > 0) : isAllActive;
+
+  const itemsHtml = items.map((ref) => {
+    const st = resolveGroupItemStatus(ref, activeScheme);
+    const entry = st.entry;
+    const k = st.key;
+    const enabled = entry ? !!entry.enabled : false;
+    const name = entry ? entry.name : (ref.name || ref.id || ref.uid || k);
+    const unavailable = !entry;
+    const ctrl = isMulti
+      ? `<button type='button' class='td-switch sm ${enabled ? 'on' : ''}' data-action='lite-toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''}></button>`
+      : `<button type='button' class='td-radio-btn' data-action='lite-toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''}><span class='td-radio-dot ${enabled ? 'on' : ''}'></span></button>`;
+    return `
+      <div class='td-lite-item ${unavailable ? 'is-disabled' : ''}' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>
+        <span class='td-lite-item-name' title='${escapeHtml(name)}'>${escapeHtml(name)}</span>
+        ${ctrl}
+      </div>`;
+  }).join('');
+
+  const childrenHtml = children.length > 0
+    ? `<div class='td-lite-children'>${children.map((cg) => renderLiteGroupHtml(cg, depth + 1)).join('')}</div>`
+    : '';
+
+  return `
+    <div class='td-lite-group ${depth > 0 ? 'is-nested' : ''} ${group.collapsed ? 'collapsed' : ''}' data-group-id='${escapeHtml(group.id)}'>
+      <div class='td-lite-group-head' data-action='lite-toggle-collapse' data-group-id='${escapeHtml(group.id)}'>
+        <span class='td-chevron'>${ICONS.chevron}</span>
+        <span class='td-lite-group-name' title='${escapeHtml(group.name)}'>${escapeHtml(group.name)}</span>
+        <span class='td-lite-count'>${activeCount}/${items.length}</span>
+        ${isMulti ? `<button type='button' class='td-switch sm ${isSwitchOn ? 'on' : ''}' data-action='lite-toggle-multi-group' data-group-id='${escapeHtml(group.id)}' data-stop-collapse='1'></button>` : ''}
+      </div>
+      <div class='td-lite-group-body'>
+        ${itemsHtml || (children.length === 0 ? `<div class='td-lite-empty'>暂无条目</div>` : '')}
+        ${childrenHtml}
+      </div>
+    </div>`;
+}
+
+export function renderLitePanel() {
+  if (!liteEl) return;
+  if (!state.liteOpen) {
+    liteEl.classList.remove('is-open');
+    liteEl.innerHTML = '';
+    return;
+  }
+  const visInfo = getVisibleSchemes(state.presetName);
+  const activeScheme = getActiveScheme();
+  const schemeOpts = visInfo.schemes
+    .map((s) => `<option value='${escapeHtml(s.id)}' ${s.id === activeScheme.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`)
+    .join('');
+  const groupsHtml = activeScheme.groups.length > 0
+    ? activeScheme.groups.map((g) => renderLiteGroupHtml(g, 0)).join('')
+    : `<div class='td-lite-empty' style='padding:18px 8px;'>当前方案暂无分组，可点击右上角展开完整版添加</div>`;
+
+  liteEl.innerHTML = `
+    <div class='td-lite-head'>
+      <select class='td-select td-lite-scheme-sel' id='td-lite-scheme-select' title='切换方案'>${schemeOpts}</select>
+      <button type='button' class='td-icon-btn' data-action='lite-open-full' title='展开完整控制台'>${ICONS.maximize}</button>
+      <button type='button' class='td-icon-btn' data-action='lite-close' title='收起'>${ICONS.close}</button>
+    </div>
+    <div class='td-lite-body td-scroll'>${groupsHtml}</div>`;
+  liteEl.classList.add('is-open');
+  requestAnimationFrame(positionLitePanel);
+}
+
+export function syncLiteEntryStatesUI() {
+  if (!liteEl || !state.liteOpen) return;
+  const activeScheme = getActiveScheme();
+  liteEl.querySelectorAll('.td-lite-item[data-item-key]').forEach((el) => {
+    const k = el.getAttribute('data-item-key');
+    const gid = el.getAttribute('data-group-id');
+    const found = gid ? findGroupNode(activeScheme.groups, gid) : null;
+    const refInGroup = found ? (found.group.items || []).find((it) => (it.key || makeItemKey(it)) === k) : null;
+    const entry = refInGroup ? resolveGroupItemStatus(refInGroup, activeScheme).entry : state.catalog.byKey.get(k);
+    const enabled = entry ? !!entry.enabled : false;
+    el.querySelector('.td-switch')?.classList.toggle('on', enabled);
+    el.querySelector('.td-radio-dot')?.classList.toggle('on', enabled);
+  });
+  liteEl.querySelectorAll('.td-lite-group[data-group-id]').forEach((grpEl) => {
+    const gid = grpEl.getAttribute('data-group-id');
+    const found = findGroupNode(activeScheme.groups, gid);
+    if (!found) return;
+    const g = found.group;
+    const items = g.items || [];
+    let validCount = 0;
+    let activeCount = 0;
+    items.forEach((ref) => {
+      const entry = resolveGroupItemStatus(ref, activeScheme).entry;
+      if (entry) { validCount++; if (entry.enabled) activeCount++; }
+    });
+    const headEl = Array.from(grpEl.children).find((el) => el.classList.contains('td-lite-group-head'));
+    if (!headEl) return;
+    const cntEl = headEl.querySelector('.td-lite-count');
+    if (cntEl) cntEl.textContent = `${activeCount}/${items.length}`;
+    if (g.mode === 'multi') {
+      const sw = headEl.querySelector("[data-action='lite-toggle-multi-group']");
+      const on = g.meta?.memoryToggle ? (validCount > 0 && activeCount > 0) : (validCount > 0 && activeCount === validCount);
+      sw?.classList.toggle('on', on);
+    }
+  });
+}
+
+export function setLiteOpen(open) {
+  state.liteOpen = !!open;
+  if (state.liteOpen) {
+    state.panelOpen = false;
+    panelEl?.classList.remove('is-open');
+    wakeOrb();
+    renderLitePanel();
+    applyOrbVisualState();
+    refreshAllCatalogs()
+      .then(() => { if (state.liteOpen) syncLiteEntryStatesUI(); })
+      .catch(() => {});
+  } else {
+    renderLitePanel();
+    applyOrbVisualState();
+    scheduleOrbIdle();
+  }
 }
 
 function updateGroupItemsDom(groupId) {
@@ -581,6 +716,10 @@ export function setPanelOpen(open, force = false) {
   recordOpStep(open ? '打开总控台面板' : '关闭总控台面板');
   state.panelOpen = !!open;
   if (state.panelOpen) {
+    if (state.liteOpen) {
+      state.liteOpen = false;
+      renderLitePanel();
+    }
     wakeOrb();
     panelEl.classList.add('is-open');
     renderMain();
@@ -821,6 +960,36 @@ function handleRootClick(e) {
     return;
   }
 
+  if (action === 'lite-close') { setLiteOpen(false); return; }
+  if (action === 'lite-open-full') { setLiteOpen(false); setPanelOpen(true); return; }
+  if (action === 'lite-toggle-collapse') {
+    if (e.target.closest('[data-stop-collapse]')) return;
+    const gid = actionEl.getAttribute('data-group-id');
+    const found = findGroupNode(getActiveScheme().groups, gid);
+    if (!found) return;
+    found.group.collapsed = !found.group.collapsed;
+    saveStore(state.store);
+    actionEl.closest('.td-lite-group')?.classList.toggle('collapsed', found.group.collapsed);
+    requestAnimationFrame(positionLitePanel);
+    return;
+  }
+  if (action === 'lite-toggle-multi-group') {
+    e.stopPropagation();
+    const gid = actionEl.getAttribute('data-group-id');
+    const task = toggleMultiGroupAll(gid);
+    syncLiteEntryStatesUI();
+    task.then(() => syncLiteEntryStatesUI());
+    return;
+  }
+  if (action === 'lite-toggle-entry') {
+    e.stopPropagation();
+    const gid = actionEl.getAttribute('data-group-id');
+    const k = actionEl.getAttribute('data-item-key');
+    const task = toggleEntryInGroup(gid, k);
+    syncLiteEntryStatesUI();
+    task.then(() => syncLiteEntryStatesUI());
+    return;
+  }
   if (action === 'close-panel') { setPanelOpen(false); return; }
   if (action === 'toggle-tools-drawer') {
     const next = !state.store.settings.showToolsDrawer;
@@ -996,6 +1165,11 @@ function handleRootInput(e) {
 
 function handleRootChange(e) {
   if (!e.target) return;
+  if (e.target.id === 'td-lite-scheme-select') {
+    setActiveSchemeId(e.target.value);
+    renderLitePanel();
+    return;
+  }
   setDevUiContext(describeCurrentUiLocation());
   const ctrlId = e.target.id || e.target.getAttribute('data-action') || e.target.tagName;
   recordOpStep(`修改控件 (${ctrlId})`);
@@ -1194,6 +1368,7 @@ export function mountUI() {
   cleanupDOM();
   rootEl = document.createElement('div'); rootEl.id = ROOT_ID;
   orbEl = document.createElement('div'); orbEl.className = 'td-orb'; orbEl.title = `${APP_NAME} ${APP_VERSION}`;
+  liteEl = document.createElement('div'); liteEl.className = 'td-lite-panel';
   panelEl = document.createElement('div'); panelEl.className = 'td-panel';
   panelMainEl = document.createElement('div'); panelMainEl.className = 'td-panel-main';
   resizeHandleEl = document.createElement('div'); resizeHandleEl.className = 'td-resize-handle'; resizeHandleEl.innerHTML = ICONS.grip;
@@ -1203,7 +1378,7 @@ export function mountUI() {
   selectLayerEl = document.createElement('div'); selectLayerEl.className = 'td-select-layer';
   confirmLayerEl = document.createElement('div'); confirmLayerEl.className = 'td-confirm-layer';
   helpLayerEl = document.createElement('div'); helpLayerEl.className = 'td-help-layer';
-  rootEl.appendChild(orbEl); rootEl.appendChild(panelEl); rootEl.appendChild(modalLayerEl);
+  rootEl.appendChild(orbEl); rootEl.appendChild(liteEl); rootEl.appendChild(panelEl); rootEl.appendChild(modalLayerEl);
   rootEl.appendChild(previewLayerEl); rootEl.appendChild(selectLayerEl); rootEl.appendChild(confirmLayerEl);
   rootEl.appendChild(helpLayerEl);
   document.body.appendChild(rootEl);
@@ -1211,6 +1386,7 @@ export function mountUI() {
   setUiContext({
     getRootEl: () => rootEl,
     getOrbEl: () => orbEl,
+    getLiteEl: () => liteEl,
     getPanelEl: () => panelEl,
     getPanelMainEl: () => panelMainEl,
     getResizeHandleEl: () => resizeHandleEl,
@@ -1225,12 +1401,15 @@ export function mountUI() {
     getDefaultPanelSize,
     syncOverlayBounds,
     repositionUI,
+    positionLitePanel,
     applyOrbVisualState,
     renderOrb,
     renderMain,
     renderMainBodyOnly,
+    renderLitePanel,
     updateGroupItemsDom,
     syncEntryStatesUI,
+    syncLiteEntryStatesUI,
     renderModal: () => renderPreservingFocus(modalLayerEl, renderModal),
     renderPreviewModal: () => renderPreservingFocus(previewLayerEl, renderPreviewModal),
     renderSelectPopup,
@@ -1241,6 +1420,7 @@ export function mountUI() {
     applyThemeAttributes,
     performSwitchPreset,
     setPanelOpen,
+    setLiteOpen,
   });
 
   bindDragListeners();
@@ -1296,5 +1476,5 @@ export function cleanupDOM() {
   document.getElementById(EXT_SETTINGS_ID)?.remove();
   document.getElementById('tavern-deck-top-bar-btn')?.remove();
   document.getElementById(ROOT_ID)?.remove();
-  rootEl = orbEl = panelEl = panelMainEl = resizeHandleEl = modalLayerEl = previewLayerEl = selectLayerEl = confirmLayerEl = helpLayerEl = null;
+  rootEl = orbEl = liteEl = panelEl = panelMainEl = resizeHandleEl = modalLayerEl = previewLayerEl = selectLayerEl = confirmLayerEl = helpLayerEl = null;
 }

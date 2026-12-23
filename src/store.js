@@ -326,6 +326,7 @@ export function createDefaultStore() {
       tdToastTheme: 'panel',
       tdSilentToast: false,
       showOrb: true,
+      liteMode: false,
       enableExtButton: false,
       enableTopBarButton: false,
       topBarPosition: 'after_extensions',
@@ -387,6 +388,7 @@ export const state = {
   loadingWorldbooks: false,
   extraLoadedBooks: {},
   panelOpen: false,
+  liteOpen: false,
   activeGroupMenuId: null,
   groupSearch: {},
   activeItemDrawerId: null,
@@ -439,6 +441,7 @@ export function loadStore() {
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;
+    settings.liteMode = !!settings.liteMode;
     settings.renderNativeOnToggle = !!settings.renderNativeOnToggle;
     settings.autoScrollToBottomOnChatOpen = !!settings.autoScrollToBottomOnChatOpen;
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;

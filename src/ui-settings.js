@@ -869,6 +869,7 @@ export const settingsUiModule = {
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'><div><div class='td-setting-title'>悬浮球入口</div><div class='td-setting-desc'>无操作自动缩小变淡，靠边自动贴边收纳</div></div><button type='button' class='td-switch ${showOrb ? 'on' : ''}' data-action='toggle-entry-switch' data-key='showOrb'></button></div>
+              <div class='td-setting-row'><div><div class='td-setting-title'>轻量模式（悬浮球快捷开关）</div><div class='td-setting-desc'>开启后点击悬浮球弹出跟随移动的极简开关浮窗（仅分组与条目开关；顶部栏/魔法棒仍打开完整版）</div></div><button type='button' class='td-switch ${s.liteMode ? 'on' : ''}' data-action='toggle-lite-mode'></button></div>
               <div class='td-setting-row'><div><div class='td-setting-title'>嵌入酒馆顶部导航栏</div><div class='td-setting-desc'>在酒馆最顶部图标栏中插入总控台快捷按钮</div></div><button type='button' class='td-switch ${enableTopBar ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableTopBarButton'></button></div>
               <div class='td-setting-row' data-role='topbar-pos-row' style='display:${enableTopBar ? 'flex' : 'none'};'><div><div class='td-setting-title'>顶部栏嵌入位置</div><div class='td-setting-desc'>当前：${escapeHtml(topPosName)}</div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='topBarPosition'>选择位置</button></div>
               <div class='td-setting-row'><div><div class='td-setting-title'>左下角魔法棒拓展按钮</div><div class='td-setting-desc'>在魔法棒菜单中添加「总控台」快捷入口</div></div><button type='button' class='td-switch ${enableExt ? 'on' : ''}' data-action='toggle-entry-switch' data-key='enableExtButton'></button></div>
@@ -1379,6 +1380,15 @@ export const settingsUiModule = {
         const posRow = modalLayerEl?.querySelector("[data-role='topbar-pos-row']");
         if (posRow) posRow.style.display = nextVal ? 'flex' : 'none';
       }
+      return true;
+    }
+    if (action === 'toggle-lite-mode') {
+      const nextVal = !state.store.settings.liteMode;
+      state.store.settings.liteMode = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      if (!nextVal && state.liteOpen) uiCtx.setLiteOpen(false);
+      notify('info', nextVal ? '已开启轻量模式：点击悬浮球将弹出快捷开关浮窗' : '已关闭轻量模式：点击悬浮球将打开完整控制台');
       return true;
     }
     if (action === 'toggle-panel-drag') {

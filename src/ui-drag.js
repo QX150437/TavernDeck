@@ -86,9 +86,9 @@ export function wakeOrb() {
 
 export function scheduleOrbIdle() {
   clearOrbIdleTimer();
-  if (state.panelOpen || orbDragging || !state.store.settings.showOrb) return;
+  if (state.panelOpen || state.liteOpen || orbDragging || !state.store.settings.showOrb) return;
   orbIdleTimer = setTimeout(() => {
-    if (!state.panelOpen && !orbDragging && state.store.settings.showOrb) {
+    if (!state.panelOpen && !state.liteOpen && !orbDragging && state.store.settings.showOrb) {
       state.orbIdle = true;
       applyOrbVisualState();
     }
@@ -106,6 +106,7 @@ export function applyOrbVisualState() {
   const sz = getOrbSize();
   const basePos = getOrbPosition();
   const opacity = state.store.settings.orbOpacity ?? 0.96;
+  const isAnyOpen = !!(state.panelOpen || state.liteOpen);
 
   orbEl.style.width = `${sz}px`;
   orbEl.style.height = `${sz}px`;
@@ -116,14 +117,53 @@ export function applyOrbVisualState() {
     svg.style.height = `${iconSz}px`;
   }
   orbEl.style.opacity = String(opacity);
-  orbEl.classList.toggle('is-open', state.panelOpen);
-  orbEl.classList.toggle('is-idle', !!state.orbIdle && !state.panelOpen && !orbDragging);
+  orbEl.classList.toggle('is-open', isAnyOpen);
+  orbEl.classList.toggle('is-idle', !!state.orbIdle && !isAnyOpen && !orbDragging);
 
-  const drawPos = state.orbIdle && !state.panelOpen && !orbDragging
+  const drawPos = state.orbIdle && !isAnyOpen && !orbDragging
     ? getIdleOrbCoords(basePos, vp, sz)
     : basePos;
   orbEl.style.left = `${Math.round(vp.x + drawPos.x)}px`;
   orbEl.style.top = `${Math.round(vp.y + drawPos.y)}px`;
+}
+
+export function positionLitePanel() {
+  const liteEl = uiCtx.getLiteEl ? uiCtx.getLiteEl() : null;
+  if (!liteEl || !state.liteOpen) return;
+  const vp = getViewportRect();
+  const sz = getOrbSize();
+  const orbPos = getOrbPosition();
+  const gap = 10;
+  const margin = 8;
+  const width = Math.min(296, Math.max(220, Math.round(vp.w - margin * 2)));
+  const maxH = Math.min(460, Math.max(180, Math.round(vp.h * 0.64)));
+
+  liteEl.style.width = `${width}px`;
+  liteEl.style.maxHeight = `${maxH}px`;
+
+  const measuredH = Math.min(maxH, liteEl.offsetHeight || 260);
+  const orbCenterX = orbPos.x + sz / 2;
+  const orbCenterY = orbPos.y + sz / 2;
+
+  let left;
+  if (orbCenterX >= vp.w / 2) {
+    left = orbPos.x - width - gap;
+    if (left < margin) left = Math.max(margin, Math.min(vp.w - width - margin, orbPos.x + sz - width));
+  } else {
+    left = orbPos.x + sz + gap;
+    if (left + width > vp.w - margin) left = Math.max(margin, Math.min(vp.w - width - margin, orbPos.x));
+  }
+
+  let top;
+  if (orbCenterY > vp.h * 0.58) {
+    top = orbPos.y + sz - measuredH;
+  } else {
+    top = orbPos.y;
+  }
+  top = Math.max(margin, Math.min(vp.h - measuredH - margin, top));
+
+  liteEl.style.left = `${Math.round(vp.x + left)}px`;
+  liteEl.style.top = `${Math.round(vp.y + top)}px`;
 }
 
 export function getDefaultPanelSize() {
@@ -213,6 +253,7 @@ export function repositionUI() {
       panelEl.style.top = `${Math.round(vp.y + pos.y)}px`;
     }
   }
+  if (state.liteOpen) positionLitePanel();
   syncOverlayBounds();
 }
 
@@ -268,14 +309,27 @@ function onOrbPointerMove(e) {
   const vp = getViewportRect(), clamped = clampOrbPosition(orbDragStart.orbX + dx, orbDragStart.orbY + dy);
   state.store.settings.orbPosition = clamped;
   orbEl.style.left = `${Math.round(vp.x + clamped.x)}px`; orbEl.style.top = `${Math.round(vp.y + clamped.y)}px`;
+  if (state.liteOpen) positionLitePanel();
 }
 
 function onOrbPointerUp(e) {
   const orbEl = uiCtx.getOrbEl();
   if (!orbDragging) return;
   e.preventDefault(); e.stopPropagation(); orbDragging = false; orbEl?.classList.remove('is-dragging');
-  if (orbMoved) { saveStore(state.store); scheduleOrbIdle(); }
-  else { setSuppressClickUntil(Date.now() + 450); setTimeout(() => uiCtx.setPanelOpen(!state.panelOpen), 45); }
+  if (orbMoved) {
+    saveStore(state.store);
+    if (state.liteOpen) positionLitePanel();
+    scheduleOrbIdle();
+  } else {
+    setSuppressClickUntil(Date.now() + 450);
+    setTimeout(() => {
+      if (state.store?.settings?.liteMode && !state.panelOpen) {
+        uiCtx.setLiteOpen(!state.liteOpen);
+      } else {
+        uiCtx.setPanelOpen(!state.panelOpen);
+      }
+    }, 45);
+  }
 }
 
 function onOrbClick(e) { e.preventDefault(); e.stopPropagation(); }
