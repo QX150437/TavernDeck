@@ -974,17 +974,7 @@ export const mergePanelUiModule = {
     if (id === 'td-merge-custom-enabled' && state.previewCtx?.type === 'mergeCustom') { pushEditSnapshot(true); return true; }
 
     if (id === 'td-wb-merge-source-select' && state.modal?.type === 'wbMergeSelect') { state.modal.sourceName = target.value; return true; }
-    if (id === 'td-wb-merge-base-select' && state.modal?.type === 'wbMergeSelect') {
-      state.modal.baseName = target.value;
-      const books = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
-      const matched = findBestMatchingName(target.value, books);
-      if (matched) {
-        state.modal.sourceName = matched;
-        const srcSel = modalLayerEl?.querySelector('#td-wb-merge-source-select');
-        if (srcSel) srcSel.value = matched;
-      }
-      return true;
-    }
+    if (id === 'td-wb-merge-base-select' && state.modal?.type === 'wbMergeSelect') { state.modal.baseName = target.value; return true; }
 
     return false;
   },
