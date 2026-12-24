@@ -1,6 +1,7 @@
-import { callTH, hasTH, notify, genId, findBestMatchingName, computeLineDiff, logWarn } from './utils.js';
+import { callTH, hasTH, notify, genId, findBestMatchingName, computeLineDiff } from './utils.js';
 import { createAutoBackupSnapshot } from './snapshot.js';
-import { PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS, getPresetRegexes } from './preset-manager.js';
+import { PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS } from './preset-manager.js';
+export { hasUnsavedPresetChanges } from './preset-manager.js';
 
 export const findBestMatchingOldPreset = findBestMatchingName;
 
@@ -127,83 +128,6 @@ export function describePresetChanges(beforePreset, afterPreset, beforeRegexes =
   }
 
   return { hasChanges: lines.length > 0, count: lines.length, lines };
-}
-
-function normalizePromptPos(pos) {
-  if (!pos || pos.type !== 'in_chat') return 'relative';
-  return `in_chat:${Number(pos.depth) || 0}:${Number(pos.order) || 100}`;
-}
-
-function promptSignature(p) {
-  if (!p) return '';
-  return JSON.stringify({
-    name: p.name || '',
-    enabled: !!p.enabled,
-    role: p.role || 'system',
-    content: typeof p.content === 'string' ? p.content : '',
-    position: normalizePromptPos(p.position),
-  });
-}
-
-function promptListHasChanges(listA, listB) {
-  const pA = Array.isArray(listA) ? listA : [];
-  const pB = Array.isArray(listB) ? listB : [];
-  if (pA.length !== pB.length) return true;
-  for (let i = 0; i < pA.length; i++) {
-    if (pA[i]?.id !== pB[i]?.id || promptSignature(pA[i]) !== promptSignature(pB[i])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function settingsHasChanges(sA, sB) {
-  const a = sA && typeof sA === 'object' ? sA : {};
-  const b = sB && typeof sB === 'object' ? sB : {};
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const k of keys) {
-    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return true;
-  }
-  return false;
-}
-
-function regexSignature(r) {
-  if (!r) return '';
-  return JSON.stringify({
-    id: r.id || '',
-    script_name: r.script_name || '',
-    enabled: !!r.enabled,
-    find_regex: r.find_regex || '',
-    replace_string: r.replace_string || '',
-    trim_strings: Array.isArray(r.trim_strings) ? r.trim_strings : [],
-    source: r.source || null,
-    destination: r.destination || null,
-    run_on_edit: !!r.run_on_edit,
-    min_depth: r.min_depth ?? null,
-    max_depth: r.max_depth ?? null,
-  });
-}
-
-export function hasUnsavedPresetChanges(presetName) {
-  if (!presetName || presetName === 'in_use' || !hasTH('getPreset')) return false;
-  try {
-    const inUse = callTH('getPreset', 'in_use');
-    const saved = callTH('getPreset', presetName);
-    if (!inUse || !saved) return false;
-    if (promptListHasChanges(inUse.prompts, saved.prompts)) return true;
-    if (promptListHasChanges(inUse.prompts_unused, saved.prompts_unused)) return true;
-    if (settingsHasChanges(inUse.settings, saved.settings)) return true;
-    const rA = getPresetRegexes('in_use', inUse);
-    const rB = getPresetRegexes(presetName, saved);
-    if (rA.length !== rB.length) return true;
-    for (let i = 0; i < rA.length; i++) {
-      if (regexSignature(rA[i]) !== regexSignature(rB[i])) return true;
-    }
-    return false;
-  } catch (e) {
-    logWarn('比对预设未保存修改状态失败', e);
-    return false;
-  }
 }
 
 export async function saveInUseToPreset(presetName) {

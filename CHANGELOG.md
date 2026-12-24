@@ -1,6 +1,9 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-24)
+  - 架构治理：将 `hasUnsavedPresetChanges` 及签名比对辅助函数下沉至 `src/preset-manager.js`（`src/preset-merge.js` 保留单向 re-export），彻底消除 `preset-manager.js` ↔ `preset-merge.js` 直接环及 `preset-manager.js` → `preset-merge.js` → `snapshot.js` → `preset-manager.js` 三方循环依赖，并同步更新 `AI_GUIDE.md`。
+
+- **本次提交** (2026-12-24)
   - 数据安全与核心 Bug 修复：区分后端读取「404 不存在」与「网络/服务端异常」，防止异常返回空值覆写收藏夹、笔记或自动解除加密密钥库锁定；多分支选择弹窗（重复导入、快照恢复模式、未保存切换、AI 结果返回切换）统一改用 `openConfirm` 避免关闭二次确认破坏分支；回收站恢复旧版快照载荷后自动还原 `mode='full'` 与 `payloadBytes`；修复 `charWbBind` 切换主书/聊天书被勾选附加书冲掉的问题；后台 AI 写回（预设/世界书/正则）改为优先按 ID/UID 精准匹配且正则重新读取最新列表。
   - 交互与边界优化：轻量模式同步酒馆事件并保护面板状态；预设/世界书详情改回原状时自动清理草稿；补传预设变更明细中的正则数组；修复角色卡开场白批量替换光标与输入法、详情打开跳过脏检查、网格批量复选框防误触及跨页返回头像 URL 释放；`catalog.js` 并发刷新改用累计标记；补齐 API 写盘失败回滚、锁定态删除/拉取提示与解锁回车提交；修复 AI 结果取消草稿、收藏/笔记详情切换丢失编辑、二级弹窗 Esc/遮罩返回上级与 iframe `ev.source` 校验。
   - 性能与清理：宿主日志防抖拉长至 4s 并合并连续重复条目；`setSnapshotPayload` 复用 `deleteBackendFileByName` 消除多余 404 WARN；删除预设/世界书时同步清理绑定、草稿与忽略项；补齐 `runAiGenerateAliases` 的 `err.rawReply`、MVU `replyTimer` 清理、搜索框防抖并更新 `ui-help.js` 过时文案。
