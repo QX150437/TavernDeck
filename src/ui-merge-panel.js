@@ -970,16 +970,7 @@ export const mergePanelUiModule = {
       return true;
     }
     if (id === 'td-merge-source-select' && state.modal?.type === 'presetMergeSelect') { state.modal.sourceName = target.value; return true; }
-    if (id === 'td-merge-base-select' && state.modal?.type === 'presetMergeSelect') {
-      state.modal.baseName = target.value;
-      const matched = findBestMatchingOldPreset(target.value, state.presetNames);
-      if (matched) {
-        state.modal.sourceName = matched;
-        const srcSel = modalLayerEl?.querySelector('#td-merge-source-select');
-        if (srcSel) srcSel.value = matched;
-      }
-      return true;
-    }
+    if (id === 'td-merge-base-select' && state.modal?.type === 'presetMergeSelect') { state.modal.baseName = target.value; return true; }
     if (id === 'td-merge-custom-enabled' && state.previewCtx?.type === 'mergeCustom') { pushEditSnapshot(true); return true; }
 
     if (id === 'td-wb-merge-source-select' && state.modal?.type === 'wbMergeSelect') { state.modal.sourceName = target.value; return true; }

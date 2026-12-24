@@ -287,15 +287,26 @@ function syncSettingsBadges(modalLayerEl) {
   }
 }
 
+function calcMovedFocusIndex(fromIndices, beforeIdx, listLen) {
+  if (!listLen || listLen <= 0) return -1;
+  const clampedBefore = Math.max(0, Math.min(listLen, Math.floor(beforeIdx)));
+  const unique = Array.from(new Set(
+    (Array.isArray(fromIndices) ? fromIndices : [])
+      .map((i) => Number(i))
+      .filter((i) => Number.isInteger(i) && i >= 0 && i < listLen),
+  ));
+  const removedBefore = unique.filter((i) => i < clampedBefore).length;
+  return Math.max(0, Math.min(listLen - 1, clampedBefore - removedBefore));
+}
+
 function applyMoveTargetPick(sp, rawIdx) {
   const m = state.modal;
   const beforeIdx = Number(rawIdx);
   if (!m || Number.isNaN(beforeIdx)) return;
 
   if (sp.type === 'moveRegexTarget' && m.type === 'regexManager') {
+    const focusIdx = calcMovedFocusIndex(sp.fromIndices, beforeIdx, m.regexes?.length || 0);
     if (movePromptsBatchBeforeIndex(m.regexes, sp.fromIndices, beforeIdx)) {
-      const movedCount = Array.isArray(sp.fromIndices) ? sp.fromIndices.length : 1;
-      const focusIdx = Math.max(0, Math.min(m.regexes.length - 1, beforeIdx >= m.regexes.length ? m.regexes.length - movedCount : beforeIdx));
       m._pendingFocusIdx = focusIdx;
       state.selectPopup = null;
       renderSelectPopup();
@@ -310,8 +321,10 @@ function applyMoveTargetPick(sp, rawIdx) {
   }
 
   if (sp.type === 'moveWbTarget' && m.type === 'worldbookDetail') {
+    const focusIdx = calcMovedFocusIndex(sp.fromIndices, beforeIdx, m.entries?.length || 0);
     if (moveWorldbookEntriesBatchBeforeIndex(m.entries, sp.fromIndices, beforeIdx)) {
       m.dirty = true;
+      m._pendingFocusIdx = focusIdx;
       notify('success', '已调整世界书条目顺序');
     } else {
       notify('info', '条目位置未发生变化');
@@ -324,15 +337,22 @@ function applyMoveTargetPick(sp, rawIdx) {
 
   if (m.type !== 'presetDetail') return;
   if (sp.mode === 'insertFromUnused') {
+    const prevLen = Array.isArray(m.data?.prompts) ? m.data.prompts.length : 0;
+    const focusIdx = Math.max(0, Math.min(prevLen, Math.floor(beforeIdx)));
     const cnt = insertFromUnusedAt(m.data, sp.fromIndices, beforeIdx);
     if (cnt > 0) {
       m.dirty = true;
+      m.tab = 'prompts';
+      m.query = '';
+      m._pendingFocusIdx = Math.min(focusIdx, m.data.prompts.length - 1);
       notify('success', `已将 ${cnt} 个条目加入主列表`);
     }
   } else {
     const list = m.data[sp.listName];
+    const focusIdx = calcMovedFocusIndex(sp.fromIndices, beforeIdx, list?.length || 0);
     if (movePromptsBatchBeforeIndex(list, sp.fromIndices, beforeIdx)) {
       m.dirty = true;
+      m._pendingFocusIdx = focusIdx;
       notify('success', '已调整条目顺序');
     } else {
       notify('info', '条目位置未发生变化');
