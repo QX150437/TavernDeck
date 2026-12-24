@@ -393,6 +393,55 @@ function scanBalancedJsonSpans(str) {
   return spans;
 }
 
+function extractEntryObjectsByKeyScan(raw) {
+  const sanitized = sanitizeJsonText(raw);
+  const found = [];
+  const startRe = /\{\s*"(?:action|uidKey|script_name|name|index|id)"\s*:/g;
+  let m;
+  let minNextIdx = 0;
+  while ((m = startRe.exec(sanitized)) !== null) {
+    if (m.index < minNextIdx) continue;
+    let inString = false;
+    let escaped = false;
+    let depth = 0;
+    let endIdx = -1;
+    for (let i = m.index; i < sanitized.length; i++) {
+      const ch = sanitized[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          endIdx = i + 1;
+          break;
+        }
+      }
+    }
+    if (endIdx > m.index) {
+      try {
+        const obj = JSON.parse(sanitized.slice(m.index, endIdx));
+        if (looksLikeAiEntry(obj)) {
+          found.push(obj);
+          minNextIdx = endIdx;
+        }
+      } catch (e) {}
+    }
+  }
+  return found;
+}
+
+function extractSummaryFromRawJson(raw) {
+  const sumMatch = sanitizeJsonText(raw).match(/"(?:summary|guide|explanation|instructions|note)"\s*:\s*"((?:[^"\\]|\\.)*)"/i);
+  if (!sumMatch) return '';
+  try { return JSON.parse(`"${sumMatch[1]}"`); } catch (e) { return ''; }
+}
+
 export function extractAiEditResponse(rawText) {
   const text = String(rawText || '').trim();
   if (!text) throw new Error('AI 返回内容为空');
@@ -440,11 +489,35 @@ export function extractAiEditResponse(rawText) {
 
     if (!best || best.score < 50) {
       const spans = scanBalancedJsonSpans(src);
+      const collectedEntries = [];
       for (let k = 0; k < spans.length; k++) {
         const sp = spans[k];
         if (sp.text.length < 4) continue;
         const cand = tryParseFlexibleJson(sp.text);
-        if (cand) consider(cand, sp.start, sp.end, src);
+        if (!cand) continue;
+        if (looksLikeAiEntry(cand) && !Array.isArray(cand)) {
+          collectedEntries.push(cand);
+        } else {
+          consider(cand, sp.start, sp.end, src);
+        }
+      }
+      if (collectedEntries.length > 0) {
+        consider({
+          summary: extractSummaryFromRawJson(src),
+          entries: collectedEntries,
+          _partialRecovered: true,
+        }, -1, -1, src);
+      }
+    }
+
+    if (!best || !Array.isArray(best.entries) || best.entries.length <= 1) {
+      const scannedEntries = extractEntryObjectsByKeyScan(src);
+      if (scannedEntries.length > (best?.entries?.length || 0)) {
+        consider({
+          summary: extractSummaryFromRawJson(src),
+          entries: scannedEntries,
+          _partialRecovered: true,
+        }, -1, -1, src);
       }
     }
 
@@ -464,9 +537,9 @@ export function extractAiEditResponse(rawText) {
     }
   }
   if (parsed._partialRecovered) {
-    summaryParts.push('（提示：AI 响应在末尾疑似被截断，已自动恢复前面已完整生成的条目）');
+    summaryParts.push('（提示：AI 响应存在局部格式异常或被截断，已自动恢复全部完整生成的条目）');
   }
-  if (spanStart >= 0 && spanEnd > spanStart && srcText) {
+  if (!parsed._partialRecovered && spanStart >= 0 && spanEnd > spanStart && srcText) {
     const outside = `${srcText.slice(0, spanStart)}\n${srcText.slice(spanEnd)}`.replace(/```(?:json)?|```/ig, '').trim();
     if (outside && !summaryParts.some((p) => p === outside)) {
       summaryParts.push(outside);

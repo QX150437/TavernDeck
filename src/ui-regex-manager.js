@@ -453,9 +453,9 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
           <div class='td-modal-title'>检视 AI 正则结果 (${acceptedList.length}/${(ai.results || []).length})</div>
           <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
         </div>
-        <div class='td-modal-body td-picker-body'>
-          ${ai.summary ? `<div class='td-ai-note-box'><div class='td-ai-note-text'><strong class='td-ai-note-label'>整体说明：</strong>${escapeHtml(ai.summary)}</div></div>` : ''}
-          <div class='td-picker-list td-scroll'>${reviewRows}</div>
+        <div class='td-modal-body td-picker-body' style='gap:7px;'>
+          ${ai.summary ? `<div class='td-ai-note-box td-scroll' style='flex-shrink:0;max-height:110px;overflow-y:auto;'><div class='td-ai-note-text'><strong class='td-ai-note-label'>整体说明：</strong>${escapeHtml(ai.summary)}</div></div>` : ''}
+          <div class='td-picker-list td-scroll' style='flex:1;min-height:0;overflow-y:auto;'>${reviewRows}</div>
         </div>
         <div class='td-modal-foot'>
           <button type='button' class='td-btn' data-action='rm-ai-back-setup'>返回修改需求</button>
