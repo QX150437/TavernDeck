@@ -851,10 +851,6 @@ function handleRootClick(e) {
         return;
       }
       const prevType = state.previewCtx?.type;
-      if (prevType === 'charDetail' && state.previewCtx?.pendingAvatarUrl) {
-        try { URL.revokeObjectURL(state.previewCtx.pendingAvatarUrl); } catch (err) {}
-        state.previewCtx.pendingAvatarUrl = '';
-      }
       if (prevType === 'mvuAiUpdate' && state.previewCtx) {
         const ai = state.previewCtx;
         ai._cancelled = true;
@@ -975,11 +971,7 @@ function handleRootClick(e) {
   if (action === 'lite-close') { setLiteOpen(false); return; }
   if (action === 'lite-open-full') { setLiteOpen(false); setPanelOpen(true); return; }
   if (action === 'lite-open-aliases') {
-    if (state.aliasAiJob && typeof state.aliasAiJob === 'object') {
-      state.selectPopup = state.aliasAiJob;
-    } else {
-      state.selectPopup = { type: 'entryAliasManager', drafts: null, aiLoading: false };
-    }
+    state.selectPopup = { type: 'entryAliasManager', drafts: null, aiLoading: false };
     renderSelectPopup();
     return;
   }
@@ -1264,7 +1256,7 @@ function getTopActiveLayer() {
 }
 
 function handleRootKeydown(e) {
-  if (!e.isComposing && (state.panelOpen || state.liteOpen)) {
+  if (!e.isComposing && state.panelOpen) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -1282,8 +1274,6 @@ function handleRootKeydown(e) {
         previewLayerEl.querySelector("[data-action='close-preview']")?.click();
       } else if (top === modalLayerEl) {
         modalLayerEl.querySelector("[data-action='close-modal']")?.click();
-      } else if (state.liteOpen && !state.panelOpen) {
-        setLiteOpen(false);
       } else {
         setPanelOpen(false);
       }

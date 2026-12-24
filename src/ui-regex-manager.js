@@ -5,7 +5,6 @@ import {
 import { state, saveStore } from './store.js';
 import { buildDefaultPresetRegex, savePresetRegexes } from './preset-manager.js';
 import { runAiRegexEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
-import { redactSecrets } from './api-manager.js';
 import {
   ICONS, uiCtx, confirmBySetting, withBtnLoading, focusListRow,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
@@ -819,8 +818,8 @@ export const regexManagerUiModule = {
             const d = new Date();
             const pad = (n) => (n < 10 ? `0${n}` : String(n));
             ai.lastError = {
-              message: redactSecrets(err?.message || String(err)),
-              rawReply: typeof err?.rawReply === 'string' ? redactSecrets(err.rawReply) : '',
+              message: err?.message || String(err),
+              rawReply: typeof err?.rawReply === 'string' ? err.rawReply : '',
               time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
             };
             if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();

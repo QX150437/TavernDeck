@@ -710,8 +710,6 @@ export const settingsUiModule = {
     const defPanelSize = uiCtx.getDefaultPanelSize();
     const maxW = Math.max(280, Math.round(vp.w - 8));
     const maxH = Math.max(280, Math.round(vp.h - 8));
-    const liteMaxW = Math.max(200, Math.round(vp.w - 16));
-    const liteMaxH = Math.max(160, Math.round(vp.h - 16));
 
     const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
@@ -880,12 +878,12 @@ export const settingsUiModule = {
                 </div>
                 <div class='td-size-inputs'>
                   <div class='td-size-input-col'>
-                    <span class='td-label'>宽度 (200 ~ ${liteMaxW})</span>
-                    <input class='td-input' id='td-lite-width-input' type='number' min='200' max='${liteMaxW}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.w ?? '')}' />
+                    <span class='td-label'>宽度 (200 ~ ${maxW})</span>
+                    <input class='td-input' id='td-lite-width-input' type='number' min='200' max='${maxW}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.w ?? '')}' />
                   </div>
                   <div class='td-size-input-col'>
-                    <span class='td-label'>最大高度 (160 ~ ${liteMaxH})</span>
-                    <input class='td-input' id='td-lite-height-input' type='number' min='160' max='${liteMaxH}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.h ?? '')}' />
+                    <span class='td-label'>最大高度 (160 ~ ${maxH})</span>
+                    <input class='td-input' id='td-lite-height-input' type='number' min='160' max='${maxH}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.h ?? '')}' />
                   </div>
                   <button type='button' class='td-btn primary' data-action='apply-lite-size' style='height:38px;align-self:flex-end;'>应用</button>
                 </div>

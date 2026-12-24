@@ -565,13 +565,12 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
       uiCtx.renderPreviewModal();
       return true;
     }
-    const extLen = (ai.refExternalText || '').trim().length;
     const sumEl = previewLayerEl?.querySelector("[data-role='ai-ref-summary']");
-    if (sumEl) sumEl.textContent = `参考条目（已选 ${ai.refSelectedKeys.size} 项${extLen > 0 ? ` · 含粘贴 ${extLen} 字` : ''}）`;
+    if (sumEl) sumEl.textContent = `参考条目（默认折叠 · 已选 ${ai.refSelectedKeys.size} 项）`;
     const selChip = previewLayerEl?.querySelector("[data-role='ai-ref-selected-chip']");
     if (selChip) selChip.textContent = `已选 (${ai.refSelectedKeys.size})`;
     const clrBtn = previewLayerEl?.querySelector("[data-action='ai-ref-clear']");
-    if (clrBtn) clrBtn.disabled = ai.refSelectedKeys.size === 0 && extLen === 0;
+    if (clrBtn) clrBtn.disabled = ai.refSelectedKeys.size === 0;
     actionEl.closest('.td-picker-row')?.classList.toggle('checked', ai.refSelectedKeys.has(k));
     return true;
   }

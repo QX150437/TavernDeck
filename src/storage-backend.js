@@ -325,8 +325,15 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
     const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
     const fileName = normalizeBackendFileName(actualName) || desiredName;
     const prevNorm = normalizeBackendFileName(opts.prevFileName);
-    if (prevNorm && prevNorm !== fileName) {
-      await deleteBackendFileByName(opts.prevFileName, { silent: true });
+    if (prevNorm && prevNorm !== fileName && hasTH('deleteTavernFile')) {
+      for (const cand of getBackendFileCandidates(opts.prevFileName)) {
+        try {
+          await callTH('deleteTavernFile', cand);
+          break;
+        } catch (e) {
+          logWarn(`清理旧快照文件「${cand}」失败`, e);
+        }
+      }
     }
     const localMap = readAllSnapshotPayloads();
     if (Object.prototype.hasOwnProperty.call(localMap, snapId)) {
