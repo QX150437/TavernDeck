@@ -162,7 +162,21 @@ function replaceFmText(src, regex, replaceText, useRegex) {
   const re = new RegExp(regex.source, regex.flags);
   const next = text.replace(re, (...args) => {
     count++;
-    return useRegex ? args[0].replace(new RegExp(regex.source, regex.flags.replace('g', '')), replaceText) : replaceText;
+    if (!useRegex) return replaceText;
+    const full = args[0];
+    const hasGroupsObj = typeof args[args.length - 1] === 'object' && args[args.length - 1] !== null;
+    const offset = Number(hasGroupsObj ? args[args.length - 3] : args[args.length - 2]) || 0;
+    const captures = hasGroupsObj ? args.slice(1, -3) : args.slice(1, -2);
+    const groupsObj = hasGroupsObj ? args[args.length - 1] : null;
+    return String(replaceText).replace(/\$([1-9]\d*|&|\$|`|'|<([^>]+)>)/g, (tok, key, gName) => {
+      if (key === '$') return '$';
+      if (key === '&') return full;
+      if (key === '`') return text.slice(0, offset);
+      if (key === "'") return text.slice(offset + full.length);
+      if (gName) return (groupsObj && groupsObj[gName] !== undefined) ? String(groupsObj[gName]) : '';
+      const idx = Number(key) - 1;
+      return (idx >= 0 && idx < captures.length) ? String(captures[idx] ?? '') : tok;
+    });
   });
   return { count, next };
 }

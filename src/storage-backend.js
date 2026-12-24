@@ -552,7 +552,7 @@ export function deleteBackendLogDay(date) {
   for (let i = pendingBackendLogs.length - 1; i >= 0; i--) {
     if (pendingBackendLogs[i].date === date) pendingBackendLogs.splice(i, 1);
   }
-  backendLogTaskChain = backendLogTaskChain.then(async () => {
+  const task = backendLogTaskChain.then(async () => {
     const store = backendCtx.getStore();
     const map = store?.extensions?.backendLogDays;
     const meta = map?.[date] || null;
@@ -564,7 +564,10 @@ export function deleteBackendLogDay(date) {
       backendCtx.saveStore(store, { silent: true });
     }
   });
-  return backendLogTaskChain;
+  backendLogTaskChain = task.catch((err) => {
+    pushDevLog('WARN', `删除 ${date} 后端日志文件失败: ${err?.message || err}`, { skipPersist: true });
+  });
+  return task;
 }
 
 export function clearAllBackendLogDays() {
@@ -573,7 +576,7 @@ export function clearAllBackendLogDays() {
     clearTimeout(backendLogFlushTimer);
     backendLogFlushTimer = null;
   }
-  backendLogTaskChain = backendLogTaskChain.then(async () => {
+  const task = backendLogTaskChain.then(async () => {
     const store = backendCtx.getStore();
     const map = store?.extensions?.backendLogDays;
     if (!map) return 0;
@@ -586,7 +589,10 @@ export function clearAllBackendLogDays() {
     backendCtx.saveStore(store, { silent: true });
     return dates.length;
   });
-  return backendLogTaskChain;
+  backendLogTaskChain = task.catch((err) => {
+    pushDevLog('WARN', `清空后端日志文件失败: ${err?.message || err}`, { skipPersist: true });
+  });
+  return task;
 }
 
 export function enqueueBackendHostLogPersist(entry) {
@@ -688,7 +694,7 @@ export function deleteBackendHostLogDay(date) {
   for (let i = pendingBackendHostLogs.length - 1; i >= 0; i--) {
     if (pendingBackendHostLogs[i].date === date) pendingBackendHostLogs.splice(i, 1);
   }
-  backendHostLogTaskChain = backendHostLogTaskChain.then(async () => {
+  const task = backendHostLogTaskChain.then(async () => {
     const store = backendCtx.getStore();
     const map = store?.extensions?.backendHostLogDays;
     const meta = map?.[date] || null;
@@ -700,7 +706,10 @@ export function deleteBackendHostLogDay(date) {
       backendCtx.saveStore(store, { silent: true });
     }
   });
-  return backendHostLogTaskChain;
+  backendHostLogTaskChain = task.catch((err) => {
+    pushDevLog('WARN', `删除 ${date} 酒馆/扩展后端日志失败: ${err?.message || err}`, { skipPersist: true });
+  });
+  return task;
 }
 
 export function clearAllBackendHostLogDays() {
@@ -709,7 +718,7 @@ export function clearAllBackendHostLogDays() {
     clearTimeout(backendHostLogFlushTimer);
     backendHostLogFlushTimer = null;
   }
-  backendHostLogTaskChain = backendHostLogTaskChain.then(async () => {
+  const task = backendHostLogTaskChain.then(async () => {
     const store = backendCtx.getStore();
     const map = store?.extensions?.backendHostLogDays;
     if (!map) return 0;
@@ -722,7 +731,10 @@ export function clearAllBackendHostLogDays() {
     backendCtx.saveStore(store, { silent: true });
     return dates.length;
   });
-  return backendHostLogTaskChain;
+  backendHostLogTaskChain = task.catch((err) => {
+    pushDevLog('WARN', `清空酒馆/扩展后端日志失败: ${err?.message || err}`, { skipPersist: true });
+  });
+  return task;
 }
 
 export async function readBackendJsonFile(defaultName, metaFileName = '') {

@@ -958,18 +958,21 @@ export const toolsUiModule = {
         sec2Open: true,
         sec3Open: false,
         sec4Open: false,
-        backendOpen: false,
-        logsOpen: true,
-        hostLogsOpen: true,
       };
+      const ext = state.store?.extensions || {};
+      const hasTd = ext.backendLogDays && Object.keys(ext.backendLogDays).length > 0;
+      state.selectPopup = { type: 'storageItemManager', mgrType: hasTd ? 'backendLogs' : 'backendHostLogs', selectedIds: new Set() };
       uiCtx.renderModal();
+      uiCtx.renderSelectPopup();
       return true;
     }
     if (action === 'storage-log-remind-open' && state.modal?.type === 'storageManager') {
       state.modal.sec2Open = true;
-      state.modal.logsOpen = true;
-      state.modal.hostLogsOpen = true;
+      const ext = state.store?.extensions || {};
+      const hasTd = ext.backendLogDays && Object.keys(ext.backendLogDays).length > 0;
+      state.selectPopup = { type: 'storageItemManager', mgrType: hasTd ? 'backendLogs' : 'backendHostLogs', selectedIds: new Set() };
       uiCtx.renderModal();
+      uiCtx.renderSelectPopup();
       return true;
     }
     if (action === 'storage-refresh' && state.modal?.type === 'storageManager') {

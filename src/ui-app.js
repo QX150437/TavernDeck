@@ -876,7 +876,7 @@ function handleRootClick(e) {
     };
     const pc = state.previewCtx;
     const hasAiReview = pc && !pc.loading && (
-      ((pc.type === 'pmAiEdit' || pc.type === 'wbAiEdit') && (pc.step === 'review' || (Array.isArray(pc.results) && pc.results.length > 0)))
+      ((pc.type === 'pmAiEdit' || pc.type === 'wbAiEdit' || pc.type === 'regexAiEdit') && (pc.step === 'review' || (Array.isArray(pc.results) && pc.results.length > 0)))
       || (pc.type === 'personaAiEdit' && (pc.step === 'review' || !!pc.result))
       || (pc.type === 'mvuAiUpdate' && (pc.step === 'review' || !!pc.replyText))
     );
@@ -1256,7 +1256,7 @@ function getTopActiveLayer() {
 }
 
 function handleRootKeydown(e) {
-  if (!e.isComposing && state.panelOpen) {
+  if (!e.isComposing && (state.panelOpen || state.liteOpen)) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -1274,6 +1274,8 @@ function handleRootKeydown(e) {
         previewLayerEl.querySelector("[data-action='close-preview']")?.click();
       } else if (top === modalLayerEl) {
         modalLayerEl.querySelector("[data-action='close-modal']")?.click();
+      } else if (state.liteOpen && !state.panelOpen) {
+        setLiteOpen(false);
       } else {
         setPanelOpen(false);
       }
@@ -1353,6 +1355,9 @@ function handleRootKeydown(e) {
     }
     else if (e.target.id === 'td-panel-width-input' || e.target.id === 'td-panel-height-input') {
       modalLayerEl.querySelector("[data-action='apply-panel-size']")?.click();
+    }
+    else if (e.target.id === 'td-lite-width-input' || e.target.id === 'td-lite-height-input') {
+      modalLayerEl.querySelector("[data-action='apply-lite-size']")?.click();
     }
     else if (e.target.id === 'td-fav-tag-new-input') {
       selectLayerEl.querySelector("[data-action='fav-tm-add']")?.click();
@@ -1487,6 +1492,15 @@ export function cleanupDOM() {
     if (ai._generationId) stopAiGenerationRequest(ai._generationId);
     ai._abortController = null;
     ai._generationId = '';
+  }
+  if (state.aliasAiJob) {
+    const job = state.aliasAiJob;
+    job.cancelled = true;
+    job.loading = false;
+    if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
+    try { job.abortController?.abort(); } catch (e) {}
+    if (job.generationId) stopAiGenerationRequest(job.generationId);
+    state.aliasAiJob = null;
   }
   [state.aiEditJobs, state.personaAiJobs].forEach((jobsMap) => {
     if (!(jobsMap instanceof Map)) return;

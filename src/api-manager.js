@@ -324,7 +324,7 @@ async function persistBackendKeys() {
     throw new Error('密钥库已锁定，请先输入主密码解锁后再保存');
   }
   const saltB64 = memEncryptedDoc?.salt || '';
-  secretsWriteChain = secretsWriteChain.then(async () => {
+  const task = secretsWriteChain.then(async () => {
     const ext = (state.store.extensions = state.store.extensions || {});
     const prevMeta = ext.apiSecretsMeta || null;
     const payload = (encMode && memMasterKey)
@@ -337,12 +337,8 @@ async function persistBackendKeys() {
           keys: keysCopy,
           updatedAt: Date.now(),
         };
-    if (payload.encrypted) {
-      memEncryptedDoc = payload;
-    } else {
-      memEncryptedDoc = null;
-    }
     const res = await writeBackendJsonFile(API_SECRETS_FILE, payload, { prevFileName: prevMeta?.fileName || '' });
+    memEncryptedDoc = payload.encrypted ? payload : null;
     ext.apiSecretsMeta = {
       fileName: res.fileName || API_SECRETS_FILE,
       bytes: res.bytes,
@@ -352,7 +348,10 @@ async function persistBackendKeys() {
     secretsMetaTs = payload.updatedAt;
     saveStore(state.store, { silent: true });
   });
-  return secretsWriteChain;
+  secretsWriteChain = task.catch((err) => {
+    logWarn('写入后端 API 密钥队列异常', err);
+  });
+  return task;
 }
 
 export async function unlockApiSecretsWithPassword(password) {
@@ -394,13 +393,23 @@ export async function enableApiMasterPassword(password, keepUnlockedOnReload = t
   if (!getCryptoSubtle()) throw new Error('当前环境不支持 Web Crypto 加密（需 HTTPS 或 localhost）');
   await ensureApiSecretsLoaded(false);
   if (isApiSecretsLocked()) throw new Error('当前已存在主密码，请先解锁或使用修改主密码');
+  const prevMasterKey = memMasterKey;
+  const prevEncryptedDoc = memEncryptedDoc;
+  const prevSecCfg = getApiSecurityConfig();
   const saltBytes = window.crypto.getRandomValues(new Uint8Array(16));
   const saltB64 = bytesToBase64(saltBytes);
   const key = await deriveAesKeyFromPassword(pwd, saltBytes);
   memMasterKey = key;
   memEncryptedDoc = { encrypted: true, salt: saltB64 };
   saveApiSecurityConfig({ lockEnabled: true, keepUnlockedOnReload: !!keepUnlockedOnReload });
-  await persistBackendKeys();
+  try {
+    await persistBackendKeys();
+  } catch (err) {
+    memMasterKey = prevMasterKey;
+    memEncryptedDoc = prevEncryptedDoc;
+    saveApiSecurityConfig(prevSecCfg);
+    throw err;
+  }
   if (keepUnlockedOnReload) {
     await saveSessionUnlockCache(key, saltB64);
   } else {
@@ -413,13 +422,23 @@ export async function changeApiMasterPassword(oldPassword, newPassword, keepUnlo
   const nextPwd = String(newPassword || '');
   if (nextPwd.length < 4) throw new Error('新主密码至少需要 4 个字符');
   await unlockApiSecretsWithPassword(oldPassword);
+  const prevMasterKey = memMasterKey;
+  const prevEncryptedDoc = memEncryptedDoc;
+  const prevSecCfg = getApiSecurityConfig();
   const saltBytes = window.crypto.getRandomValues(new Uint8Array(16));
   const saltB64 = bytesToBase64(saltBytes);
   const nextKey = await deriveAesKeyFromPassword(nextPwd, saltBytes);
   memMasterKey = nextKey;
   memEncryptedDoc = { encrypted: true, salt: saltB64 };
   saveApiSecurityConfig({ lockEnabled: true, keepUnlockedOnReload: !!keepUnlockedOnReload });
-  await persistBackendKeys();
+  try {
+    await persistBackendKeys();
+  } catch (err) {
+    memMasterKey = prevMasterKey;
+    memEncryptedDoc = prevEncryptedDoc;
+    saveApiSecurityConfig(prevSecCfg);
+    throw err;
+  }
   if (keepUnlockedOnReload) {
     await saveSessionUnlockCache(nextKey, saltB64);
   } else {
@@ -430,11 +449,21 @@ export async function changeApiMasterPassword(oldPassword, newPassword, keepUnlo
 
 export async function disableApiMasterPassword(password) {
   await unlockApiSecretsWithPassword(password);
+  const prevMasterKey = memMasterKey;
+  const prevEncryptedDoc = memEncryptedDoc;
+  const prevSecCfg = getApiSecurityConfig();
   memEncryptedDoc = null;
   memMasterKey = null;
+  saveApiSecurityConfig({ lockEnabled: false, keepUnlockedOnReload: prevSecCfg.keepUnlockedOnReload });
+  try {
+    await persistBackendKeys();
+  } catch (err) {
+    memMasterKey = prevMasterKey;
+    memEncryptedDoc = prevEncryptedDoc;
+    saveApiSecurityConfig(prevSecCfg);
+    throw err;
+  }
   clearSessionUnlockCache();
-  saveApiSecurityConfig({ lockEnabled: false, keepUnlockedOnReload: getApiSecurityConfig().keepUnlockedOnReload });
-  await persistBackendKeys();
   return true;
 }
 

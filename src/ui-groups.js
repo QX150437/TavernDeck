@@ -362,9 +362,17 @@ export const groupsUiModule = {
     if (sp.type !== 'entryAliasManager') return false;
     const scheme = getActiveScheme();
     const items = collectSchemeUniqueItems(scheme);
+    const activeJob = state.aliasAiJob && state.aliasAiJob.schemeId === scheme.id ? state.aliasAiJob : null;
+    if (activeJob) {
+      sp.aiLoading = !!activeJob.loading;
+      if (activeJob.startedAt) sp.startedAt = activeJob.startedAt;
+    }
     if (!sp.drafts || typeof sp.drafts !== 'object') {
       sp.drafts = {};
       items.forEach((it) => { sp.drafts[it.key] = getEntryAlias(it.key); });
+      if (activeJob?.drafts && typeof activeJob.drafts === 'object') {
+        Object.assign(sp.drafts, activeJob.drafts);
+      }
     }
     const cfg = state.store.settings.aiEditConfig || (state.store.settings.aiEditConfig = { proxyPreset: '', jailbreakPreset: '', model: '' });
     const customApis = getCustomApiList();
@@ -615,35 +623,46 @@ export const groupsUiModule = {
         return true;
       }
       if (action === 'alias-ai-gen') {
-        if (sp.aiLoading) {
-          if (Date.now() - (sp.startedAt || 0) < 350) return true;
-          sp._cancelled = true;
+        const scheme = getActiveScheme();
+        const existingJob = state.aliasAiJob;
+        if (existingJob?.loading) {
+          if (Date.now() - (existingJob.startedAt || 0) < 350) return true;
+          existingJob.cancelled = true;
+          existingJob.loading = false;
+          if (existingJob.timerId) { clearInterval(existingJob.timerId); existingJob.timerId = null; }
+          try { existingJob.abortController?.abort(); } catch (err) {}
+          if (existingJob.generationId) stopAiGenerationRequest(existingJob.generationId);
+          state.aliasAiJob = null;
           sp.aiLoading = false;
-          if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
-          try { sp._abortController?.abort(); } catch (err) {}
-          if (sp._generationId) stopAiGenerationRequest(sp._generationId);
-          sp._abortController = null;
-          sp._generationId = '';
           uiCtx.renderSelectPopup();
           notify('info', '已取消 AI 短别名生成');
           return true;
         }
-        const items = collectSchemeUniqueItems(getActiveScheme());
+        const items = collectSchemeUniqueItems(scheme);
         if (items.length === 0) return true;
         syncDraftsFromDom();
         const apiCfg = state.store?.settings?.aiEditConfig || {};
-        sp._cancelled = false;
+        const job = {
+          schemeId: scheme.id,
+          loading: true,
+          cancelled: false,
+          startedAt: Date.now(),
+          abortController: typeof AbortController !== 'undefined' ? new AbortController() : null,
+          generationId: `td_alias_${Date.now().toString(36)}`,
+          timerId: null,
+          drafts: Object.assign({}, sp.drafts || {}),
+        };
+        state.aliasAiJob = job;
         sp.aiLoading = true;
-        sp.startedAt = Date.now();
-        sp._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        sp._generationId = `td_alias_${Date.now().toString(36)}`;
-        if (sp._timerId) clearInterval(sp._timerId);
-        sp._timerId = setInterval(() => {
-          if (!sp.aiLoading) { clearInterval(sp._timerId); sp._timerId = null; return; }
-          const btn = uiCtx.getSelectLayer()?.querySelector("[data-action='alias-ai-gen']");
-          if (btn) {
-            const sec = Math.max(0, Math.floor((Date.now() - (sp.startedAt || Date.now())) / 1000));
-            btn.textContent = `停止生成 (${sec}s)`;
+        sp.startedAt = job.startedAt;
+        job.timerId = setInterval(() => {
+          if (!job.loading) { clearInterval(job.timerId); job.timerId = null; return; }
+          if (state.selectPopup?.type === 'entryAliasManager' && getActiveScheme().id === job.schemeId) {
+            const btn = uiCtx.getSelectLayer()?.querySelector("[data-action='alias-ai-gen']");
+            if (btn) {
+              const sec = Math.max(0, Math.floor((Date.now() - (job.startedAt || Date.now())) / 1000));
+              btn.textContent = `停止生成 (${sec}s)`;
+            }
           }
         }, 1000);
         uiCtx.renderSelectPopup();
@@ -651,29 +670,38 @@ export const groupsUiModule = {
         runAiGenerateAliases({
           items,
           apiCfg,
-          generationId: sp._generationId,
-          signal: sp._abortController?.signal,
+          generationId: job.generationId,
+          signal: job.abortController?.signal,
         })
           .then((aliasMap) => {
-            if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
-            if (sp._cancelled) return;
-            sp.aiLoading = false;
-            sp._abortController = null;
-            sp._generationId = '';
-            Object.assign(sp.drafts, aliasMap);
-            if (state.selectPopup === sp) uiCtx.renderSelectPopup();
-            notify('success', `已生成 ${Object.keys(aliasMap).length} 个短别名预览，请核对后点击「保存别名」`);
+            if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
+            if (job.cancelled) return;
+            job.loading = false;
+            job.abortController = null;
+            job.generationId = '';
+            Object.assign(job.drafts, aliasMap);
+            const curSp = state.selectPopup;
+            if (curSp?.type === 'entryAliasManager' && getActiveScheme().id === job.schemeId) {
+              curSp.aiLoading = false;
+              curSp.drafts = Object.assign({}, curSp.drafts || {}, aliasMap);
+              uiCtx.renderSelectPopup();
+              notify('success', `已生成 ${Object.keys(aliasMap).length} 个短别名预览，请核对后点击「保存别名」`);
+            } else {
+              notify('success', `后台已生成 ${Object.keys(aliasMap).length} 个短别名预览，重新打开「短别名管理」即可核对保存`);
+            }
           })
           .catch((err) => {
-            if (sp._timerId) { clearInterval(sp._timerId); sp._timerId = null; }
-            sp.aiLoading = false;
-            sp._abortController = null;
-            sp._generationId = '';
-            if (sp._cancelled || err?.isAiAborted) {
-              if (state.selectPopup === sp) uiCtx.renderSelectPopup();
-              return;
+            if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
+            job.loading = false;
+            job.abortController = null;
+            job.generationId = '';
+            if (state.aliasAiJob === job) state.aliasAiJob = null;
+            const curSp = state.selectPopup;
+            if (curSp?.type === 'entryAliasManager') {
+              curSp.aiLoading = false;
+              uiCtx.renderSelectPopup();
             }
-            if (state.selectPopup === sp) uiCtx.renderSelectPopup();
+            if (job.cancelled || err?.isAiAborted) return;
             logError('AI 生成短别名失败', err);
             notify('error', err?.message || String(err));
           });
@@ -689,6 +717,9 @@ export const groupsUiModule = {
           onConfirm: () => {
             clearEntryAliasesByKeys(keys);
             sp.drafts = {};
+            if (state.aliasAiJob && !state.aliasAiJob.loading && state.aliasAiJob.schemeId === getActiveScheme().id) {
+              state.aliasAiJob.drafts = {};
+            }
             if (state.liteOpen) uiCtx.renderLitePanel();
             uiCtx.renderMainBodyOnly();
             uiCtx.renderSelectPopup();
@@ -700,6 +731,9 @@ export const groupsUiModule = {
       if (action === 'alias-save-all') {
         syncDraftsFromDom();
         setEntryAliasesBatch(sp.drafts || {});
+        if (state.aliasAiJob && !state.aliasAiJob.loading && state.aliasAiJob.schemeId === getActiveScheme().id) {
+          state.aliasAiJob = null;
+        }
         state.selectPopup = null;
         uiCtx.renderSelectPopup();
         uiCtx.renderMainBodyOnly();

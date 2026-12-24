@@ -1178,6 +1178,7 @@ export function getStorageDiagnostics(devLogCount = 0) {
     'favoritesMeta', 'notesMeta',
     'customApis', 'apiSecretsMeta', 'apiSecurity',
     'entryAliases',
+    'personaTemplates', 'ignoredLocalStorageKeys', 'lsTrashMeta', 'favBodyExtractTags',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(
