@@ -8,12 +8,12 @@ import { PRESET_SYSTEM_IDS } from './preset-manager.js';
 import {
   findBestMatchingOldPreset,
   buildDualPresetSession, recomputePresetSessionDirty, pushPresetSessionUndo,
-  undoPresetSession, redoPresetSession, findPresetCounterpart, computePresetGlobalDiff,
+  undoPresetSession, redoPresetSession, computePresetGlobalDiff,
   saveDualPresetSide, hydratePresetMergeDraft, describePresetChanges,
 } from './preset-merge.js';
 import {
   buildDualWorldbookSession, recomputeWbSessionDirty, pushWbSessionUndo,
-  undoWbSession, redoWbSession, findWbCounterpart, computeWbGlobalDiff,
+  undoWbSession, redoWbSession, computeWbGlobalDiff,
   saveDualWbSide, hydrateWbMergeDraft, describeWorldbookChanges,
 } from './worldbook-merge.js';
 import {
@@ -22,7 +22,7 @@ import {
   handleMergeUiClick, handleMergeUiInput,
 } from './merge-ui.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
+  ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 
@@ -770,17 +770,6 @@ export const mergePanelUiModule = {
         });
         return true;
       }
-      if (action === 'dual-toggle-enabled') {
-        const list = side === 'source' ? session.sourceEntries : session.baseEntries;
-        const item = list.find((x) => x._key === key);
-        if (!item) return true;
-        if (isPreset) pushPresetSessionUndo(session); else pushWbSessionUndo(session);
-        item.data.enabled = !item.data.enabled;
-        if (isPreset) recomputePresetSessionDirty(session); else recomputeWbSessionDirty(session);
-        persistDualDraft(session);
-        updateDualMergeBody(session.kind);
-        return true;
-      }
       if (action === 'dual-edit-entry') {
         e.stopPropagation();
         const list = side === 'source' ? session.sourceEntries : session.baseEntries;
@@ -793,22 +782,6 @@ export const mergePanelUiModule = {
           side,
           itemKey: key,
           draftData: isPreset ? JSON.parse(JSON.stringify(item.data)) : cloneWorldbookEntry(item.data),
-        };
-        uiCtx.renderPreviewModal();
-        return true;
-      }
-      if (action === 'dual-diff-entry') {
-        const list = side === 'source' ? session.sourceEntries : session.baseEntries;
-        const otherList = side === 'source' ? session.baseEntries : session.sourceEntries;
-        const item = list.find((x) => x._key === key);
-        if (!item) return true;
-        const other = isPreset ? findPresetCounterpart(item, otherList) : findWbCounterpart(item, otherList);
-        state.previewKey = null; state.snapshotDetailId = null;
-        state.previewCtx = {
-          type: 'mergeEntryDiff',
-          kind: session.kind,
-          sourceKey: side === 'source' ? item._key : (other ? other._key : null),
-          baseKey: side === 'base' ? item._key : (other ? other._key : null),
         };
         uiCtx.renderPreviewModal();
         return true;
@@ -845,10 +818,12 @@ export const mergePanelUiModule = {
             };
             diffDetails = describePresetChanges(session.origSourcePreset, nextPreset).lines;
           } else {
-            const origList = Object.keys(session.origMap || {})
-              .filter((k) => k.startsWith('s:'))
-              .sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))
-              .map((k) => session.origMap[k].data);
+            const origList = Array.isArray(session.origSourceEntries)
+              ? session.origSourceEntries
+              : Object.keys(session.origMap || {})
+                .filter((k) => k.startsWith('s:'))
+                .sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))
+                .map((k) => session.origMap[k].data);
             diffDetails = describeWorldbookChanges(origList, session.sourceEntries.map((x) => x.data)).lines;
           }
         } catch (err) {}
@@ -901,10 +876,12 @@ export const mergePanelUiModule = {
             };
             diffDetails = describePresetChanges(session.origBasePreset, nextPreset).lines;
           } else {
-            const origList = Object.keys(session.origMap || {})
-              .filter((k) => k.startsWith('b:'))
-              .sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))
-              .map((k) => session.origMap[k].data);
+            const origList = Array.isArray(session.origBaseEntries)
+              ? session.origBaseEntries
+              : Object.keys(session.origMap || {})
+                .filter((k) => k.startsWith('b:'))
+                .sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))
+                .map((k) => session.origMap[k].data);
             diffDetails = describeWorldbookChanges(origList, session.baseEntries.map((x) => x.data)).lines;
           }
         } catch (err) {}
@@ -963,7 +940,6 @@ export const mergePanelUiModule = {
     if (!target) return false;
     const previewLayerEl = uiCtx.getPreviewLayer();
     if (handleMergeUiInput(e, previewLayerEl)) return true;
-    const id = target.id || '';
     const role = target.getAttribute('data-role') || '';
     if (role === 'dual-search' && (state.modal?.type === 'presetMerge' || state.modal?.type === 'wbMerge')) {
       const side = target.getAttribute('data-side');
@@ -993,42 +969,12 @@ export const mergePanelUiModule = {
       }
       return true;
     }
-    if (id === 'td-merge-settings-cb' && state.modal?.type === 'presetMerge') {
-      const s = state.modal.session;
-      if (s?.v === 3) {
-        pushPresetSessionUndo(s);
-        s.migrateSettingsDir = target.checked ? 'a2b' : 'none';
-        recomputePresetSessionDirty(s);
-        persistDualDraft(s);
-        updateDualMergeBody('preset');
-      }
-      return true;
-    }
     if (id === 'td-merge-source-select' && state.modal?.type === 'presetMergeSelect') { state.modal.sourceName = target.value; return true; }
-    if (id === 'td-merge-base-select' && state.modal?.type === 'presetMergeSelect') {
-      state.modal.baseName = target.value;
-      const matched = findBestMatchingOldPreset(target.value, state.presetNames);
-      if (matched) {
-        state.modal.sourceName = matched;
-        const srcSel = modalLayerEl?.querySelector('#td-merge-source-select');
-        if (srcSel) srcSel.value = matched;
-      }
-      return true;
-    }
+    if (id === 'td-merge-base-select' && state.modal?.type === 'presetMergeSelect') { state.modal.baseName = target.value; return true; }
     if (id === 'td-merge-custom-enabled' && state.previewCtx?.type === 'mergeCustom') { pushEditSnapshot(true); return true; }
 
     if (id === 'td-wb-merge-source-select' && state.modal?.type === 'wbMergeSelect') { state.modal.sourceName = target.value; return true; }
-    if (id === 'td-wb-merge-base-select' && state.modal?.type === 'wbMergeSelect') {
-      state.modal.baseName = target.value;
-      const books = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
-      const matched = findBestMatchingName(target.value, books);
-      if (matched) {
-        state.modal.sourceName = matched;
-        const srcSel = modalLayerEl?.querySelector('#td-wb-merge-source-select');
-        if (srcSel) srcSel.value = matched;
-      }
-      return true;
-    }
+    if (id === 'td-wb-merge-base-select' && state.modal?.type === 'wbMergeSelect') { state.modal.baseName = target.value; return true; }
 
     return false;
   },

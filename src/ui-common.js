@@ -150,7 +150,6 @@ export const uiCtx = {
   renderSelectPopup: () => {},
   renderConfirmModal: () => {},
   renderHelpModal: () => {},
-  openConfirm: () => {},
   syncTopBarUI: () => {},
   syncExtensionButton: () => {},
   applyThemeAttributes: () => {},

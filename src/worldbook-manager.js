@@ -113,15 +113,6 @@ export async function bindChatWorldbookSafe(bookName) {
   notify('success', `已绑定当前聊天世界书「${bookName}」`);
 }
 
-export async function createOrBindChatWorldbookSafe(customName) {
-  if (!isInActiveChat()) {
-    throw new Error('当前未处于任何聊天中，无法新建或绑定聊天世界书');
-  }
-  const created = await callTH('getOrCreateChatWorldbook', 'current', customName || undefined);
-  notify('success', `已启用当前聊天世界书「${created}」`);
-  return created;
-}
-
 export async function createWorldbookSafe(name, sourceName = '') {
   const clean = String(name || '').trim();
   if (!clean) throw new Error('请输入世界书名称');
@@ -205,6 +196,17 @@ export async function renameWorldbookSafe(oldName, newName) {
 export async function deleteWorldbookSafe(name) {
   const ok = await callTH('deleteWorldbook', name);
   if (!ok) throw new Error(`删除世界书「${name}」失败`);
+  let storeChanged = false;
+  if (state.extraLoadedBooks && Object.prototype.hasOwnProperty.call(state.extraLoadedBooks, name)) {
+    delete state.extraLoadedBooks[name];
+  }
+  const ext = state.store.extensions;
+  if (ext && ext.aiEditDrafts && Object.prototype.hasOwnProperty.call(ext.aiEditDrafts, `worldbook::${name}`)) {
+    delete ext.aiEditDrafts[`worldbook::${name}`];
+    if (Object.keys(ext.aiEditDrafts).length === 0) delete ext.aiEditDrafts;
+    storeChanged = true;
+  }
+  if (storeChanged) saveStore(state.store);
   notify('info', `已删除世界书「${name}」`);
 }
 

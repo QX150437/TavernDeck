@@ -8,7 +8,7 @@ import {
   computeSnapshotDiff, computeDetailedSnapshotDiff, applySnapshot,
   applySelectiveSnapshot, saveSnapshotAsNewTarget, exportSingleSnapshotAsStandardJson,
 } from './snapshot.js';
-import { ICONS, uiCtx, formatByteSize, confirmBySetting, openPrompt, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, openConfirm, confirmBySetting, openPrompt, withBtnLoading } from './ui-common.js';
 
 export function updateSnapshotList() {
   const modalLayerEl = uiCtx.getModalLayer();
@@ -206,7 +206,7 @@ function promptApplySnapshot(snapId) {
     const exists = allBooks.includes(bookName);
     if (!exists) {
       if (hasFull) {
-        confirmBySetting('saveAndApply', {
+        openConfirm({
           title: `原世界书已不存在 · ${bookName}`,
           message: `世界书「${bookName}」当前未找到。你可以直接重建该世界书，或另存为新名称：`,
           confirmText: `重建「${bookName}」`,
@@ -223,7 +223,7 @@ function promptApplySnapshot(snapId) {
     const diffs = computeSnapshotDiff(snap);
     const diffTip = `与当前「${bookName}」共有 ${diffs.length} 项开关差异。（恢复前会自动备份当前状态）`;
     if (hasFull) {
-      confirmBySetting('saveAndApply', {
+      openConfirm({
         title: `恢复完整世界书快照 · ${snap.name}`,
         message: `${diffTip}\n请选择恢复方式：`,
         confirmText: '完整覆盖世界书',
@@ -255,7 +255,7 @@ function promptApplySnapshot(snapId) {
   const diffTip = `与当前状态共有 ${diffs.length} 项开关差异。（恢复前会自动生成撤回备份）`;
 
   if (hasFull) {
-    confirmBySetting('saveAndApply', {
+    openConfirm({
       title: `恢复完整预设快照 · ${snap.name}`,
       message: `此快照为完整预设快照（来自「${srcName}」）。${diffTip}${crossWarn}\n请选择恢复方式：`,
       confirmText: isCross ? '仍还原到当前预设' : '完整还原预设',
@@ -665,7 +665,7 @@ export const snapshotsUiModule = {
             const pData = m.data || {};
             const prompts = Array.isArray(pData.prompts) ? pData.prompts : [];
             const regexes = mode === 'full'
-              ? (Array.isArray(m.regexes) ? m.regexes : getPresetRegexes(m.presetName || 'in_use', pData))
+              ? getPresetRegexes(m.presetName || 'in_use', pData)
               : [];
             let enabledCount = 0;
             const promptStates = prompts.map((p) => {
@@ -1015,13 +1015,21 @@ export const snapshotsUiModule = {
       if (!snap) return true;
       const isWb = snap.kind === 'worldbook';
       const isChat = snap.kind === 'chat';
+      const isFav = snap.kind === 'favorites';
+      const isNote = snap.kind === 'notes';
+      const isJournal = isFav || isNote;
       const curTarget = isWb ? snap.targetName : (isChat ? (getST()?.getCurrentChatId?.() || '当前聊天') : state.presetName);
-      const crossTip = !isWb && !isChat && snap.targetName && snap.targetName !== state.presetName
+      const crossTip = !isWb && !isChat && !isJournal && snap.targetName && snap.targetName !== state.presetName
         ? `\n⚠️ 注意：该快照原属于「${snap.targetName}」，覆盖后来源将更新为当前预设「${state.presetName}」。`
         : '';
+      const targetDesc = isFav
+        ? '收藏夹'
+        : (isNote
+          ? '聊天笔记'
+          : (isChat ? `聊天「${curTarget}」` : (isWb ? `世界书「${curTarget}」` : `预设「${curTarget}」`)));
       confirmBySetting('saveAndApply', {
         title: '覆盖快照确认',
-        message: `确定要用当前${isChat ? `聊天「${curTarget}」` : (isWb ? `世界书「${curTarget}」` : `预设「${curTarget}」`)}的状态覆盖更新快照「${snap.name}」吗？${crossTip}`,
+        message: `确定要用当前${targetDesc}的状态覆盖更新快照「${snap.name}」吗？${crossTip}`,
         confirmText: '确认覆盖',
         confirmClass: 'warn',
         onConfirm: () => {

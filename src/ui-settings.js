@@ -12,8 +12,9 @@ import { moveWorldbookEntriesBatchBeforeIndex } from './worldbook-manager.js';
 import {
   ICONS, THEME_OPTIONS, ORB_STYLE_OPTIONS, TEXT_COLOR_PRESETS,
   TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS,
-  uiCtx, getOrbSize, openConfirm, confirmBySetting,
+  uiCtx, getOrbSize, confirmBySetting,
 } from './ui-common.js';
+import { clearActiveEditDraftOnCancel } from './edit-draft.js';
 
 let cropDrag = null;
 
@@ -23,14 +24,16 @@ const CONFIRM_OPT_META = {
     defaultOn: true,
     items: [
       '主面板：删除方案、删除分组（含清空分组选项）',
-      '预设管理：删除预设、预设条目、预设正则',
+      '预设管理：删除预设、预设条目',
+      '正则管理：删除全局/预设/角色卡正则',
       '世界书管理：删除世界书、世界书条目',
       '双栏对比缝合：删除单条或批量移除条目',
       '角色卡管理：删除角色卡（单删/批删）、历史对话、开场白、标签（单删/批删）',
       'User 人设管理：删除人设、人设参考模板',
-      '收藏夹：删除收藏（单删/批删）、标签（单删/批删）、文件夹（单删/批删）、高亮与批注（单删/批删）',
+      '收藏夹：删除收藏（单删/批删）、标签（单删/批删）、文件夹（单删/批删）、高亮与批注（单删/批删）、正文提取规则',
       '聊天笔记：删除笔记（单删/批删）、标签（单删/批删）、文件夹（单删/批删）',
-      '快照中心 / 存储管理：删除快照、后端日志文件（单天）',
+      'API 管理：删除 API 配置、重置全部 API 密钥',
+      '快照中心 / 存储管理：删除快照、批量删除存储项、后端日志文件（单天）',
       'AI 编辑 / 编辑器：删除 AI 指令模板、快捷插入模板、单条 localStorage 记录',
     ],
   },
@@ -39,10 +42,9 @@ const CONFIRM_OPT_META = {
     defaultOn: true,
     items: [
       '设置：重置全部方案数据',
-      '存储管理：清空收藏夹 / 聊天笔记',
+      '短别名管理：清空当前方案短别名',
       '存储管理：清空全部后端日志（总控台 / 酒馆扩展）',
-      '存储管理：清空全部 MVU 加精记录 / 清除单个聊天 MVU 加精记录',
-      '存储管理：清空 AI 指令模板 / 快捷插入模板',
+      '存储管理：清空 MVU 加精记录 / AI 指令模板 / 快捷插入模板 / AI 编辑草稿 / 变量检测忽略记录',
       '存储管理：清理自动备份快照 / 孤儿载荷',
       '本地存储管理：一键清理建议项、清空回收站、彻底删除回收站批次',
     ],
@@ -51,13 +53,12 @@ const CONFIRM_OPT_META = {
     title: '丢弃草稿与关闭未保存（高风险）',
     defaultOn: true,
     items: [
-      '预设 / 世界书详情：关闭有未保存修改的编辑窗',
+      '预设 / 世界书 / 角色卡详情：关闭有未保存修改的编辑窗',
       '预设 / 世界书对比缝合：关闭未保存的缝合窗、丢弃缝合草稿',
-      'AI 智能编辑 / 人设 AI / MVU AI：关闭未写回的检视窗口、结果返回时切换未保存编辑',
+      'AI 智能编辑 / 正则 AI / 人设 AI / MVU AI：关闭未写回的检视窗口、结果返回时切换未保存编辑',
       '角色卡编辑：带未保存修改跳转世界书管理',
-      '存储管理：清除单个或全部缝合草稿、清除 AI 编辑草稿（单个/全部）',
       '单条目编辑器草稿横幅：丢弃未保存草稿',
-      '设置 / 存储管理：清除自定义悬浮球图标并恢复默认',
+      '设置：清除自定义悬浮球图标并恢复默认',
     ],
   },
   saveAndApply: {
@@ -86,9 +87,7 @@ const CONFIRM_OPT_META = {
     title: '清空日志、缓存与忽略记录（中风险）',
     defaultOn: false,
     items: [
-      '运行日志 / 存储管理：清空总控台或酒馆/扩展日志显示缓冲',
-      '存储管理：移除或清空临时加载的未绑定世界书索引',
-      '存储管理：清除单个或全部预设的变量检测忽略记录',
+      '运行日志：清空总控台或酒馆/扩展日志显示缓冲',
       '变量初始化检测：全部取消忽略',
     ],
   },
@@ -288,15 +287,26 @@ function syncSettingsBadges(modalLayerEl) {
   }
 }
 
+function calcMovedFocusIndex(fromIndices, beforeIdx, listLen) {
+  if (!listLen || listLen <= 0) return -1;
+  const clampedBefore = Math.max(0, Math.min(listLen, Math.floor(beforeIdx)));
+  const unique = Array.from(new Set(
+    (Array.isArray(fromIndices) ? fromIndices : [])
+      .map((i) => Number(i))
+      .filter((i) => Number.isInteger(i) && i >= 0 && i < listLen),
+  ));
+  const removedBefore = unique.filter((i) => i < clampedBefore).length;
+  return Math.max(0, Math.min(listLen - 1, clampedBefore - removedBefore));
+}
+
 function applyMoveTargetPick(sp, rawIdx) {
   const m = state.modal;
   const beforeIdx = Number(rawIdx);
   if (!m || Number.isNaN(beforeIdx)) return;
 
   if (sp.type === 'moveRegexTarget' && m.type === 'regexManager') {
+    const focusIdx = calcMovedFocusIndex(sp.fromIndices, beforeIdx, m.regexes?.length || 0);
     if (movePromptsBatchBeforeIndex(m.regexes, sp.fromIndices, beforeIdx)) {
-      const movedCount = Array.isArray(sp.fromIndices) ? sp.fromIndices.length : 1;
-      const focusIdx = Math.max(0, Math.min(m.regexes.length - 1, beforeIdx >= m.regexes.length ? m.regexes.length - movedCount : beforeIdx));
       m._pendingFocusIdx = focusIdx;
       state.selectPopup = null;
       renderSelectPopup();
@@ -311,9 +321,10 @@ function applyMoveTargetPick(sp, rawIdx) {
   }
 
   if (sp.type === 'moveWbTarget' && m.type === 'worldbookDetail') {
+    const focusIdx = calcMovedFocusIndex(sp.fromIndices, beforeIdx, m.entries?.length || 0);
     if (moveWorldbookEntriesBatchBeforeIndex(m.entries, sp.fromIndices, beforeIdx)) {
       m.dirty = true;
-      if (m.selectedIdx instanceof Set) m.selectedIdx.clear();
+      m._pendingFocusIdx = focusIdx;
       notify('success', '已调整世界书条目顺序');
     } else {
       notify('info', '条目位置未发生变化');
@@ -326,17 +337,22 @@ function applyMoveTargetPick(sp, rawIdx) {
 
   if (m.type !== 'presetDetail') return;
   if (sp.mode === 'insertFromUnused') {
+    const prevLen = Array.isArray(m.data?.prompts) ? m.data.prompts.length : 0;
+    const focusIdx = Math.max(0, Math.min(prevLen, Math.floor(beforeIdx)));
     const cnt = insertFromUnusedAt(m.data, sp.fromIndices, beforeIdx);
     if (cnt > 0) {
       m.dirty = true;
-      if (m.selectedIdx instanceof Set) m.selectedIdx.clear();
+      m.tab = 'prompts';
+      m.query = '';
+      m._pendingFocusIdx = Math.min(focusIdx, m.data.prompts.length - 1);
       notify('success', `已将 ${cnt} 个条目加入主列表`);
     }
   } else {
-    const list = sp.listName === 'regex' ? m.regexes : m.data[sp.listName];
+    const list = m.data[sp.listName];
+    const focusIdx = calcMovedFocusIndex(sp.fromIndices, beforeIdx, list?.length || 0);
     if (movePromptsBatchBeforeIndex(list, sp.fromIndices, beforeIdx)) {
       m.dirty = true;
-      if (m.selectedIdx instanceof Set) m.selectedIdx.clear();
+      m._pendingFocusIdx = focusIdx;
       notify('success', '已调整条目顺序');
     } else {
       notify('info', '条目位置未发生变化');
@@ -541,14 +557,14 @@ export function renderSelectPopup() {
         ? (state.modal.regexes || [])
         : (isInsert
           ? (state.modal.data.prompts_unused || [])
-          : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || []))));
+          : (state.modal.data[sp.listName] || [])));
     const targetList = isWb
       ? (state.modal.entries || [])
       : (isRm
         ? (state.modal.regexes || [])
         : (isInsert
           ? (state.modal.data.prompts || [])
-          : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || []))));
+          : (state.modal.data[sp.listName] || [])));
     const fromSet = new Set(sp.fromIndices || []);
     const itemLabel = (item) => isWb ? (item.name || `条目 #${item.uid}`) : (item.script_name || item.name || item.id);
     const unitWord = isRm ? '正则' : '条目';
@@ -602,10 +618,10 @@ export function renderSelectPopup() {
       const isSelf = !isInsert && fromSet.has(idx);
       const label = itemLabel(item);
       return `
-        <button type='button' class='td-select-option ${isSelf ? 'active' : ''}' data-action='select-popup-pick' data-value='${idx}'>
+        <button type='button' class='td-select-option ${isSelf ? 'active' : ''}' data-action='select-popup-pick' data-value='${idx + 1}'>
           <span class='td-select-option-left'>
             <span class='td-idx-badge'>#${idx + 1}</span>
-            <span class='td-select-option-name'>放在「${escapeHtml(label)}」之前</span>
+            <span class='td-select-option-name'>放在「${escapeHtml(label)}」之后</span>
           </span>
           ${isSelf ? "<span class='td-mode-tag single'>已选</span>" : ''}
         </button>`;
@@ -626,8 +642,8 @@ export function renderSelectPopup() {
             <button type='button' class='td-btn primary' data-action='select-popup-pick' data-value='${targetList.length}'>移到最尾部 (末尾)</button>
           </div>
           <div style='display:flex;gap:6px;align-items:center;'>
-            <input type='number' class='td-input' id='td-move-idx-input' min='1' max='${Math.max(1, targetList.length + 1)}' placeholder='输入目标序号 (1-${targetList.length + 1})' style='flex:1;height:34px;font-size:13.5px;' />
-            <button type='button' class='td-btn sm' data-action='move-by-number'>移到此序号前</button>
+            <input type='number' class='td-input' id='td-move-idx-input' min='1' max='${Math.max(1, targetList.length)}' placeholder='输入目标序号 (1-${Math.max(1, targetList.length)})' style='flex:1;height:34px;font-size:13.5px;' />
+            <button type='button' class='td-btn sm' data-action='move-by-number'>移到此序号后</button>
           </div>
           <div class='td-select-list td-scroll' style='max-height:300px;overflow-y:auto;'>
             ${itemsHtml || "<div class='td-group-empty'>主列表暂无条目</div>"}
@@ -710,6 +726,8 @@ export const settingsUiModule = {
     const defPanelSize = uiCtx.getDefaultPanelSize();
     const maxW = Math.max(280, Math.round(vp.w - 8));
     const maxH = Math.max(280, Math.round(vp.h - 8));
+    const liteMaxW = Math.max(200, Math.round(vp.w - 16));
+    const liteMaxH = Math.max(160, Math.round(vp.h - 16));
 
     const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
@@ -878,12 +896,12 @@ export const settingsUiModule = {
                 </div>
                 <div class='td-size-inputs'>
                   <div class='td-size-input-col'>
-                    <span class='td-label'>宽度 (200 ~ ${maxW})</span>
-                    <input class='td-input' id='td-lite-width-input' type='number' min='200' max='${maxW}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.w ?? '')}' />
+                    <span class='td-label'>宽度 (200 ~ ${liteMaxW})</span>
+                    <input class='td-input' id='td-lite-width-input' type='number' min='200' max='${liteMaxW}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.w ?? '')}' />
                   </div>
                   <div class='td-size-input-col'>
-                    <span class='td-label'>最大高度 (160 ~ ${maxH})</span>
-                    <input class='td-input' id='td-lite-height-input' type='number' min='160' max='${maxH}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.h ?? '')}' />
+                    <span class='td-label'>最大高度 (160 ~ ${liteMaxH})</span>
+                    <input class='td-input' id='td-lite-height-input' type='number' min='160' max='${liteMaxH}' placeholder='自动' value='${escapeHtml(s.litePanelSize?.h ?? '')}' />
                   </div>
                   <button type='button' class='td-btn primary' data-action='apply-lite-size' style='height:38px;align-self:flex-end;'>应用</button>
                 </div>
@@ -1169,6 +1187,9 @@ export const settingsUiModule = {
     if (action === 'open-select-popup') { state.selectPopup = { type: actionEl.getAttribute('data-select-type') }; renderSelectPopup(); return true; }
     if (action === 'close-select-popup') {
       if (state.selectPopup?.timer) clearTimeout(state.selectPopup.timer);
+      if (state.selectPopup?.type === 'aiResultContentEdit') {
+        clearActiveEditDraftOnCancel(uiCtx.getPreviewLayer(), uiCtx.getSelectLayer());
+      }
       state.selectPopup = null;
       renderSelectPopup();
       return true;
@@ -1212,7 +1233,7 @@ export const settingsUiModule = {
           ? (state.modal?.regexes || [])
           : (isInsert
             ? (state.modal?.data?.prompts_unused || [])
-            : (sp.listName === 'regex' ? (state.modal?.regexes || []) : (state.modal?.data?.[sp.listName] || []))));
+            : (state.modal?.data?.[sp.listName] || [])));
       sp.fromIndices = src.map((_, i) => i);
       renderSelectPopup();
       return true;
@@ -1238,7 +1259,7 @@ export const settingsUiModule = {
       && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
       const val = Number(selectLayerEl?.querySelector('#td-move-idx-input')?.value);
       if (Number.isNaN(val) || val < 1) { notify('warning', '请输入有效序号（>= 1）'); return true; }
-      applyMoveTargetPick(state.selectPopup, val - 1);
+      applyMoveTargetPick(state.selectPopup, Math.floor(val));
       return true;
     }
     if (action === 'select-popup-pick' && state.selectPopup) {

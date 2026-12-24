@@ -46,6 +46,8 @@ function syncWbDetailDirty(m) {
   }
   if (m.dirty) {
     scheduleDetailEditDraftSave('worldbook', m.bookName, { entries: m.entries });
+  } else {
+    clearDetailEditDraft('worldbook', m.bookName);
   }
   return !!m.dirty;
 }
@@ -101,7 +103,6 @@ function countAndReplaceText(text, matcher, replaceText, useRegex) {
 function computeWbBatchReplacePreview(m, ctx) {
   const entries = m?.entries || [];
   const q = (m?.query || '').trim().toLowerCase();
-  const selectedSet = m?.selectedIdx instanceof Set ? m.selectedIdx : new Set();
   const scope = ctx.scope || 'all';
   const fields = ctx.fields || { content: true, name: true, keys: true, secKeys: false };
   const { regex, error } = buildWbBatchMatcher(ctx.findText, ctx.useRegex, ctx.caseSensitive);
@@ -112,7 +113,6 @@ function computeWbBatchReplacePreview(m, ctx) {
   let totalHits = 0;
 
   entries.forEach((entry, idx) => {
-    if (scope === 'selected' && !selectedSet.has(idx)) return;
     if (scope === 'visible' && q) {
       const hitQ = `#${idx + 1}`.includes(q)
         || (entry.name || '').toLowerCase().includes(q)
@@ -308,8 +308,6 @@ export const worldbooksUiModule = {
 
     if (m.type === 'worldbookDetail') {
       const entries = m.entries || [], q = (m.query || '').trim().toLowerCase();
-      const batchMode = !!m.batchMode;
-      const selectedSet = m.selectedIdx instanceof Set ? m.selectedIdx : (m.selectedIdx = new Set());
       const indexed = entries.map((e, idx) => ({ e, idx })).filter(({ e, idx }) => {
         if (!q) return true;
         return `#${idx + 1}`.includes(q)
@@ -326,12 +324,10 @@ export const worldbooksUiModule = {
             ? { cls: 'is-vectorized', label: '向量化' }
             : { cls: 'is-selective', label: '绿灯 (关键词)' });
         const keysText = formatKeysInput(e.strategy?.keys);
-        const checked = selectedSet.has(idx);
         return `
-          <div class='td-mgr-row ${batchMode && checked ? 'is-active' : ''}' data-idx='${idx}'>
+          <div class='td-mgr-row' data-idx='${idx}'>
             <div class='td-mgr-row-head is-wrap-head'>
               <div class='td-mgr-row-left'>
-                ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='wbd-batch-check' data-idx='${idx}' ${checked ? 'checked' : ''} />` : ''}
                 <span class='td-idx-badge'>#${idx + 1}</span>
                 ${e.extra?.tdAiTag ? `<span class='td-mode-tag ok'>${escapeHtml(e.extra.tdAiTag)}</span>` : ''}
                 <span class='td-mgr-row-title is-wrap' title='${escapeHtml(e.name || `条目 #${e.uid}`)}'>${escapeHtml(e.name || `条目 #${e.uid}`)}</span>
@@ -476,7 +472,6 @@ export const worldbooksUiModule = {
       const ctx = state.previewCtx;
       const m = state.modal;
       const preview = computeWbBatchReplacePreview(m, ctx);
-      const selectedCount = m.selectedIdx instanceof Set ? m.selectedIdx.size : 0;
       const activeMatches = preview.matches.filter((x) => !ctx.excludedIndices.has(x.idx));
 
       const rowsHtml = !preview.valid
@@ -528,7 +523,6 @@ export const worldbooksUiModule = {
               <button type='button' class='td-chip ${ctx.useRegex ? 'active' : ''}' data-action='wbr-toggle-opt' data-opt='useRegex'>正则表达式</button>
               <button type='button' class='td-chip ${ctx.scope === 'all' ? 'active' : ''}' data-action='wbr-set-scope' data-scope='all'>全部 (${m.entries.length})</button>
               <button type='button' class='td-chip ${ctx.scope === 'visible' ? 'active' : ''}' data-action='wbr-set-scope' data-scope='visible'>当前可见</button>
-              ${selectedCount > 0 ? `<button type='button' class='td-chip ${ctx.scope === 'selected' ? 'active' : ''}' data-action='wbr-set-scope' data-scope='selected'>已勾选 (${selectedCount})</button>` : ''}
             </div>
             <div class='td-filter-bar'>
               <span class='td-bar-label' style='width:auto;font-size:11.5px;'>替换范围：</span>
@@ -599,9 +593,6 @@ export const worldbooksUiModule = {
           savedSnapshot: serializeWbEntries(clonedLive),
           query: '',
           dirty: true,
-          toolsOpen: false,
-          batchMode: false,
-          selectedIdx: new Set(),
           prevManagerState: state.modal?.type === 'worldbookManager' ? { filter: state.modal.filter || 'all', query: state.modal.query || '' } : null,
         };
         uiCtx.renderModal();
@@ -686,7 +677,7 @@ export const worldbooksUiModule = {
         : null;
       withBtnLoading(actionEl, () => callTH('getWorldbook', name).then((entries) => {
         const clonedEntries = (entries || []).map(cloneWorldbookEntry);
-        state.modal = { type: 'worldbookDetail', bookName: name, entries: clonedEntries, savedSnapshot: serializeWbEntries(clonedEntries), query: '', dirty: false, toolsOpen: false, batchMode: false, selectedIdx: new Set(), prevManagerState };
+        state.modal = { type: 'worldbookDetail', bookName: name, entries: clonedEntries, savedSnapshot: serializeWbEntries(clonedEntries), query: '', dirty: false, prevManagerState };
         uiCtx.renderModal();
       }).catch((err) => { logError(`读取世界书「${name}」失败`, err); notify('error', err.message || String(err)); }), '读取中...');
       return true;
@@ -720,25 +711,6 @@ export const worldbooksUiModule = {
       }
       return true;
     }
-    if (action === 'wbd-toggle-batch' && state.modal?.type === 'worldbookDetail') {
-      state.modal.batchMode = !state.modal.batchMode; state.modal.selectedIdx = new Set(); uiCtx.renderModal(); return true;
-    }
-    if (action === 'wbd-batch-check' && state.modal?.type === 'worldbookDetail') {
-      const idx = Number(actionEl.getAttribute('data-idx'));
-      if (state.modal.selectedIdx.has(idx)) state.modal.selectedIdx.delete(idx);
-      else state.modal.selectedIdx.add(idx);
-      actionEl.closest('.td-mgr-row')?.classList.toggle('is-active', state.modal.selectedIdx.has(idx));
-      const batchBtn = modalLayerEl?.querySelector("[data-action='wbd-toggle-batch']");
-      if (batchBtn) batchBtn.textContent = `退出批量 (已选 ${state.modal.selectedIdx.size})`;
-      return true;
-    }
-    if (action === 'wbd-batch-move' && state.modal?.type === 'worldbookDetail') {
-      const indices = Array.from(state.modal.selectedIdx || []);
-      if (indices.length === 0) { notify('warning', '请先勾选要移动的条目'); return true; }
-      state.selectPopup = { type: 'moveWbTarget', fromIndices: indices };
-      uiCtx.renderSelectPopup();
-      return true;
-    }
     if (action === 'wbd-move-before' && state.modal?.type === 'worldbookDetail') {
       state.selectPopup = { type: 'moveWbTarget', fromIndices: [Number(actionEl.getAttribute('data-idx'))] };
       uiCtx.renderSelectPopup();
@@ -762,7 +734,6 @@ export const worldbooksUiModule = {
           type: 'worldbookManager',
           filter: prev?.filter || 'all',
           query: prev?.query || '',
-          toolsOpen: false,
           _pendingScrollTop: prev?.scrollTop || 0,
         };
         uiCtx.renderModal();
@@ -778,14 +749,6 @@ export const worldbooksUiModule = {
         const dirtyEl = modalLayerEl?.querySelector("[data-role='wbd-dirty-label']");
         if (dirtyEl) dirtyEl.textContent = isDirty ? '有未保存修改' : '已同步';
       }
-      return true;
-    }
-    if (action === 'wbd-batch-enable' && state.modal?.type === 'worldbookDetail') {
-      const val = actionEl.getAttribute('data-val') === '1', q = (state.modal.query || '').trim().toLowerCase();
-      state.modal.entries.forEach((entry) => {
-        if (!q || (entry.name || '').toLowerCase().includes(q) || (entry.content || '').toLowerCase().includes(q) || formatKeysInput(entry.strategy?.keys).toLowerCase().includes(q)) entry.enabled = val;
-      });
-      state.modal.dirty = true; uiCtx.renderModal();
       return true;
     }
     if (action === 'wbd-disable-recursion' && state.modal?.type === 'worldbookDetail') {
@@ -804,7 +767,6 @@ export const worldbooksUiModule = {
         state.modal.entries.splice(idx + 1, 0, copy); state.modal.dirty = true;
         state.modal.query = '';
         state.modal._pendingFocusIdx = idx + 1;
-        if (state.modal.selectedIdx instanceof Set) state.modal.selectedIdx.clear();
         uiCtx.renderModal();
       }
       return true;
@@ -815,7 +777,6 @@ export const worldbooksUiModule = {
         title: '删除世界书条目确认', message: `确定要删除条目「${entry.name || `#${entry.uid}`}」吗？`, confirmText: '确认删除',
         onConfirm: () => {
           state.modal.entries.splice(idx, 1); state.modal.dirty = true;
-          if (state.modal.selectedIdx instanceof Set) state.modal.selectedIdx.clear();
           uiCtx.renderModal();
         },
       });
@@ -920,7 +881,7 @@ export const worldbooksUiModule = {
         replaceText: '',
         useRegex: false,
         caseSensitive: true,
-        scope: (m.batchMode && m.selectedIdx?.size > 0) ? 'selected' : ((m.query || '').trim() ? 'visible' : 'all'),
+        scope: (m.query || '').trim() ? 'visible' : 'all',
         fields: { content: true, name: true, keys: true, secKeys: false },
         excludedIndices: new Set(),
       };
@@ -1057,7 +1018,7 @@ export const worldbooksUiModule = {
         await doImport(rawName);
         return;
       }
-      confirmBySetting('saveAndApply', {
+      openConfirm({
         title: '检测到重复世界书',
         message: `导入「${rawName}」时检测到以下同名或相似世界书，请选择处理方式：`,
         details: dup.matches.map((mt) => `${mt.name}（${mt.reason}）`),

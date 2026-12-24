@@ -325,15 +325,8 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
     const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
     const fileName = normalizeBackendFileName(actualName) || desiredName;
     const prevNorm = normalizeBackendFileName(opts.prevFileName);
-    if (prevNorm && prevNorm !== fileName && hasTH('deleteTavernFile')) {
-      for (const cand of getBackendFileCandidates(opts.prevFileName)) {
-        try {
-          await callTH('deleteTavernFile', cand);
-          break;
-        } catch (e) {
-          logWarn(`清理旧快照文件「${cand}」失败`, e);
-        }
-      }
+    if (prevNorm && prevNorm !== fileName) {
+      await deleteBackendFileByName(opts.prevFileName, { silent: true });
     }
     const localMap = readAllSnapshotPayloads();
     if (Object.prototype.hasOwnProperty.call(localMap, snapId)) {
@@ -396,17 +389,20 @@ export function isBackendStorageAvailable() {
   return (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore();
 }
 
-export function getPendingBackendLogCount() {
-  return pendingBackendLogs.length + pendingBackendHostLogs.length;
-}
-
 function getLocalDateStr(ts = Date.now()) {
   const d = new Date(ts);
   const pad = (n) => (n < 10 ? `0${n}` : String(n));
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export async function readBackendLogJson(candidates) {
+function isNotFoundError(err) {
+  const msg = String(err?.message || err || '');
+  return /\b404\b|not\s*found|enoent|no\s+such\s+file/i.test(msg);
+}
+
+export async function readBackendLogJson(candidates, opts = {}) {
+  const throwOnError = !!opts?.throwOnError;
+  let lastErr = null;
   const cands = (candidates || []).map((c) => String(c || '').trim()).filter((v, i, a) => v && a.indexOf(v) === i);
   for (const raw of cands) {
     const ttRef = parseTTStoreRef(raw);
@@ -419,7 +415,9 @@ export async function readBackendLogJson(candidates) {
             const text = await blob.text();
             if (text) return JSON.parse(text);
           }
-        } catch (e) {}
+        } catch (e) {
+          if (!isNotFoundError(e)) lastErr = e;
+        }
       }
       continue;
     }
@@ -431,8 +429,12 @@ export async function readBackendLogJson(candidates) {
           if (res && res.ok) {
             const text = await res.text();
             if (text) return JSON.parse(text);
+          } else if (res && res.status && res.status !== 404) {
+            lastErr = new Error(`读取后端文件失败 (HTTP ${res.status})`);
           }
-        } catch (e) {}
+        } catch (e) {
+          if (!isNotFoundError(e)) lastErr = e;
+        }
       }
     }
     if (base && typeof fetch === 'function') {
@@ -442,11 +444,16 @@ export async function readBackendLogJson(candidates) {
           if (res && res.ok) {
             const text = await res.text();
             if (text) return JSON.parse(text);
+          } else if (res && res.status && res.status !== 404) {
+            lastErr = new Error(`读取后端文件失败 (HTTP ${res.status})`);
           }
-        } catch (e) {}
+        } catch (e) {
+          if (!isNotFoundError(e)) lastErr = e;
+        }
       }
     }
   }
+  if (throwOnError && lastErr) throw lastErr;
   return null;
 }
 
@@ -552,7 +559,7 @@ export function deleteBackendLogDay(date) {
   for (let i = pendingBackendLogs.length - 1; i >= 0; i--) {
     if (pendingBackendLogs[i].date === date) pendingBackendLogs.splice(i, 1);
   }
-  backendLogTaskChain = backendLogTaskChain.then(async () => {
+  const task = backendLogTaskChain.then(async () => {
     const store = backendCtx.getStore();
     const map = store?.extensions?.backendLogDays;
     const meta = map?.[date] || null;
@@ -564,7 +571,10 @@ export function deleteBackendLogDay(date) {
       backendCtx.saveStore(store, { silent: true });
     }
   });
-  return backendLogTaskChain;
+  backendLogTaskChain = task.catch((err) => {
+    pushDevLog('WARN', `删除 ${date} 后端日志文件失败: ${err?.message || err}`, { skipPersist: true });
+  });
+  return task;
 }
 
 export function clearAllBackendLogDays() {
@@ -573,7 +583,7 @@ export function clearAllBackendLogDays() {
     clearTimeout(backendLogFlushTimer);
     backendLogFlushTimer = null;
   }
-  backendLogTaskChain = backendLogTaskChain.then(async () => {
+  const task = backendLogTaskChain.then(async () => {
     const store = backendCtx.getStore();
     const map = store?.extensions?.backendLogDays;
     if (!map) return 0;
@@ -586,18 +596,27 @@ export function clearAllBackendLogDays() {
     backendCtx.saveStore(store, { silent: true });
     return dates.length;
   });
-  return backendLogTaskChain;
+  backendLogTaskChain = task.catch((err) => {
+    pushDevLog('WARN', `清空后端日志文件失败: ${err?.message || err}`, { skipPersist: true });
+  });
+  return task;
 }
 
 export function enqueueBackendHostLogPersist(entry) {
   if (!entry || (entry.level !== 'WARN' && entry.level !== 'ERR')) return;
   const date = entry.date || getLocalDateStr(entry.ts || Date.now());
-  pendingBackendHostLogs.push(Object.assign({}, entry, { date }));
+  const prev = pendingBackendHostLogs[pendingBackendHostLogs.length - 1];
+  if (prev && prev.date === date && prev.level === entry.level && prev.source === entry.source && prev.message === entry.message) {
+    prev.repeatCount = (prev.repeatCount || 1) + 1;
+    prev.ts = entry.ts || Date.now();
+  } else {
+    pendingBackendHostLogs.push(Object.assign({}, entry, { date }));
+  }
   if (backendHostLogFlushTimer) clearTimeout(backendHostLogFlushTimer);
   backendHostLogFlushTimer = setTimeout(() => {
     backendHostLogFlushTimer = null;
     flushBackendHostLogQueue();
-  }, 500);
+  }, 4000);
 }
 
 export function flushBackendHostLogQueue() {
@@ -688,7 +707,7 @@ export function deleteBackendHostLogDay(date) {
   for (let i = pendingBackendHostLogs.length - 1; i >= 0; i--) {
     if (pendingBackendHostLogs[i].date === date) pendingBackendHostLogs.splice(i, 1);
   }
-  backendHostLogTaskChain = backendHostLogTaskChain.then(async () => {
+  const task = backendHostLogTaskChain.then(async () => {
     const store = backendCtx.getStore();
     const map = store?.extensions?.backendHostLogDays;
     const meta = map?.[date] || null;
@@ -700,7 +719,10 @@ export function deleteBackendHostLogDay(date) {
       backendCtx.saveStore(store, { silent: true });
     }
   });
-  return backendHostLogTaskChain;
+  backendHostLogTaskChain = task.catch((err) => {
+    pushDevLog('WARN', `删除 ${date} 酒馆/扩展后端日志失败: ${err?.message || err}`, { skipPersist: true });
+  });
+  return task;
 }
 
 export function clearAllBackendHostLogDays() {
@@ -709,7 +731,7 @@ export function clearAllBackendHostLogDays() {
     clearTimeout(backendHostLogFlushTimer);
     backendHostLogFlushTimer = null;
   }
-  backendHostLogTaskChain = backendHostLogTaskChain.then(async () => {
+  const task = backendHostLogTaskChain.then(async () => {
     const store = backendCtx.getStore();
     const map = store?.extensions?.backendHostLogDays;
     if (!map) return 0;
@@ -722,16 +744,19 @@ export function clearAllBackendHostLogDays() {
     backendCtx.saveStore(store, { silent: true });
     return dates.length;
   });
-  return backendHostLogTaskChain;
+  backendHostLogTaskChain = task.catch((err) => {
+    pushDevLog('WARN', `清空酒馆/扩展后端日志失败: ${err?.message || err}`, { skipPersist: true });
+  });
+  return task;
 }
 
-export async function readBackendJsonFile(defaultName, metaFileName = '') {
+export async function readBackendJsonFile(defaultName, metaFileName = '', opts = {}) {
   const candidates = [];
   if (metaFileName) candidates.push(metaFileName);
   const ttStore = getTTStore();
   if (ttStore && defaultName) candidates.push(makeTTStoreRef('journal', defaultName));
   if (defaultName) candidates.push(defaultName);
-  return readBackendLogJson(candidates);
+  return readBackendLogJson(candidates, opts);
 }
 
 export async function writeBackendJsonFile(defaultName, dataObj, opts = {}) {
@@ -762,7 +787,7 @@ export async function writeBackendJsonFile(defaultName, dataObj, opts = {}) {
     return { fileName, bytes, storage: 'file' };
   }
 
-  return { fileName: '', bytes, storage: 'memory' };
+  throw new Error('当前环境不支持酒馆后端文件写入接口，无法持久化保存');
 }
 
 export async function deleteBackendJsonFile(defaultName, metaFileName = '') {

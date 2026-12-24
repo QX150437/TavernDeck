@@ -17,7 +17,7 @@ import {
   loadCharacterExtensionOverview,
 } from './character-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading,
+  ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading,
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -25,12 +25,35 @@ import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-edito
 
 let charSearchTimer = null;
 let fmHistTimer = null;
+let fmBrTimer = null;
+let charChatSearchTimer = null;
 
 function scheduleCharRender() {
   if (charSearchTimer) clearTimeout(charSearchTimer);
   charSearchTimer = setTimeout(() => {
     charSearchTimer = null;
     uiCtx.renderModal();
+  }, 120);
+}
+
+function scheduleFmBrRender(focusId) {
+  if (fmBrTimer) clearTimeout(fmBrTimer);
+  fmBrTimer = setTimeout(() => {
+    fmBrTimer = null;
+    if (state.selectPopup?.type !== 'charFmBatchReplace') return;
+    const prevEl = focusId ? uiCtx.getSelectLayer()?.querySelector(`#${focusId}`) : null;
+    const selStart = prevEl && typeof prevEl.selectionStart === 'number' ? prevEl.selectionStart : null;
+    const selEnd = prevEl && typeof prevEl.selectionEnd === 'number' ? prevEl.selectionEnd : null;
+    uiCtx.renderSelectPopup();
+    if (focusId) {
+      const inp = uiCtx.getSelectLayer()?.querySelector(`#${focusId}`);
+      if (inp) {
+        inp.focus();
+        if (selStart !== null && typeof inp.setSelectionRange === 'function') {
+          try { inp.setSelectionRange(selStart, selEnd ?? selStart); } catch (err) {}
+        }
+      }
+    }
   }, 120);
 }
 
@@ -98,9 +121,21 @@ function scheduleFmSnapshot(pc, idx, val) {
   }, 300);
 }
 
+function getCachedCharacters(m) {
+  if (m && Array.isArray(m._charsCache)) return m._charsCache;
+  const list = collectCharacters();
+  if (m) m._charsCache = list;
+  return list;
+}
+
+function invalidateCharsCache() {
+  if (state.modal?.type === 'characterManager') state.modal._charsCache = null;
+}
+
 async function syncAllCharsAndCatalogs() {
   await refreshHostCharacters();
   await refreshAllCatalogs();
+  invalidateCharsCache();
 }
 
 function getFilteredCharacters(m, all) {
@@ -111,9 +146,6 @@ function getFilteredCharacters(m, all) {
 
   let filtered = all.filter((c) => {
     if (filter === 'fav' && !c.fav) return false;
-    if (filter === 'wb' && !c.worldbook) return false;
-    if (filter === 'regex' && c.regexCount === 0) return false;
-    if (filter === 'script' && c.scriptCount === 0) return false;
     if (filter === 'untagged' && c.tags.length > 0) return false;
     if (tagFilter && !c.tags.includes(tagFilter)) return false;
     if (!q) return true;
@@ -162,7 +194,21 @@ function replaceFmText(src, regex, replaceText, useRegex) {
   const re = new RegExp(regex.source, regex.flags);
   const next = text.replace(re, (...args) => {
     count++;
-    return useRegex ? args[0].replace(new RegExp(regex.source, regex.flags.replace('g', '')), replaceText) : replaceText;
+    if (!useRegex) return replaceText;
+    const full = args[0];
+    const hasGroupsObj = typeof args[args.length - 1] === 'object' && args[args.length - 1] !== null;
+    const offset = Number(hasGroupsObj ? args[args.length - 3] : args[args.length - 2]) || 0;
+    const captures = hasGroupsObj ? args.slice(1, -3) : args.slice(1, -2);
+    const groupsObj = hasGroupsObj ? args[args.length - 1] : null;
+    return String(replaceText).replace(/\$([1-9]\d*|&|\$|`|'|<([^>]+)>)/g, (tok, key, gName) => {
+      if (key === '$') return '$';
+      if (key === '&') return full;
+      if (key === '`') return text.slice(0, offset);
+      if (key === "'") return text.slice(offset + full.length);
+      if (gName) return (groupsObj && groupsObj[gName] !== undefined) ? String(groupsObj[gName]) : '';
+      const idx = Number(key) - 1;
+      return (idx >= 0 && idx < captures.length) ? String(captures[idx] ?? '') : tok;
+    });
   });
   return { count, next };
 }
@@ -241,7 +287,7 @@ function renderGridItemHtml(c, batchMode, checked) {
 
   return `
     <div class='td-char-tile ${c.isCurrent ? 'is-active' : ''} ${checked ? 'is-selected' : ''}'>
-      <div class='td-char-tile-cover' data-action='${batchMode ? 'char-batch-check-tile' : 'char-open-detail'}' data-avatar='${escapeHtml(c.avatar)}'>
+      <div class='td-char-tile-cover' ${batchMode ? '' : `data-action='char-open-detail' data-avatar='${escapeHtml(c.avatar)}'`}>
         ${coverHtml}
         <div class='td-char-tile-badges'>
           ${c.isCurrent ? "<span class='td-mode-tag ok'>使用中</span>" : ''}
@@ -272,7 +318,7 @@ function renderCharacterListModal(m, modalLayerEl) {
   modalLayerEl.querySelectorAll('[data-scroll-bar]').forEach((el) => {
     savedScrolls[el.getAttribute('data-scroll-bar')] = el.scrollLeft || 0;
   });
-  const all = collectCharacters();
+  const all = getCachedCharacters(m);
   const filter = m.filter || 'all';
   const tagFilter = m.tagFilter || '';
   const sortMode = m.sortMode || 'default';
@@ -682,7 +728,7 @@ function syncDetailDraftFromDom(pc, previewLayerEl) {
   if (q('#td-cd-dp-depth')) d.depthPrompt.depth = Math.max(0, Number(q('#td-cd-dp-depth').value) || 0);
   if (q('#td-cd-dp-role')) d.depthPrompt.role = q('#td-cd-dp-role').value || 'system';
   if (q('#td-cd-dp-prompt')) d.depthPrompt.prompt = q('#td-cd-dp-prompt').value;
-  previewLayerEl.querySelectorAll("textarea[data-role='char-fm-ta'], textarea[data-role='char-fm-fs-ta']").forEach((ta) => {
+  previewLayerEl.querySelectorAll("textarea[data-role='char-fm-fs-ta']").forEach((ta) => {
     const idx = Number(ta.getAttribute('data-idx'));
     if (!Number.isNaN(idx) && d.firstMessages) d.firstMessages[idx] = ta.value;
   });
@@ -757,6 +803,33 @@ function renderCharChatsPreview(pc, previewLayerEl) {
 }
 
 export const charactersUiModule = {
+  confirmClosePreview(onProceed) {
+    const pc = state.previewCtx;
+    if (!pc || pc.type !== 'charDetail') return false;
+    syncDetailDraftFromDom(pc, uiCtx.getPreviewLayer());
+    const isDirty = !!pc.pendingAvatarBlob
+      || (typeof pc.origSnapshot === 'string' && JSON.stringify(pc.draft) !== pc.origSnapshot);
+    const cleanupAndProceed = () => {
+      if (pc.pendingAvatarUrl) {
+        try { URL.revokeObjectURL(pc.pendingAvatarUrl); } catch (err) {}
+        pc.pendingAvatarUrl = '';
+      }
+      onProceed();
+    };
+    if (!isDirty) {
+      cleanupAndProceed();
+      return true;
+    }
+    confirmBySetting('discardDraft', {
+      title: '未保存的角色卡修改',
+      message: `角色卡「${pc.draft?.name || pc.avatar}」有未保存的修改，确定要放弃并关闭吗？`,
+      confirmText: '放弃修改',
+      confirmClass: 'danger',
+      onConfirm: cleanupAndProceed,
+    });
+    return true;
+  },
+
   onSnippetInsert(layerEl) {
     const pc = state.previewCtx;
     if (!pc || pc.type !== 'charDetail' || !layerEl) return false;
@@ -1107,9 +1180,6 @@ export const charactersUiModule = {
           savedSnapshot: JSON.stringify(serializeRegExpDeep(clonedEntries)),
           query: '',
           dirty: false,
-          toolsOpen: false,
-          batchMode: false,
-          selectedIdx: new Set(),
           prevManagerState: { filter: 'all', query: '' },
           returnModal,
           returnPreviewCtx,
@@ -1320,15 +1390,14 @@ export const charactersUiModule = {
         const addTags = Array.from(new Set([...(sp.addTags || []), ...pending]));
         const remTags = Array.isArray(sp.remTags) ? sp.remTags : [];
         const targets = collectCharacters().filter((c) => state.modal.selectedAvatars.has(c.avatar));
-        withBtnLoading(actionEl, () => batchUpdateTags(targets, addTags, remTags)
-          .then(syncAllCharsAndCatalogs)
-          .then((cnt) => {
-            state.selectPopup = null;
-            uiCtx.renderSelectPopup();
-            uiCtx.renderModal();
-            notify('success', `已更新 ${cnt} 张角色卡的标签`);
-          })
-          .catch((err) => { logError('批量更新标签失败', err); notify('error', err.message || String(err)); }), '应用中...');
+        withBtnLoading(actionEl, async () => {
+          const cnt = await batchUpdateTags(targets, addTags, remTags);
+          await syncAllCharsAndCatalogs();
+          state.selectPopup = null;
+          uiCtx.renderSelectPopup();
+          uiCtx.renderModal();
+          notify('success', `已更新 ${cnt} 张角色卡的标签`);
+        }, '应用中...').catch((err) => { logError('批量更新标签失败', err); notify('error', err.message || String(err)); });
         return true;
       }
     }
@@ -1410,15 +1479,14 @@ export const charactersUiModule = {
     if (action === 'char-batch-wb-confirm' && state.selectPopup?.type === 'charBatchWb' && state.modal?.type === 'characterManager') {
       const book = selectLayerEl?.querySelector('#td-char-bwb-sel')?.value || '';
       const targets = collectCharacters().filter((c) => state.modal.selectedAvatars.has(c.avatar));
-      withBtnLoading(actionEl, () => batchBindWorldbook(targets, book)
-        .then(syncAllCharsAndCatalogs)
-        .then((cnt) => {
-          state.selectPopup = null;
-          uiCtx.renderSelectPopup();
-          uiCtx.renderModal();
-          notify('success', book ? `已为 ${cnt} 张角色卡绑定世界书「${book}」` : `已解绑 ${cnt} 张角色卡的主世界书`);
-        })
-        .catch((err) => { logError('批量绑定世界书失败', err); notify('error', err.message || String(err)); }), '应用中...');
+      withBtnLoading(actionEl, async () => {
+        const cnt = await batchBindWorldbook(targets, book);
+        await syncAllCharsAndCatalogs();
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        notify('success', book ? `已为 ${cnt} 张角色卡绑定世界书「${book}」` : `已解绑 ${cnt} 张角色卡的主世界书`);
+      }, '应用中...').catch((err) => { logError('批量绑定世界书失败', err); notify('error', err.message || String(err)); });
       return true;
     }
 
@@ -1461,10 +1529,12 @@ export const charactersUiModule = {
       if (action === 'char-batch-fav') {
         const val = actionEl.getAttribute('data-val') === '1';
         const targets = collectCharacters().filter((c) => m.selectedAvatars.has(c.avatar));
-        withBtnLoading(actionEl, () => batchToggleFav(targets, val)
-          .then(syncAllCharsAndCatalogs)
-          .then((cnt) => { uiCtx.renderModal(); notify('success', `已${val ? '收藏' : '取消收藏'} ${cnt} 张角色卡`); })
-          .catch((err) => { logError('批量收藏操作失败', err); notify('error', err.message || String(err)); }));
+        withBtnLoading(actionEl, async () => {
+          const cnt = await batchToggleFav(targets, val);
+          await syncAllCharsAndCatalogs();
+          uiCtx.renderModal();
+          notify('success', `已${val ? '收藏' : '取消收藏'} ${cnt} 张角色卡`);
+        }).catch((err) => { logError('批量收藏操作失败', err); notify('error', err.message || String(err)); });
         return true;
       }
       if (action === 'char-batch-tags') { state.selectPopup = { type: 'charBatchTags', count: m.selectedAvatars.size }; uiCtx.renderSelectPopup(); return true; }
@@ -1507,6 +1577,7 @@ export const charactersUiModule = {
         const nextFav = !item.fav;
         withBtnLoading(actionEl, () => setCharacterFav(avatar, nextFav)
           .then(() => {
+            invalidateCharsCache();
             uiCtx.renderModal();
             notify('success', nextFav ? `已收藏「${item.name}」` : `已取消收藏「${item.name}」`);
           })
@@ -1516,19 +1587,26 @@ export const charactersUiModule = {
       if (action === 'char-enter-chat') {
         const avatar = actionEl.getAttribute('data-avatar') || '';
         const targetItem = collectCharacters().find((c) => c.avatar === avatar);
-        uiCtx.setPanelOpen(false, true);
-        openCharByAvatar(avatar)
-          .then(() => syncNativeWorldInfoUi(targetItem?.worldbook || ''))
-          .then(() => refreshAllCatalogs())
-          .then(() => {
-            setTimeout(() => {
-              syncNativeWorldInfoUi(targetItem?.worldbook || '')
-                .then(() => refreshAllCatalogs())
-                .catch(() => {});
-            }, 500);
-            notify('success', `已切换角色卡${targetItem?.name ? `「${targetItem.name}」` : ''}`);
-          })
-          .catch((err) => { logError('切换角色卡失败', err); notify('error', err.message || String(err)); });
+        const doEnter = () => {
+          uiCtx.setPanelOpen(false, true);
+          openCharByAvatar(avatar)
+            .then(() => syncNativeWorldInfoUi(targetItem?.worldbook || ''))
+            .then(() => refreshAllCatalogs())
+            .then(() => {
+              setTimeout(() => {
+                syncNativeWorldInfoUi(targetItem?.worldbook || '')
+                  .then(() => refreshAllCatalogs())
+                  .catch(() => {});
+              }, 500);
+              notify('success', `已切换角色卡${targetItem?.name ? `「${targetItem.name}」` : ''}`);
+            })
+            .catch((err) => { logError('切换角色卡失败', err); notify('error', err.message || String(err)); });
+        };
+        if (state.previewCtx?.type === 'charDetail') {
+          charactersUiModule.confirmClosePreview(doEnter);
+        } else {
+          doEnter();
+        }
         return true;
       }
       if (action === 'char-open-wb-bind') {
@@ -1581,6 +1659,32 @@ export const charactersUiModule = {
           }
           const wbBindings = getCharWorldbookBindings(avatar);
 
+          const initialDraft = {
+            name: item.name,
+            fav: item.fav,
+            creator: thChar?.creator ?? item.creator,
+            version: thChar?.version ?? item.version,
+            worldbook: wbBindings.primary || thChar?.worldbook || item.worldbook || '',
+            origWorldbook: wbBindings.primary || thChar?.worldbook || item.worldbook || '',
+            additionalWorldbooks: wbBindings.additional.slice(),
+            origAdditionalWorldbooks: wbBindings.additional.slice(),
+            chatWorldbook,
+            origChatWorldbook: chatWorldbook,
+            tags: item.tags.slice(),
+            creatorNotes: thChar?.creator_notes ?? item.creatorNotes,
+            description: thChar?.description ?? item.desc,
+            personality: item.personality,
+            scenario: item.scenario,
+            mesExample: item.mesExample,
+            systemPrompt: String(v2.system_prompt || ''),
+            postHistoryInstructions: String(v2.post_history_instructions || ''),
+            depthPrompt: {
+              depth: Number(dp.depth ?? 4),
+              role: String(dp.role || 'system'),
+              prompt: String(dp.prompt || ''),
+            },
+            firstMessages,
+          };
           state.previewKey = null;
           state.snapshotDetailId = null;
           state.previewCtx = {
@@ -1592,32 +1696,8 @@ export const charactersUiModule = {
             pendingAvatarUrl: '',
             extOverview,
             tab: 'basic',
-            draft: {
-              name: item.name,
-              fav: item.fav,
-              creator: thChar?.creator ?? item.creator,
-              version: thChar?.version ?? item.version,
-              worldbook: wbBindings.primary || thChar?.worldbook || item.worldbook || '',
-              origWorldbook: wbBindings.primary || thChar?.worldbook || item.worldbook || '',
-              additionalWorldbooks: wbBindings.additional.slice(),
-              origAdditionalWorldbooks: wbBindings.additional.slice(),
-              chatWorldbook,
-              origChatWorldbook: chatWorldbook,
-              tags: item.tags.slice(),
-              creatorNotes: thChar?.creator_notes ?? item.creatorNotes,
-              description: thChar?.description ?? item.desc,
-              personality: item.personality,
-              scenario: item.scenario,
-              mesExample: item.mesExample,
-              systemPrompt: String(v2.system_prompt || ''),
-              postHistoryInstructions: String(v2.post_history_instructions || ''),
-              depthPrompt: {
-                depth: Number(dp.depth ?? 4),
-                role: String(dp.role || 'system'),
-                prompt: String(dp.prompt || ''),
-              },
-              firstMessages,
-            },
+            draft: initialDraft,
+            origSnapshot: JSON.stringify(initialDraft),
           };
           uiCtx.renderPreviewModal();
         }, '读取中...');
@@ -2102,18 +2182,17 @@ export const charactersUiModule = {
     }
     if (target.id === 'td-char-chat-search' && state.previewCtx?.type === 'charChats') {
       state.previewCtx.query = target.value;
-      uiCtx.renderPreviewModal();
+      if (charChatSearchTimer) clearTimeout(charChatSearchTimer);
+      charChatSearchTimer = setTimeout(() => {
+        charChatSearchTimer = null;
+        uiCtx.renderPreviewModal();
+      }, 120);
       return true;
     }
     if ((target.id === 'td-cfm-br-find' || target.id === 'td-cfm-br-replace') && state.selectPopup?.type === 'charFmBatchReplace') {
       if (target.id === 'td-cfm-br-find') state.selectPopup.findText = target.value;
       else state.selectPopup.replaceText = target.value;
-      uiCtx.renderSelectPopup();
-      const inp = uiCtx.getSelectLayer()?.querySelector(`#${target.id}`);
-      if (inp) {
-        inp.focus();
-        try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (err) {}
-      }
+      if (!e.isComposing) scheduleFmBrRender(target.id);
       return true;
     }
     if ((target.getAttribute('data-role') === 'char-fm-fs-ta' || target.id?.startsWith('td-cd-fm-')) && state.previewCtx?.type === 'charDetail') {
@@ -2139,6 +2218,19 @@ export const charactersUiModule = {
     if (target.id === 'td-char-sort' && state.modal?.type === 'characterManager') {
       state.modal.sortMode = target.value || 'default';
       uiCtx.renderModal();
+      return true;
+    }
+    if ((target.id === 'td-wbb-primary' || target.id === 'td-wbb-chat') && state.selectPopup?.type === 'charWbBind') {
+      const sp = state.selectPopup;
+      if (target.id === 'td-wbb-primary') {
+        sp.primary = target.value || '';
+        if (sp.primary && Array.isArray(sp.additional)) {
+          sp.additional = sp.additional.filter((b) => b !== sp.primary);
+        }
+        uiCtx.renderSelectPopup();
+      } else {
+        sp.chatWb = target.value || '';
+      }
       return true;
     }
     if ((target.id === 'td-cd-worldbook' || target.id === 'td-cd-chat-wb') && state.previewCtx?.type === 'charDetail') {

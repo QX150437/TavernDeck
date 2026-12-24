@@ -2,134 +2,20 @@ import { callTH, hasTH, getST, logWarn, formatKeysInput } from './utils.js';
 import { recordOpStep } from './dev-tools.js';
 import { CUSTOM_API_PREFIX, fetchCustomApiModels, sendCustomApiRequest } from './api-manager.js';
 
-const SOURCE_SELECT_IDS = {
-  openai: 'model_openai_select',
-  claude: 'model_claude_select',
-  google: 'model_makersuite_select',
-  makersuite: 'model_makersuite_select',
-  vertexai: 'model_vertexai_select',
-  deepseek: 'model_deepseek_select',
-  openrouter: 'model_openrouter_select',
-  mistralai: 'model_mistralai_select',
-  groq: 'model_groq_select',
-  cohere: 'model_cohere_select',
-  perplexity: 'model_perplexity_select',
-  xai: 'model_xai_select',
-  aimlapi: 'model_aimlapi_select',
-  custom: 'model_custom_select',
-};
-
-export function normalizeApiTargetValue(raw) {
-  const s = String(raw || '').trim();
-  if (!s || s.toLowerCase() === 'none' || s === 'proxy:None' || s === 'proxy:none') return '';
-  if (s.startsWith(CUSTOM_API_PREFIX) || s.startsWith('profile:') || s.startsWith('proxy:')) return s;
-  return `proxy:${s}`;
-}
-
-export function getAvailableApiTargets() {
-  const st = getST();
-  const profiles = [];
-  const seenProfileIds = new Set();
-
-  const rawProfiles = st?.extensionSettings?.connectionManager?.profiles;
-  if (Array.isArray(rawProfiles)) {
-    rawProfiles.forEach((p) => {
-      if (!p || !p.id) return;
-      const id = String(p.id);
-      seenProfileIds.add(id);
-      profiles.push({
-        value: `profile:${id}`,
-        id,
-        name: String(p.name || id),
-        api: String(p.api || ''),
-        model: String(p.model || ''),
-        proxy: String(p.proxy || ''),
-        apiUrl: String(p['api-url'] || p.apiUrl || ''),
-        mode: String(p.mode || 'cc'),
-      });
-    });
-  }
-
-  const cpSel = typeof document !== 'undefined' ? document.getElementById('connection_profiles') : null;
-  if (cpSel) {
-    Array.from(cpSel.options || []).forEach((opt) => {
-      const id = String(opt.value || '').trim();
-      if (!id || id.toLowerCase() === 'none' || id === '<None>' || seenProfileIds.has(id)) return;
-      seenProfileIds.add(id);
-      profiles.push({
-        value: `profile:${id}`,
-        id,
-        name: String(opt.textContent || id).trim(),
-        api: '',
-        model: '',
-        proxy: '',
-        apiUrl: '',
-        mode: 'cc',
-      });
-    });
-  }
-
-  const proxies = [];
-  const seenProxies = new Set();
-  const stProxies = Array.isArray(st?.chatCompletionSettings?.proxies) ? st.chatCompletionSettings.proxies : [];
-  const proxyObjMap = new Map(stProxies.filter((x) => x?.name).map((x) => [x.name, x]));
-  const addProxy = (name) => {
-    const n = String(name || '').trim();
-    if (!n || n.toLowerCase() === 'none' || seenProxies.has(n)) return;
-    seenProxies.add(n);
-    const obj = proxyObjMap.get(n);
-    proxies.push({
-      value: `proxy:${n}`,
-      name: n,
-      url: String(obj?.url || ''),
-      password: String(obj?.password || ''),
-    });
-  };
-
-  if (hasTH('getProxyPresetNames')) {
-    try { (callTH('getProxyPresetNames') || []).forEach(addProxy); } catch (e) {}
-  }
-  stProxies.forEach((x) => addProxy(x?.name));
-  if (typeof document !== 'undefined') {
-    const proxySel = document.getElementById('proxies_preset') || document.getElementById('openai_proxy_preset');
-    if (proxySel) Array.from(proxySel.options || []).forEach((opt) => addProxy(opt.value || opt.textContent));
-  }
-
-  return { profiles, proxies };
-}
-
-function collectDomModels(source) {
-  if (typeof document === 'undefined') return [];
-  const out = [];
-  const pushFromSelect = (el) => {
-    if (!el) return;
-    Array.from(el.options || []).forEach((opt) => {
-      const v = String(opt.value || '').trim();
-      if (v && !out.includes(v)) out.push(v);
-    });
-  };
-  const src = String(source || '').toLowerCase();
-  if (src && SOURCE_SELECT_IDS[src]) {
-    pushFromSelect(document.getElementById(SOURCE_SELECT_IDS[src]));
-  }
-  if (src) pushFromSelect(document.getElementById(`model_${src}_select`));
-  if (out.length === 0) {
-    document.querySelectorAll('#openai_settings select[id^="model_"], #chat_completion_settings select[id^="model_"]').forEach((el) => {
-      if (el.offsetParent !== null) pushFromSelect(el);
-    });
-  }
-  return out;
-}
-
 export async function fetchModelsForApiTarget(apiValue) {
-  const st = getST();
-  const normalized = normalizeApiTargetValue(apiValue);
-  recordOpStep('拉取 AI 模型列表', normalized || '跟随当前连接');
-  if (normalized.startsWith(CUSTOM_API_PREFIX)) {
-    const models = await fetchCustomApiModels(normalized.slice(CUSTOM_API_PREFIX.length));
+  const raw = String(apiValue || '').trim();
+  recordOpStep('拉取 AI 模型列表', raw.startsWith(CUSTOM_API_PREFIX) ? raw : '跟随当前连接');
+  if (raw.startsWith(CUSTOM_API_PREFIX)) {
+    const models = await fetchCustomApiModels(raw.slice(CUSTOM_API_PREFIX.length));
     return { models, fetchedRemote: true };
   }
-  const { profiles, proxies } = getAvailableApiTargets();
+  const st = getST();
+  const cc = st?.chatCompletionSettings;
+  const src = String(cc?.chat_completion_source || '').toLowerCase();
+  const stProxies = Array.isArray(cc?.proxies) ? cc.proxies : [];
+  const activePx = !cc?.reverse_proxy && cc?.proxy_preset && cc.proxy_preset.toLowerCase() !== 'none'
+    ? stProxies.find((p) => p?.name === cc.proxy_preset)
+    : null;
   const models = [];
   const addModels = (list) => {
     (list || []).forEach((m) => {
@@ -137,86 +23,29 @@ export async function fetchModelsForApiTarget(apiValue) {
       if (v && !models.includes(v)) models.push(v);
     });
   };
+  try {
+    const curM = st?.getChatCompletionModel?.();
+    if (curM) addModels([curM]);
+  } catch (e) {}
 
   let fetchedRemote = false;
   let lastErr = null;
+  const remoteTarget = cc?.reverse_proxy
+    ? { apiurl: cc.reverse_proxy, key: String(cc.proxy_password || '').trim() }
+    : (activePx?.url
+      ? { apiurl: activePx.url, key: String(activePx.password || '').trim() }
+      : (src === 'custom' && cc?.custom_url
+        ? { apiurl: cc.custom_url, key: '' }
+        : null));
 
-  if (normalized.startsWith('proxy:')) {
-    const name = normalized.slice(6);
-    const px = proxies.find((p) => p.name === name);
-    if (px?.url && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', { apiurl: px.url, key: px.password || '' }));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    }
-  } else if (normalized.startsWith('profile:')) {
-    const pid = normalized.slice(8);
-    const prof = profiles.find((p) => p.id === pid);
-    if (prof) {
-      if (prof.model) addModels([prof.model]);
-      const px = prof.proxy && prof.proxy.toLowerCase() !== 'none'
-        ? proxies.find((p) => p.name === prof.proxy)
-        : null;
-      if (px?.url && hasTH('getModelList')) {
-        try {
-          addModels(await callTH('getModelList', { apiurl: px.url, key: px.password || '' }));
-          fetchedRemote = true;
-        } catch (e) { lastErr = e; }
-      } else if (prof.apiUrl && hasTH('getModelList')) {
-        try {
-          addModels(await callTH('getModelList', { apiurl: prof.apiUrl, key: '' }));
-          fetchedRemote = true;
-        } catch (e) { lastErr = e; }
-      }
-      addModels(collectDomModels(prof.api));
-    }
-  } else {
-    const cc = st?.chatCompletionSettings;
-    const src = cc?.chat_completion_source || '';
-    const activePx = !cc?.reverse_proxy && cc?.proxy_preset && cc.proxy_preset.toLowerCase() !== 'none'
-      ? proxies.find((p) => p.name === cc.proxy_preset)
-      : null;
+  if (remoteTarget?.apiurl && hasTH('getModelList') && (remoteTarget.key || models.length === 0)) {
     try {
-      const curM = st?.getChatCompletionModel?.();
-      if (curM) addModels([curM]);
-    } catch (e) {}
-    addModels(collectDomModels(src));
-
-    const remoteTarget = cc?.reverse_proxy
-      ? { apiurl: cc.reverse_proxy, key: String(cc.proxy_password || '').trim() }
-      : (activePx?.url
-        ? { apiurl: activePx.url, key: String(activePx.password || '').trim() }
-        : (src === 'custom' && cc?.custom_url
-          ? { apiurl: cc.custom_url, key: '' }
-          : null));
-
-    if (remoteTarget?.apiurl && remoteTarget.key && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', remoteTarget));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    } else if (remoteTarget?.apiurl && models.length === 0 && hasTH('getModelList')) {
-      try {
-        addModels(await callTH('getModelList', remoteTarget));
-        fetchedRemote = true;
-      } catch (e) { lastErr = e; }
-    }
+      addModels(await callTH('getModelList', remoteTarget));
+      fetchedRemote = true;
+    } catch (e) { lastErr = e; }
   }
-
   if (models.length === 0 && lastErr) throw lastErr;
   return { models, fetchedRemote };
-}
-
-export function buildCurrentApiOverride(cfg) {
-  const apiVal = normalizeApiTargetValue(cfg?.proxyPreset);
-  const model = String(cfg?.model || '').trim();
-  const proxy_preset = apiVal.startsWith('proxy:') ? apiVal.slice(6) : '';
-  if (!proxy_preset && !model) return undefined;
-  const out = {};
-  if (proxy_preset) out.proxy_preset = proxy_preset;
-  if (model) out.model = model;
-  return out;
 }
 
 function createAiAbortError() {
@@ -261,7 +90,7 @@ function raceWithAbortSignal(promise, signal, onAbort) {
 
 async function runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal }) {
   if (signal?.aborted) throw createAiAbortError();
-  const apiVal = normalizeApiTargetValue(apiCfg?.proxyPreset);
+  const apiVal = String(apiCfg?.proxyPreset || '').trim();
   const overrideModel = String(apiCfg?.model || '').trim();
 
   if (apiVal.startsWith(CUSTOM_API_PREFIX)) {
@@ -284,35 +113,6 @@ async function runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, api
     );
   }
 
-  if (apiVal.startsWith('profile:')) {
-    const profileId = apiVal.slice(8);
-    const st = getST();
-    const svc = st?.ConnectionManagerRequestService;
-    if (!svc || typeof svc.sendRequest !== 'function') {
-      throw new Error('当前酒馆版本不支持 ConnectionManagerRequestService，无法直接调用连接配置');
-    }
-    const rawProfiles = st?.extensionSettings?.connectionManager?.profiles;
-    const targetProfile = Array.isArray(rawProfiles) ? rawProfiles.find((p) => p && String(p.id) === profileId) : null;
-    const messages = [
-      ...(jbPrompts || []),
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ];
-    const maxTokens = Number(st?.chatCompletionSettings?.openai_max_tokens) || 8192;
-    const prevModel = targetProfile ? targetProfile.model : undefined;
-    if (targetProfile && overrideModel) targetProfile.model = overrideModel;
-    try {
-      const reqOpts = { stream: false, extractData: true, ...(signal ? { signal } : {}) };
-      const res = await raceWithAbortSignal(
-        svc.sendRequest(profileId, messages, maxTokens, reqOpts),
-        signal,
-      );
-      return typeof res === 'string' ? res : (res?.content || res?.result || '');
-    } finally {
-      if (targetProfile && overrideModel) targetProfile.model = prevModel;
-    }
-  }
-
   if (!hasTH('generateRaw')) {
     throw new Error('当前酒馆助手版本不支持 generateRaw 接口');
   }
@@ -322,7 +122,7 @@ async function runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, api
     should_silence: true,
     max_chat_history: 0,
     ...(generationId ? { generation_id: generationId } : {}),
-    custom_api: buildCurrentApiOverride(apiCfg),
+    custom_api: overrideModel ? { model: overrideModel } : undefined,
     ordered_prompts: [
       ...(jbPrompts || []),
       { role: 'system', content: systemPrompt },
@@ -676,10 +476,6 @@ export function extractAiEditResponse(rawText) {
   };
 }
 
-export function extractJsonFromAiReply(rawText) {
-  return extractAiEditResponse(rawText).entries;
-}
-
 export async function runAiPresetEdit({ selectedItems = [], referenceItems = [], externalRefText = '', instruction, apiCfg, generationId, signal }) {
   const hasTargets = Array.isArray(selectedItems) && selectedItems.length > 0;
   const hasRefs = Array.isArray(referenceItems) && referenceItems.length > 0;
@@ -691,30 +487,15 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
     throw new Error('请输入对条目的修改或生成指令');
   }
 
-  const inputPayload = (selectedItems || []).map((it) => {
-    if (it.itemType === 'regex' && it.regex) {
-      return {
-        itemType: 'regex',
-        uidKey: it.uidKey,
-        index: it.index + 1,
-        id: it.regex.id,
-        script_name: it.regex.script_name || it.regex.id,
-        enabled: !!it.regex.enabled,
-        find_regex: typeof it.regex.find_regex === 'string' ? it.regex.find_regex : '',
-        replace_string: typeof it.regex.replace_string === 'string' ? it.regex.replace_string : '',
-      };
-    }
-    return {
-      itemType: 'prompt',
-      uidKey: it.uidKey,
-      index: it.index + 1,
-      id: it.prompt.id,
-      name: it.prompt.name || it.prompt.id,
-      role: it.prompt.role || 'system',
-      enabled: !!it.prompt.enabled,
-      content: typeof it.prompt.content === 'string' ? it.prompt.content : '',
-    };
-  });
+  const inputPayload = (selectedItems || []).map((it) => ({
+    uidKey: it.uidKey,
+    index: it.index + 1,
+    id: it.prompt.id,
+    name: it.prompt.name || it.prompt.id,
+    role: it.prompt.role || 'system',
+    enabled: !!it.prompt.enabled,
+    content: typeof it.prompt.content === 'string' ? it.prompt.content : '',
+  }));
 
   const refPayload = (referenceItems || []).map((it) => {
     if (it.kind === 'persona' || it.persona) {
@@ -765,14 +546,13 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
   });
 
   const systemPrompt = [
-    '你是一个专业的 SillyTavern (酒馆) 预设提示词与正则工程助手。',
-    '用户会提供修改/编写指令、待编辑条目（可能包含预设提示词条目 itemType:"prompt" 与预设正则条目 itemType:"regex"，可选）以及供上下文参考的条目（可选）。',
-    '你可以修改待编辑条目（action: "update"），也可以根据用户指令新增提示词条目或新增预设正则条目（action: "add"）。',
+    '你是一个专业的 SillyTavern (酒馆) 预设提示词工程助手。',
+    '用户会提供修改/编写指令、待编辑预设提示词条目（可选）以及供上下文参考的条目（可选）。',
+    '你可以修改待编辑条目（action: "update"），也可以根据用户指令新增提示词条目（action: "add"）。',
     '输出要求（必须严格遵守）：',
     '1. 必须输出一个合法的 JSON 对象（推荐置于 ```json ... ``` 代码块中），根结构严格为：{"summary": "整体说明与配置指导（可选）", "entries": [条目对象1, 条目对象2, ...]}。即使只有 1 个条目也必须放入 "entries" 数组中，切勿省略 "entries" 键。',
-    '2. 提示词条目对象格式：{"action": "update"|"add", "itemType": "prompt", "uidKey": "修改时填原样uidKey；新增时留空", "listName": "prompts"|"prompts_unused", "name": "条目名", "role": "system|user|assistant", "enabled": true, "content": "完整正文", "note": "说明"}',
-    '3. 预设正则条目对象格式：{"action": "update"|"add", "itemType": "regex", "uidKey": "修改时填原样uidKey；新增时留空", "script_name": "正则名称", "enabled": true, "find_regex": "查找正则表达式", "replace_string": "替换文本", "note": "说明"}',
-    '4. 保持 JSON 语法绝对合法：字符串内的换行必须转义为 \\n、双引号转义为 \\"，不得出现尾部多余逗号；修改原条目时必须完整保留 uidKey 与 itemType，不要把只读参考条目当作原条目输出为 update。',
+    '2. 提示词条目对象格式：{"action": "update"|"add", "uidKey": "修改时填原样uidKey；新增时留空", "listName": "prompts"|"prompts_unused", "name": "条目名", "role": "system|user|assistant", "enabled": true, "content": "完整正文", "note": "说明"}',
+    '3. 保持 JSON 语法绝对合法：字符串内的换行必须转义为 \\n、双引号转义为 \\"，不得出现尾部多余逗号；修改原条目时必须完整保留 uidKey，不要把只读参考条目当作原条目输出为 update。',
   ].join('\n');
 
   const blocks = [`【指令需求】\n${cleanInstruction}`];
@@ -800,89 +580,24 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
     }
 
     const byUidKey = new Map((selectedItems || []).map((it) => [it.uidKey, it]));
-    const getItemId = (x) => (x.itemType === 'regex' ? x.regex?.id : x.prompt?.id);
-    const getItemName = (x) => (x.itemType === 'regex' ? (x.regex?.script_name || x.regex?.id) : (x.prompt?.name || x.prompt?.id));
     const results = [];
     list.forEach((out) => {
       if (!out || typeof out !== 'object') return;
       const explicitAdd = out.action === 'add' || out.isNew === true;
-      const outName = (typeof out.script_name === 'string' ? out.script_name : (typeof out.name === 'string' ? out.name : '')).trim();
+      const outName = (typeof out.name === 'string' ? out.name : '').trim();
       const idxCands = (!explicitAdd && out.index !== undefined && !Number.isNaN(Number(out.index)))
-        ? (selectedItems || []).filter((x) => (x.index + 1) === Number(out.index) && (!out.itemType || x.itemType === out.itemType))
+        ? (selectedItems || []).filter((x) => (x.index + 1) === Number(out.index))
         : [];
       const nameCands = (!explicitAdd && outName)
-        ? (selectedItems || []).filter((x) => getItemName(x) === outName && (!out.itemType || x.itemType === out.itemType))
+        ? (selectedItems || []).filter((x) => (x.prompt?.name || x.prompt?.id) === outName)
         : [];
       const match = !explicitAdd
         ? (byUidKey.get(out.uidKey)
-          || (selectedItems || []).find((x) => out.id && getItemId(x) === out.id && (x.index + 1) === Number(out.index))
-          || (selectedItems || []).find((x) => out.id && getItemId(x) === out.id)
+          || (selectedItems || []).find((x) => out.id && x.prompt?.id === out.id && (x.index + 1) === Number(out.index))
+          || (selectedItems || []).find((x) => out.id && x.prompt?.id === out.id)
           || (idxCands.length === 1 ? idxCands[0] : null)
           || (nameCands.length === 1 ? nameCands[0] : null))
         : null;
-
-    const isRegex = match
-      ? match.itemType === 'regex'
-      : (out.itemType === 'regex'
-        || typeof out.find_regex === 'string'
-        || typeof out.findRegex === 'string'
-        || typeof out.replace_string === 'string'
-        || typeof out.replaceString === 'string');
-
-    if (isRegex) {
-      const rawName = typeof out.script_name === 'string' ? out.script_name : (typeof out.name === 'string' ? out.name : '');
-      const rawFind = out.find_regex ?? out.findRegex;
-      const rawRep = out.replace_string ?? out.replaceString;
-      if (!match) {
-        results.push({
-          itemType: 'regex',
-          uidKey: `ai_new::${results.length}`,
-          isAiNew: true,
-          writeMode: 'add',
-          targetList: 'regex',
-          listName: 'regex',
-          index: -1,
-          oldRegex: null,
-          newName: rawName.trim() || `AI 新增正则 #${results.length + 1}`,
-          newEnabled: typeof out.enabled === 'boolean' ? out.enabled : true,
-          newFindRegex: typeof rawFind === 'string' ? rawFind : '',
-          newReplaceString: typeof rawRep === 'string' ? rawRep : '',
-          newSource: { user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false },
-          newDestination: { display: true, prompt: false },
-          newRunOnEdit: true,
-          newMinDepth: null,
-          newMaxDepth: null,
-          newTrimStrings: [],
-          note: typeof out.note === 'string' ? out.note : '',
-          accepted: true,
-        });
-      } else {
-        const mr = match.regex;
-        results.push({
-          itemType: 'regex',
-          uidKey: match.uidKey,
-          isAiNew: false,
-          writeMode: 'overwrite',
-          targetList: 'regex',
-          listName: 'regex',
-          index: match.index,
-          oldRegex: JSON.parse(JSON.stringify(mr)),
-          newName: rawName.trim() || (mr.script_name || mr.id),
-          newEnabled: typeof out.enabled === 'boolean' ? out.enabled : !!mr.enabled,
-          newFindRegex: typeof rawFind === 'string' ? rawFind : (mr.find_regex || ''),
-          newReplaceString: typeof rawRep === 'string' ? rawRep : (mr.replace_string || ''),
-          newSource: Object.assign({ user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false }, mr.source || {}),
-          newDestination: Object.assign({ display: true, prompt: false }, mr.destination || {}),
-          newRunOnEdit: mr.run_on_edit !== undefined ? !!mr.run_on_edit : true,
-          newMinDepth: mr.min_depth ?? null,
-          newMaxDepth: mr.max_depth ?? null,
-          newTrimStrings: Array.isArray(mr.trim_strings) ? mr.trim_strings.slice() : [],
-          note: typeof out.note === 'string' ? out.note : '',
-          accepted: true,
-        });
-      }
-      return;
-    }
 
     if (!match) {
       results.push({
@@ -1476,10 +1191,11 @@ export async function runAiRegexEdit({
 }
 
 export async function runAiGenerateAliases({ items = [], apiCfg, generationId, signal }) {
-  const cleanItems = (Array.isArray(items) ? items : [])
-    .filter((it) => it && it.key && it.name)
-    .map((it, idx) => ({ idx, name: String(it.name).trim() }));
-  if (cleanItems.length === 0) throw new Error('当前方案没有可生成别名的条目');
+  const validItems = (Array.isArray(items) ? items : [])
+    .filter((it) => it && it.key && String(it.name || '').trim())
+    .map((it, idx) => ({ idx, key: it.key, name: String(it.name).trim() }));
+  if (validItems.length === 0) throw new Error('当前方案没有可生成别名的条目');
+  const cleanItems = validItems.map(({ idx, name }) => ({ idx, name }));
 
   const systemPrompt = [
     '你是一个界面文案精简助手。请将下列酒馆条目名称精简为适合窄浮窗展示的中文短别名。',
@@ -1501,34 +1217,39 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
     signal,
   });
 
-  const stripped = String(replyText || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim();
-  let parsed = tryParseFlexibleJson(stripped);
-  if (!parsed) {
-    const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fence) parsed = tryParseFlexibleJson(fence[1]);
-  }
-  if (!parsed) {
-    const spans = scanBalancedJsonSpans(stripped);
-    for (let i = 0; i < spans.length; i++) {
-      const cand = tryParseFlexibleJson(spans[i].text);
-      if (cand && (Array.isArray(cand) || Array.isArray(cand.aliases))) {
-        parsed = cand;
-        break;
+  try {
+    const stripped = String(replyText || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim();
+    let parsed = tryParseFlexibleJson(stripped);
+    if (!parsed) {
+      const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      if (fence) parsed = tryParseFlexibleJson(fence[1]);
+    }
+    if (!parsed) {
+      const spans = scanBalancedJsonSpans(stripped);
+      for (let i = 0; i < spans.length; i++) {
+        const cand = tryParseFlexibleJson(spans[i].text);
+        if (cand && (Array.isArray(cand) || Array.isArray(cand.aliases))) {
+          parsed = cand;
+          break;
+        }
       }
     }
-  }
-  const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.aliases) ? parsed.aliases : (Array.isArray(parsed?.entries) ? parsed.entries : null));
-  if (!arr || arr.length === 0) throw new Error('AI 未返回有效的别名 JSON');
+    const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.aliases) ? parsed.aliases : (Array.isArray(parsed?.entries) ? parsed.entries : null));
+    if (!arr || arr.length === 0) throw new Error('AI 未返回有效的别名 JSON');
 
-  const aliasMap = {};
-  arr.forEach((entry) => {
-    if (!entry || typeof entry !== 'object') return;
-    const idx = Number(entry.idx);
-    const alias = String(entry.alias || '').trim().slice(0, 18);
-    if (!Number.isNaN(idx) && items[idx]?.key && alias) {
-      aliasMap[items[idx].key] = alias;
-    }
-  });
-  if (Object.keys(aliasMap).length === 0) throw new Error('未能解析出任何有效短别名');
-  return aliasMap;
+    const aliasMap = {};
+    arr.forEach((entry) => {
+      if (!entry || typeof entry !== 'object') return;
+      const idx = Number(entry.idx);
+      const alias = String(entry.alias || '').trim().slice(0, 18);
+      if (!Number.isNaN(idx) && validItems[idx]?.key && alias) {
+        aliasMap[validItems[idx].key] = alias;
+      }
+    });
+    if (Object.keys(aliasMap).length === 0) throw new Error('未能解析出任何有效短别名');
+    return aliasMap;
+  } catch (err) {
+    if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    throw err;
+  }
 }

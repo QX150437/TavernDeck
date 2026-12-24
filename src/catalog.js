@@ -7,6 +7,11 @@ import { state, saveStore, getActiveScheme, getSchemeSources, findGroupPath } fr
 
 let mutationQueue = Promise.resolve();
 let pendingMutationOps = 0;
+let pendingIncludeAllWorldbooks = false;
+let pendingRefreshPreset = false;
+let pendingRefreshWb = false;
+let pendingRefreshScript = false;
+let pendingRefreshRegex = false;
 
 function collectWorldbooksFromGroups(groups, set) {
   if (!Array.isArray(groups)) return;
@@ -223,7 +228,10 @@ function getNeededExtraBooksFromStore() {
 }
 
 export async function refreshWorldbookCatalog(includeAllBooks = false) {
-  if (state.loadingWorldbooks) return;
+  if (state.loadingWorldbooks) {
+    if (includeAllBooks) pendingIncludeAllWorldbooks = true;
+    return;
+  }
   state.loadingWorldbooks = true;
   try {
     const allBooks = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
@@ -314,6 +322,10 @@ export async function refreshWorldbookCatalog(includeAllBooks = false) {
     rebuildCatalogIndex();
   } finally {
     state.loadingWorldbooks = false;
+    if (pendingIncludeAllWorldbooks) {
+      pendingIncludeAllWorldbooks = false;
+      await refreshWorldbookCatalog(true);
+    }
   }
 }
 
@@ -404,6 +416,10 @@ export function applyItemMutations(mutations) {
 
   recordOpStep('提交条目开关队列', `变更 ${changedCount} 项`);
   pendingMutationOps++;
+  if (presetMut.size > 0) pendingRefreshPreset = true;
+  if (wbMut.size > 0) pendingRefreshWb = true;
+  if (scriptMut.size > 0) pendingRefreshScript = true;
+  if (regexMut.size > 0) pendingRefreshRegex = true;
 
   const task = mutationQueue.then(async () => {
     try {
@@ -457,11 +473,19 @@ export function applyItemMutations(mutations) {
 
       pendingMutationOps--;
       if (pendingMutationOps === 0) {
-        if (latestPreset && Array.isArray(latestPreset.prompts) && wbMut.size === 0 && scriptMut.size === 0 && regexMut.size === 0) {
+        const doPreset = pendingRefreshPreset;
+        const doWb = pendingRefreshWb;
+        const doScript = pendingRefreshScript;
+        const doRegex = pendingRefreshRegex;
+        pendingRefreshPreset = false;
+        pendingRefreshWb = false;
+        pendingRefreshScript = false;
+        pendingRefreshRegex = false;
+        if (latestPreset && Array.isArray(latestPreset.prompts) && !doWb && !doScript && !doRegex) {
           syncPresetCatalogFromPrompts(latestPreset.prompts);
         } else {
-          if (wbMut.size > 0) await refreshWorldbookCatalog(false);
-          if (presetMut.size > 0 || scriptMut.size > 0 || regexMut.size > 0) refreshSyncSources();
+          if (doWb) await refreshWorldbookCatalog(false);
+          if (doPreset || doScript || doRegex) refreshSyncSources();
         }
       }
       return true;

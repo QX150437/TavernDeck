@@ -1,17 +1,16 @@
 import {
-  APP_NAME, escapeHtml, notify, copyToClipboard, downloadTextFile,
+  APP_NAME, escapeHtml, formatTime, notify, copyToClipboard, downloadTextFile,
   downloadJsonFile, logWarn, logError,
 } from './utils.js';
 import {
-  state, saveStore, clearMergeDraft, clearAllMergeDrafts, ensureSchemesPool,
-  exportStoreData, importStoreData, deleteSnapshotPayload,
+  state, saveStore, ensureSchemesPool,
+  exportStoreData, importStoreData,
   getStorageDiagnostics, cleanOrphanSnapshotPayloads, repairMissingSnapshotPayloads,
   clearMvuStarredChat, clearAllMvuStarred, cleanAutoBackupSnapshots,
   clearAiEditDraftItem, clearAllAiEditDrafts,
   deleteAiInstructionTemplate, clearAiInstructionTemplates,
   deleteQuickTemplate, clearQuickTemplates,
   clearIgnoredPresetVarsItem, clearAllIgnoredPresetVars,
-  clearAllFavorites, clearAllNotes,
   isBackendStorageAvailable,
   migrateLocalSnapshotsToBackend,
   getLocalStorageEntriesDiagnostics, getLocalStorageItemPreview, deleteLocalStorageKey, cleanSafeLocalStorageKeys,
@@ -20,14 +19,12 @@ import {
   flushBackendLogQueue, getBackendLogDayDetail, deleteBackendLogDay, clearAllBackendLogDays,
   flushBackendHostLogQueue, getBackendHostLogDayDetail, deleteBackendHostLogDay, clearAllBackendHostLogDays,
 } from './store.js';
-import { formatTime } from './utils.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
 import {
   getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport,
   getHostLogs, clearHostLogs, formatHostLogsReport, formatSingleHostLogReport, setHostLogCaptureEnabled,
 } from './dev-tools.js';
-import { resetAllApiSecrets } from './api-manager.js';
-import { ICONS, uiCtx, formatByteSize, openConfirm, confirmBySetting, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, confirmBySetting, withBtnLoading } from './ui-common.js';
 
 const LOG_REMIND_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -105,7 +102,7 @@ export const toolsUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
     if (sp.type === 'storageItemManager') {
       const mgrType = sp.mgrType || '';
-      const d = getStorageDiagnostics(getDevLogs('ALL').length);
+      const d = getStorageDiagnostics();
       const gv = d.globalVar;
       const bk = d.backend;
       if (!(sp.selectedIds instanceof Set)) sp.selectedIds = new Set();
@@ -132,9 +129,6 @@ export const toolsUiModule = {
       } else if (mgrType === 'mvu') {
         title = 'MVU 加精记录管理';
         items = gv.mvuItems.map((it) => ({ id: it.chatKey, title: it.chatKey, sub: `${it.count} 项 · ${formatByteSize(it.bytes)}` }));
-      } else if (mgrType === 'backendSnaps') {
-        title = '后端快照文件管理';
-        items = bk.items.map((it) => ({ id: it.id, title: it.name, sub: `${it.kind === 'worldbook' ? '世界书' : '预设'} · ${it.fileName}${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}` }));
       } else if (mgrType === 'backendLogs' || mgrType === 'backendHostLogs') {
         const isHost = mgrType === 'backendHostLogs';
         title = isHost ? '酒馆/扩展日志存档管理' : '总控台日志存档管理';
@@ -145,26 +139,6 @@ export const toolsUiModule = {
           sub: `错误 ${it.errCount} · 警告 ${it.warnCount} · 共 ${it.count} 条${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}`,
           logKind: isHost ? 'host' : 'td',
         }));
-      } else if (mgrType === 'favorites') {
-        title = '收藏夹后端文件管理';
-        allowMulti = false;
-        clearAllLabel = '清空收藏夹';
-        items = bk.favoritesMeta ? [{ id: '__all__', title: bk.favoritesMeta.fileName, sub: `${bk.favoritesMeta.count} 条 · ${bk.favoritesMeta.folderCount} 文件夹 · ${formatByteSize(bk.favoritesMeta.bytes)}` }] : [];
-      } else if (mgrType === 'notes') {
-        title = '聊天笔记后端文件管理';
-        allowMulti = false;
-        clearAllLabel = '清空笔记';
-        items = bk.notesMeta ? [{ id: '__all__', title: bk.notesMeta.fileName, sub: `${bk.notesMeta.count} 条 · ${bk.notesMeta.folderCount} 文件夹 · ${formatByteSize(bk.notesMeta.bytes)}` }] : [];
-      } else if (mgrType === 'apiSecrets') {
-        title = '插件 API 密钥文件管理';
-        allowMulti = false;
-        clearAllLabel = '清空密钥与主密码';
-        items = bk.apiSecretsMeta ? [{ id: '__all__', title: bk.apiSecretsMeta.fileName, sub: `${bk.apiSecretsMeta.encrypted ? '已加密' : '未加密'} · ${formatByteSize(bk.apiSecretsMeta.bytes)}` }] : [];
-      } else if (mgrType === 'orbImage') {
-        title = '自定义悬浮球图标管理';
-        allowMulti = false;
-        clearAllLabel = '清除图标恢复默认';
-        items = gv.hasOrbImage ? [{ id: '__all__', title: '自定义悬浮球图标', sub: `当前占用 ${formatByteSize(gv.orbImageBytes)}` }] : [];
       }
 
       const rowsHtml = items.length === 0
@@ -239,112 +213,15 @@ export const toolsUiModule = {
 
   renderModal(m, modalLayerEl) {
     if (m.type === 'storageManager') {
-      const devLogCount = getDevLogs('ALL').length;
-      const d = getStorageDiagnostics(devLogCount);
+      const d = getStorageDiagnostics();
       const ls = d.localStorage;
       const bk = d.backend;
       const gv = d.globalVar;
-      const mem = d.memory;
       const qc = d.quickCounts;
       const originPct = Math.min(100, Math.round((ls.originTotalBytes / ls.quotaEstimateBytes) * 100));
       const tdLsPct = Math.min(100, Math.round((ls.tdTotalBytes / ls.quotaEstimateBytes) * 100));
-
-      const backendRowsHtml = bk.items.length === 0
-        ? "<div class='td-group-empty'>暂无酒馆后端快照文件</div>"
-        : bk.items.map((it) => `
-            <div class='td-storage-row'>
-              <div style='min-width:0;flex:1;'>
-                <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
-                  <span style='font-weight:700;font-size:12.5px;word-break:break-word;'>${escapeHtml(it.name)}</span>
-                  <span class='td-src-badge'>${it.kind === 'worldbook' ? '世界书' : '预设'}</span>
-                  ${it.auto ? "<span class='td-mode-tag single'>自动</span>" : ''}
-                  ${it.pinned ? "<span class='td-mode-tag ok'>置顶</span>" : ''}
-                </div>
-                <div style='font-size:11px;color:var(--td-text-muted);margin-top:2px;word-break:break-all;'>${escapeHtml(it.fileName)}${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}</div>
-              </div>
-              <div style='display:flex;gap:4px;flex-shrink:0;'>
-                <button type='button' class='td-btn sm danger' data-action='storage-del-snap' data-snap-id='${escapeHtml(it.id)}' data-orphan='0' title='删除后端文件与快照记录'>删除</button>
-              </div>
-            </div>`).join('');
-
-      const backendLogRowsHtml = bk.logItems.length === 0
-        ? "<div class='td-group-empty'>暂无警告/错误日志存档</div>"
-        : bk.logItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-head-row'>
-                  <span class='td-storage-title'>${escapeHtml(it.date)}</span>
-                  ${it.errCount > 0 ? `<span class='td-mode-tag del'>错误 ${it.errCount}</span>` : ''}
-                  ${it.warnCount > 0 ? `<span class='td-mode-tag single'>警告 ${it.warnCount}</span>` : ''}
-                  <span class='td-src-badge'>共 ${it.count} 条${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}</span>
-                </div>
-                <div class='td-storage-sub'>${escapeHtml(it.fileName)}</div>
-              </div>
-              <div class='td-storage-actions'>
-                <button type='button' class='td-btn sm primary' data-action='storage-view-log-day' data-kind='td' data-date='${escapeHtml(it.date)}'>查看</button>
-                <button type='button' class='td-btn sm danger' data-action='storage-del-log-day' data-kind='td' data-date='${escapeHtml(it.date)}'>删除</button>
-              </div>
-            </div>`).join('');
-
       const hostLogItems = Array.isArray(bk.hostLogItems) ? bk.hostLogItems : [];
       const logRemindHtml = getBackendLogCleanupReminderHtml('storage');
-
-      const mvuRowsHtml = gv.mvuItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无 MVU 加精记录</div>"
-        : gv.mvuItems.map((it) => `
-            <div class='td-storage-row'>
-              <span style='flex:1;min-width:0;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(it.chatKey)}'>${escapeHtml(it.chatKey)} (${it.count} 项 · ${formatByteSize(it.bytes)})</span>
-              <button type='button' class='td-btn sm danger' data-action='storage-clear-mvu-chat' data-chat-key='${escapeHtml(it.chatKey)}'>清除</button>
-            </div>`).join('');
-
-      const aiDraftRowsHtml = gv.aiDraftItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无 AI 编辑指令草稿</div>"
-        : gv.aiDraftItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-title'>${escapeHtml(it.label)}</div>
-                <div class='td-storage-sub'>指令 ${it.instructionLen} 字 · 待编辑 ${it.selectedCount} 项 · 参考 ${it.refCount} 项 · ${formatByteSize(it.bytes)}</div>
-              </div>
-              <button type='button' class='td-btn sm danger' data-action='storage-clear-ai-draft' data-draft-key='${escapeHtml(it.draftKey)}'>清除</button>
-            </div>`).join('');
-
-      const aiTplRowsHtml = gv.aiTplsItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无 AI 指令模板</div>"
-        : gv.aiTplsItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-title'>${escapeHtml(it.name)}</div>
-                <div class='td-storage-sub'>${escapeHtml(it.contentPreview || '（空内容）')} · ${formatByteSize(it.bytes)}</div>
-              </div>
-              <button type='button' class='td-btn sm danger' data-action='storage-del-ai-tpl' data-tpl-id='${escapeHtml(it.id)}'>删除</button>
-            </div>`).join('');
-
-      const quickTplRowsHtml = gv.quickTplsItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无快捷插入自定义模板</div>"
-        : gv.quickTplsItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-title'>${escapeHtml(it.name)}</div>
-                <div class='td-storage-sub'>${escapeHtml(it.contentPreview || '（空内容）')} · ${formatByteSize(it.bytes)}</div>
-              </div>
-              <button type='button' class='td-btn sm danger' data-action='storage-del-quick-tpl' data-tpl-id='${escapeHtml(it.id)}'>删除</button>
-            </div>`).join('');
-
-      const ignoredVarRowsHtml = gv.ignoredVarItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无变量检测忽略记录</div>"
-        : gv.ignoredVarItems.map((it) => `
-            <div class='td-storage-row'>
-              <span style='flex:1;min-width:0;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(it.presetKey)}'>${escapeHtml(it.presetKey)} (${it.varCount} 变量 / ${it.entryCount} 条目 · ${formatByteSize(it.bytes)})</span>
-              <button type='button' class='td-btn sm danger' data-action='storage-clear-ignored-var' data-preset-key='${escapeHtml(it.presetKey)}'>清除</button>
-            </div>`).join('');
-
-      const extraBookRowsHtml = mem.extraLoadedBooks.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无已临时加载的未绑定世界书</div>"
-        : mem.extraLoadedBooks.map((bookName) => `
-            <div class='td-storage-row'>
-              <span style='flex:1;min-width:0;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(bookName)}'>${escapeHtml(bookName)}</span>
-              <button type='button' class='td-btn sm danger' data-action='storage-del-extra-book' data-book-name='${escapeHtml(bookName)}'>移除</button>
-            </div>`).join('');
 
       modalLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
@@ -925,17 +802,6 @@ export const toolsUiModule = {
           sec1Open: false,
           sec2Open: false,
           sec3Open: false,
-          sec4Open: false,
-          backendOpen: false,
-          logsOpen: false,
-          hostLogsOpen: false,
-          payloadsOpen: false,
-          aiTplsOpen: false,
-          quickTplsOpen: false,
-          mvuOpen: false,
-          aiDraftsOpen: false,
-          ignoredVarsOpen: false,
-          extraBooksOpen: false,
         };
         uiCtx.renderModal();
         return Promise.all([flushBackendLogQueue(), flushBackendHostLogQueue()])
@@ -957,19 +823,21 @@ export const toolsUiModule = {
         sec1Open: false,
         sec2Open: true,
         sec3Open: false,
-        sec4Open: false,
-        backendOpen: false,
-        logsOpen: true,
-        hostLogsOpen: true,
       };
+      const ext = state.store?.extensions || {};
+      const hasTd = ext.backendLogDays && Object.keys(ext.backendLogDays).length > 0;
+      state.selectPopup = { type: 'storageItemManager', mgrType: hasTd ? 'backendLogs' : 'backendHostLogs', selectedIds: new Set() };
       uiCtx.renderModal();
+      uiCtx.renderSelectPopup();
       return true;
     }
     if (action === 'storage-log-remind-open' && state.modal?.type === 'storageManager') {
       state.modal.sec2Open = true;
-      state.modal.logsOpen = true;
-      state.modal.hostLogsOpen = true;
+      const ext = state.store?.extensions || {};
+      const hasTd = ext.backendLogDays && Object.keys(ext.backendLogDays).length > 0;
+      state.selectPopup = { type: 'storageItemManager', mgrType: hasTd ? 'backendLogs' : 'backendHostLogs', selectedIds: new Set() };
       uiCtx.renderModal();
+      uiCtx.renderSelectPopup();
       return true;
     }
     if (action === 'storage-refresh' && state.modal?.type === 'storageManager') {
@@ -982,17 +850,6 @@ export const toolsUiModule = {
       if (sec === 'sec1Open') state.modal.sec1Open = !state.modal.sec1Open;
       else if (sec === 'sec2Open') state.modal.sec2Open = !state.modal.sec2Open;
       else if (sec === 'sec3Open') state.modal.sec3Open = !state.modal.sec3Open;
-      else if (sec === 'sec4Open') state.modal.sec4Open = !state.modal.sec4Open;
-      else if (sec === 'backendOpen') state.modal.backendOpen = !state.modal.backendOpen;
-      else if (sec === 'logsOpen') state.modal.logsOpen = !state.modal.logsOpen;
-      else if (sec === 'hostLogsOpen') state.modal.hostLogsOpen = !state.modal.hostLogsOpen;
-      else if (sec === 'payloadsOpen') state.modal.payloadsOpen = !state.modal.payloadsOpen;
-      else if (sec === 'aiTplsOpen') state.modal.aiTplsOpen = !state.modal.aiTplsOpen;
-      else if (sec === 'quickTplsOpen') state.modal.quickTplsOpen = !state.modal.quickTplsOpen;
-      else if (sec === 'aiDraftsOpen') state.modal.aiDraftsOpen = !state.modal.aiDraftsOpen;
-      else if (sec === 'ignoredVarsOpen') state.modal.ignoredVarsOpen = !state.modal.ignoredVarsOpen;
-      else if (sec === 'mvuOpen') state.modal.mvuOpen = !state.modal.mvuOpen;
-      else if (sec === 'extraBooksOpen') state.modal.extraBooksOpen = !state.modal.extraBooksOpen;
       return true;
     }
     if (action === 'storage-view-log-day') {
@@ -1030,50 +887,6 @@ export const toolsUiModule = {
             if (state.modal?.type === 'storageManager') uiCtx.renderModal();
             notify('info', `已删除 ${date} 的日志存档`);
           }).catch((err) => { logError('删除后端日志文件失败', err); notify('error', err.message || String(err)); });
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-all-logs-backend') {
-      confirmBySetting('clearAndTrash', {
-        title: '清空全部后端日志确认',
-        message: '确定要永久删除总控台保存的所有按天分类警告/错误日志文件吗？此操作不可撤销。',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          clearAllBackendLogDays().then((cnt) => {
-            if (state.store?.extensions && !state.store.extensions.backendHostLogDays) {
-              delete state.store.extensions.backendLogRemindAckAt;
-              saveStore(state.store);
-            }
-            if (state.previewCtx?.type === 'backendLogDay' && (state.previewCtx.logKind || 'td') === 'td') {
-              state.previewCtx = null;
-              uiCtx.renderPreviewModal();
-            }
-            if (state.modal?.type === 'storageManager') uiCtx.renderModal();
-            notify('info', `已清空 ${cnt} 天的总控台后端日志存档`);
-          }).catch((err) => { logError('清空后端日志失败', err); notify('error', err.message || String(err)); });
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-all-host-logs-backend') {
-      confirmBySetting('clearAndTrash', {
-        title: '清空全部酒馆/扩展日志确认',
-        message: '确定要永久删除保存的所有酒馆/扩展警告/错误后端日志文件吗？此操作不可撤销。',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          clearAllBackendHostLogDays().then((cnt) => {
-            if (state.store?.extensions && !state.store.extensions.backendLogDays) {
-              delete state.store.extensions.backendLogRemindAckAt;
-              saveStore(state.store);
-            }
-            if (state.previewCtx?.type === 'backendLogDay' && state.previewCtx.logKind === 'host') {
-              state.previewCtx = null;
-              uiCtx.renderPreviewModal();
-            }
-            if (state.modal?.type === 'storageManager') uiCtx.renderModal();
-            notify('info', `已清空 ${cnt} 天的酒馆/扩展后端日志存档`);
-          }).catch((err) => { logError('清空酒馆/扩展后端日志失败', err); notify('error', err.message || String(err)); });
         },
       });
       return true;
@@ -1136,16 +949,7 @@ export const toolsUiModule = {
               else if (mgrType === 'aiDrafts') ids.forEach((id) => clearAiEditDraftItem(id));
               else if (mgrType === 'ignoredVars') ids.forEach((id) => clearIgnoredPresetVarsItem(id));
               else if (mgrType === 'mvu') ids.forEach((id) => clearMvuStarredChat(id));
-              else if (mgrType === 'backendSnaps') {
-                for (const sid of ids) {
-                  const snap = (state.store.snapshots || []).find((s) => s.id === sid);
-                  await deleteSnapshotPayload(snap || sid);
-                  state.store.snapshots = (state.store.snapshots || []).filter((s) => s.id !== sid);
-                  if (state.lastUndoSnapshotId === sid) state.lastUndoSnapshotId = null;
-                }
-                saveStore(state.store);
-                uiCtx.renderMain();
-              } else if (mgrType === 'backendLogs') {
+              else if (mgrType === 'backendLogs') {
                 for (const dt of ids) await deleteBackendLogDay(dt);
               } else if (mgrType === 'backendHostLogs') {
                 for (const dt of ids) await deleteBackendHostLogDay(dt);
@@ -1172,18 +976,7 @@ export const toolsUiModule = {
               else if (mgrType === 'aiDrafts') clearAllAiEditDrafts();
               else if (mgrType === 'ignoredVars') clearAllIgnoredPresetVars();
               else if (mgrType === 'mvu') clearAllMvuStarred();
-              else if (mgrType === 'orbImage') {
-                state.store.settings.orbImage = '';
-                saveStore(state.store);
-                uiCtx.renderOrb();
-              } else if (mgrType === 'backendSnaps') {
-                const snaps = (state.store.snapshots || []).filter((s) => s && s.payloadFile);
-                for (const s of snaps) await deleteSnapshotPayload(s);
-                const delIds = new Set(snaps.map((s) => s.id));
-                state.store.snapshots = (state.store.snapshots || []).filter((s) => !delIds.has(s.id));
-                saveStore(state.store);
-                uiCtx.renderMain();
-              } else if (mgrType === 'backendLogs') {
+              else if (mgrType === 'backendLogs') {
                 await clearAllBackendLogDays();
                 if (state.store?.extensions && !state.store.extensions.backendHostLogDays) {
                   delete state.store.extensions.backendLogRemindAckAt;
@@ -1195,9 +988,7 @@ export const toolsUiModule = {
                   delete state.store.extensions.backendLogRemindAckAt;
                   saveStore(state.store);
                 }
-              } else if (mgrType === 'favorites') await clearAllFavorites();
-              else if (mgrType === 'notes') await clearAllNotes();
-              else if (mgrType === 'apiSecrets') await resetAllApiSecrets();
+              }
 
               state.selectPopup = null;
               uiCtx.renderSelectPopup();
@@ -1271,50 +1062,6 @@ export const toolsUiModule = {
       }).catch((err) => { logError('导出备份失败', err); notify('error', err.message || String(err)); }), '打包中...');
       return true;
     }
-    if (action === 'storage-clear-orb-img') {
-      confirmBySetting('discardDraft', {
-        title: '清除悬浮球图标确认',
-        message: '确定要清除已上传的自定义悬浮球图标并恢复默认图标吗？',
-        confirmText: '确认清除',
-        onConfirm: () => {
-          state.store.settings.orbImage = '';
-          saveStore(state.store);
-          uiCtx.renderOrb();
-          uiCtx.renderModal();
-          notify('info', '已清除自定义悬浮球图标');
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-mvu-chat') {
-      const chatKey = actionEl.getAttribute('data-chat-key');
-      if (!chatKey) return true;
-      confirmBySetting('clearAndTrash', {
-        title: '清除 MVU 加精记录确认',
-        message: `确定要清除聊天「${chatKey}」的 MVU 加精记录吗？`,
-        confirmText: '确认清除',
-        onConfirm: () => {
-          if (clearMvuStarredChat(chatKey)) {
-            uiCtx.renderModal();
-            notify('info', '已清除该聊天的 MVU 加精记录');
-          }
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-mvu-all') {
-      confirmBySetting('clearAndTrash', {
-        title: '清空 MVU 加精记录确认',
-        message: '确定要清空所有角色与聊天的 MVU 变量加精记录吗？',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          const cnt = clearAllMvuStarred();
-          uiCtx.renderModal();
-          notify('info', `已清空 ${cnt} 个聊天的 MVU 加精记录`);
-        },
-      });
-      return true;
-    }
     if (action === 'storage-clean-orphans') {
       confirmBySetting('clearAndTrash', {
         title: '清理孤儿载荷确认',
@@ -1345,61 +1092,6 @@ export const toolsUiModule = {
             uiCtx.renderModal();
             notify('success', `已清理 ${cnt} 条自动备份快照及后端文件`);
           }).catch((err) => { logError('清理自动备份失败', err); notify('error', err.message || String(err)); });
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-del-snap') {
-      const sid = actionEl.getAttribute('data-snap-id');
-      const isOrphan = actionEl.getAttribute('data-orphan') === '1';
-      if (!sid) return true;
-      const snap = !isOrphan ? (state.store.snapshots || []).find((s) => s.id === sid) : null;
-      confirmBySetting('deleteData', {
-        title: '删除后端文件与快照确认',
-        message: isOrphan
-          ? '确定要删除这条未关联的孤儿载荷吗？'
-          : `确定要永久删除快照「${snap?.name || sid}」${snap?.payloadFile ? `及其酒馆后端文件（${snap.payloadFile}）` : ''}吗？此操作不可撤销。`,
-        confirmText: '确认删除',
-        onConfirm: () => {
-          deleteSnapshotPayload(isOrphan ? sid : (snap || sid)).then(() => {
-            if (!isOrphan) {
-              state.store.snapshots = (state.store.snapshots || []).filter((s) => s.id !== sid);
-              if (state.lastUndoSnapshotId === sid) state.lastUndoSnapshotId = null;
-              saveStore(state.store);
-              uiCtx.renderMain();
-            }
-            uiCtx.renderModal();
-            notify('info', '已删除快照及对应文件');
-          });
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-draft') {
-      const kind = actionEl.getAttribute('data-kind');
-      if (kind === 'preset' || kind === 'worldbook') {
-        confirmBySetting('discardDraft', {
-          title: '清除缝合草稿确认',
-          message: `确定要清除${kind === 'preset' ? '预设' : '世界书'}未保存的对比缝合草稿吗？`,
-          confirmText: '确认清除',
-          onConfirm: () => {
-            clearMergeDraft(kind);
-            uiCtx.renderModal();
-            notify('info', `已清除${kind === 'preset' ? '预设' : '世界书'}缝合草稿`);
-          },
-        });
-      }
-      return true;
-    }
-    if (action === 'storage-clear-all-drafts') {
-      confirmBySetting('discardDraft', {
-        title: '清除全部缝合草稿确认',
-        message: '确定要清除全部未保存的对比缝合草稿吗？',
-        confirmText: '确认清除',
-        onConfirm: () => {
-          clearAllMergeDrafts();
-          uiCtx.renderModal();
-          notify('info', '已清除全部对比缝合草稿');
         },
       });
       return true;
@@ -1614,215 +1306,6 @@ export const toolsUiModule = {
       });
       return true;
     }
-    if (action === 'storage-clear-logs') {
-      confirmBySetting('clearCacheAndLogs', {
-        title: '清空运行日志确认',
-        message: '确定要清空当前会话的运行日志显示缓冲吗？（后端按天存档不受影响）',
-        confirmText: '确认清空',
-        confirmClass: 'warn',
-        onConfirm: () => {
-          clearDevLogs();
-          uiCtx.renderModal();
-          notify('info', '运行日志已清空', { skipLog: true });
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-del-extra-book') {
-      const bookName = actionEl.getAttribute('data-book-name');
-      if (bookName && state.extraLoadedBooks && Object.prototype.hasOwnProperty.call(state.extraLoadedBooks, bookName)) {
-        confirmBySetting('clearCacheAndLogs', {
-          title: '移除缓存索引确认',
-          message: `确定要移除未绑定世界书「${bookName}」的临时加载索引吗？`,
-          confirmText: '确认移除',
-          confirmClass: 'warn',
-          onConfirm: () => {
-            delete state.extraLoadedBooks[bookName];
-            uiCtx.renderModal();
-            notify('info', `已移除未绑定世界书缓存「${bookName}」`);
-          },
-        });
-      }
-      return true;
-    }
-    if (action === 'storage-clear-extra-books') {
-      confirmBySetting('clearCacheAndLogs', {
-        title: '清空缓存索引确认',
-        message: '确定要清空全部已临时加载的未绑定世界书索引吗？',
-        confirmText: '确认清空',
-        confirmClass: 'warn',
-        onConfirm: () => {
-          state.extraLoadedBooks = {};
-          uiCtx.renderModal();
-          notify('info', '已清空未绑定世界书缓存索引');
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-ai-draft') {
-      const dk = actionEl.getAttribute('data-draft-key');
-      if (!dk) return true;
-      confirmBySetting('discardDraft', {
-        title: '清除 AI 编辑草稿确认',
-        message: `确定要清除「${dk}」的 AI 编辑指令与勾选草稿吗？`,
-        confirmText: '确认清除',
-        onConfirm: () => {
-          if (clearAiEditDraftItem(dk)) {
-            uiCtx.renderModal();
-            notify('info', '已清除该条目的 AI 编辑草稿');
-          }
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-ai-drafts-all') {
-      confirmBySetting('discardDraft', {
-        title: '清空 AI 编辑草稿确认',
-        message: '确定要清空所有预设与世界书的 AI 编辑指令及勾选草稿吗？',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          const cnt = clearAllAiEditDrafts();
-          uiCtx.renderModal();
-          notify('info', `已清空 ${cnt} 项 AI 编辑草稿`);
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-ai-tpls') {
-      confirmBySetting('clearAndTrash', {
-        title: '清空 AI 指令模板确认',
-        message: '确定要清空所有 AI 编辑常用指令模板吗？',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          const cnt = clearAiInstructionTemplates();
-          uiCtx.renderModal();
-          notify('info', `已清空 ${cnt} 条 AI 指令模板`);
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-del-ai-tpl') {
-      const tid = actionEl.getAttribute('data-tpl-id');
-      if (!tid) return true;
-      const tpl = (state.store?.extensions?.aiInstructionTemplates || []).find((t, idx) => String(t?.id || `idx:${idx}`) === tid);
-      confirmBySetting('deleteData', {
-        title: '删除 AI 指令模板确认',
-        message: `确定要删除 AI 指令模板「${tpl?.name || tid}」吗？`,
-        confirmText: '确认删除',
-        onConfirm: () => {
-          if (deleteAiInstructionTemplate(tid)) {
-            uiCtx.renderModal();
-            notify('info', `已删除 AI 指令模板「${tpl?.name || tid}」`);
-          }
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-quick-tpls') {
-      confirmBySetting('clearAndTrash', {
-        title: '清空快捷插入模板确认',
-        message: '确定要清空所有「我的模板」快捷插入自定义模板吗？',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          const cnt = clearQuickTemplates();
-          uiCtx.renderModal();
-          notify('info', `已清空 ${cnt} 条快捷插入模板`);
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-del-quick-tpl') {
-      const tid = actionEl.getAttribute('data-tpl-id');
-      if (!tid) return true;
-      const tpl = (state.store?.extensions?.quickTemplates || []).find((t, idx) => String(t?.id || `idx:${idx}`) === tid);
-      confirmBySetting('deleteData', {
-        title: '删除快捷插入模板确认',
-        message: `确定要删除快捷插入模板「${tpl?.name || tid}」吗？`,
-        confirmText: '确认删除',
-        onConfirm: () => {
-          if (deleteQuickTemplate(tid)) {
-            uiCtx.renderModal();
-            notify('info', `已删除快捷插入模板「${tpl?.name || tid}」`);
-          }
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-ignored-var') {
-      const pk = actionEl.getAttribute('data-preset-key');
-      if (!pk) return true;
-      confirmBySetting('clearCacheAndLogs', {
-        title: '清除变量忽略记录确认',
-        message: `确定要清除预设「${pk}」的变量检测忽略记录吗？`,
-        confirmText: '确认清除',
-        confirmClass: 'warn',
-        onConfirm: () => {
-          if (clearIgnoredPresetVarsItem(pk)) {
-            uiCtx.renderModal();
-            notify('info', `已清除预设「${pk}」的变量忽略记录`);
-          }
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-ignored-vars-all') {
-      confirmBySetting('clearCacheAndLogs', {
-        title: '清空变量忽略记录确认',
-        message: '确定要清空所有预设的变量初始化检测忽略记录吗？',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          const cnt = clearAllIgnoredPresetVars();
-          uiCtx.renderModal();
-          notify('info', `已清空 ${cnt} 个预设的变量忽略记录`);
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-favorites') {
-      confirmBySetting('clearAndTrash', {
-        title: '清空收藏夹确认',
-        message: '确定要删除酒馆后端保存的全部收藏内容与文件夹吗？此操作不可撤销。',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          clearAllFavorites().then((cnt) => {
-            uiCtx.renderModal();
-            notify('info', `已清空 ${cnt} 条收藏记录`);
-          }).catch((err) => { logError('清空收藏夹失败', err); notify('error', err.message || String(err)); });
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-notes') {
-      confirmBySetting('clearAndTrash', {
-        title: '清空聊天笔记确认',
-        message: '确定要删除酒馆后端保存的全部聊天笔记、文件夹与分类吗？此操作不可撤销。',
-        confirmText: '确认清空',
-        onConfirm: () => {
-          clearAllNotes().then((cnt) => {
-            uiCtx.renderModal();
-            notify('info', `已清空 ${cnt} 条聊天笔记`);
-          }).catch((err) => { logError('清空聊天笔记失败', err); notify('error', err.message || String(err)); });
-        },
-      });
-      return true;
-    }
-    if (action === 'storage-clear-api-secrets') {
-      confirmBySetting('clearAndTrash', {
-        title: '清空插件 API 密钥确认',
-        message: '确定要删除酒馆后端保存的 taverndeck_api_secrets.json 密钥文件，并同时清空当前会话密钥与主密码锁定吗？此操作不可撤销（API 名称与 URL 会保留）。',
-        confirmText: '确认清空',
-        confirmClass: 'danger',
-        onConfirm: () => {
-          resetAllApiSecrets().then(() => {
-            uiCtx.renderModal();
-            if (state.previewCtx) uiCtx.renderPreviewModal();
-            notify('info', '已清空插件 API 密钥文件与主密码');
-          }).catch((err) => { logError('清空插件 API 密钥失败', err); notify('error', err.message || String(err)); });
-        },
-      });
-      return true;
-    }
-
     if (action === 'open-logs') { state.modal = { type: 'logs', tab: 'td', filter: 'ALL' }; uiCtx.renderModal(); return true; }
     if (action === 'logs-set-tab' && state.modal?.type === 'logs') {
       state.modal.tab = actionEl.getAttribute('data-tab') === 'host' ? 'host' : 'td';

@@ -83,7 +83,6 @@ export function saveDetailEditDraft(kind, name, payload) {
       ? { entries: serializeRegExpDeep(payload.entries || []) }
       : {
           data: JSON.parse(JSON.stringify(payload.data || {})),
-          regexes: JSON.parse(JSON.stringify(payload.regexes || [])),
         };
     doc.details[dKey] = {
       draftKey: dKey,
@@ -161,7 +160,6 @@ function getActiveEntryEditorSnapshot(previewLayerEl, selectLayerEl) {
   if (sp?.type === 'aiResultContentEdit' && selectLayerEl) {
     const draftKey = makeEntryDraftKey('aiResult', state.previewCtx?.draftKey || 'tmp', sp.rIdx);
     const nameEl = selectLayerEl.querySelector('#td-aire-name');
-    const findEl = selectLayerEl.querySelector('#td-aire-find-regex');
     const contentEl = selectLayerEl.querySelector('#td-aire-content');
     if (!contentEl && !nameEl) return null;
     return {
@@ -170,7 +168,6 @@ function getActiveEntryEditorSnapshot(previewLayerEl, selectLayerEl) {
       title: nameEl?.value || `AI 结果 #${sp.rIdx + 1}`,
       data: {
         name: nameEl?.value ?? '',
-        find_regex: findEl ? findEl.value : undefined,
         content: contentEl?.value ?? '',
       },
     };
@@ -193,29 +190,12 @@ function getActiveEntryEditorSnapshot(previewLayerEl, selectLayerEl) {
         data: { name: nameEl?.value ?? '', content: contentEl?.value ?? '' },
       };
     }
-    if (pc.type === 'pmRegexContentEdit' && state.modal?.type === 'presetDetail') {
-      const rId = pc.regex?.id || pc.idx;
-      return {
-        draftKey: makeEntryDraftKey('pmRegexContent', state.modal.presetName, rId),
-        kind: 'pmRegexContent',
-        title: nameEl?.value || pc.regex?.script_name || '预设正则',
-        data: { name: nameEl?.value ?? '', find_regex: findEl?.value ?? '', replace_string: repEl?.value ?? '' },
-      };
-    }
     if (pc.type === 'pmPromptEdit' && pc.isNew && state.modal?.type === 'presetDetail') {
       return {
         draftKey: makeEntryDraftKey('pmNewPrompt', state.modal.presetName, pc.listName),
         kind: 'pmNewPrompt',
         title: nameEl?.value || '新增预设条目',
         data: { name: nameEl?.value ?? '', content: contentEl?.value ?? '' },
-      };
-    }
-    if (pc.type === 'pmRegexEdit' && pc.isNew && state.modal?.type === 'presetDetail') {
-      return {
-        draftKey: makeEntryDraftKey('pmNewRegex', state.modal.presetName),
-        kind: 'pmNewRegex',
-        title: nameEl?.value || '新增预设正则',
-        data: { name: nameEl?.value ?? '', find_regex: findEl?.value ?? '', replace_string: repEl?.value ?? '' },
       };
     }
     if (pc.type === 'wbContentEdit' && state.modal?.type === 'worldbookDetail') {
@@ -326,7 +306,6 @@ export function restoreEntryDraftToDom(draftKey, containerEl) {
   };
   if (draft.kind === 'aiResult') {
     setVal('#td-aire-name', d.name);
-    setVal('#td-aire-find-regex', d.find_regex);
     setVal('#td-aire-content', d.content);
   } else if (draft.kind === 'mvuCmd') {
     setVal('#td-mvu-cmd-text', d.content);

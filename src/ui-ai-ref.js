@@ -71,7 +71,7 @@ export function getRegexRefItems(ai, sourceKey) {
   return out;
 }
 
-export function buildPresetRefItemsList(presetName, presetData, regexListOverride = null) {
+export function buildPresetRefItemsList(presetName, presetData) {
   const out = [];
   const seen = new Set();
   const displayPreset = presetName === 'in_use'
@@ -182,7 +182,7 @@ export function getPersonaRefItems(ai) {
 export function getPresetRefItems(ai, presetName) {
   if (!presetName) return [];
   if (state.modal?.type === 'presetDetail' && state.modal.presetName === presetName) {
-    return buildPresetRefItemsList(presetName, state.modal.data, state.modal.regexes || []);
+    return buildPresetRefItemsList(presetName, state.modal.data);
   }
   ai.refCache = ai.refCache || { presets: {}, worldbooks: {} };
   if (Array.isArray(ai.refCache.presets[presetName])) return ai.refCache.presets[presetName];
@@ -420,6 +420,7 @@ export function renderReferencePickerHtml(ai) {
           <div style='display:flex;gap:5px;align-items:center;flex-wrap:wrap;'>
             <input class='td-input' id='td-ai-ref-search' type='text' placeholder='筛选参考条目...' value='${escapeHtml(ai.refSearch || '')}' style='flex:1;min-width:95px;height:28px;font-size:12px;' />
             <button type='button' class='td-chip sm ${ai.refOnlySelected ? 'active' : ''}' data-action='ai-ref-toggle-selected-view' data-role='ai-ref-selected-chip'>已选 (${ai.refSelectedKeys.size})</button>
+            <button type='button' class='td-chip sm' data-action='ai-ref-select-all' ${ai.refOnlySelected ? 'disabled' : ''}>全选</button>
             <button type='button' class='td-chip sm' data-action='ai-ref-select-enabled' ${ai.refOnlySelected ? 'disabled' : ''}>全选启用</button>
           </div>
           <div class='td-picker-list td-scroll' style='max-height:150px;min-height:76px;border:1px solid var(--td-border);border-radius:9px;padding:5px;'>
@@ -565,13 +566,33 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
       uiCtx.renderPreviewModal();
       return true;
     }
+    const extLen = (ai.refExternalText || '').trim().length;
     const sumEl = previewLayerEl?.querySelector("[data-role='ai-ref-summary']");
-    if (sumEl) sumEl.textContent = `参考条目（默认折叠 · 已选 ${ai.refSelectedKeys.size} 项）`;
+    if (sumEl) sumEl.textContent = `参考条目（已选 ${ai.refSelectedKeys.size} 项${extLen > 0 ? ` · 含粘贴 ${extLen} 字` : ''}）`;
     const selChip = previewLayerEl?.querySelector("[data-role='ai-ref-selected-chip']");
     if (selChip) selChip.textContent = `已选 (${ai.refSelectedKeys.size})`;
     const clrBtn = previewLayerEl?.querySelector("[data-action='ai-ref-clear']");
-    if (clrBtn) clrBtn.disabled = ai.refSelectedKeys.size === 0;
+    if (clrBtn) clrBtn.disabled = ai.refSelectedKeys.size === 0 && extLen === 0;
     actionEl.closest('.td-picker-row')?.classList.toggle('checked', ai.refSelectedKeys.has(k));
+    return true;
+  }
+  if (action === 'ai-ref-select-all') {
+    ensureAiRefDefaults(ai);
+    syncDraftInputs(previewLayerEl);
+    const items = ai.refSourceType === 'worldbook'
+      ? getWorldbookRefItemsSync(ai, ai.refSourceName).items
+      : (ai.refSourceType === 'persona'
+        ? getPersonaRefItems(ai)
+        : (ai.refSourceType === 'regex' ? getRegexRefItems(ai, ai.refSourceName) : getPresetRefItems(ai, ai.refSourceName)));
+    const rq = (ai.refSearch || '').trim().toLowerCase();
+    items.forEach((it) => {
+      if (!rq || `${it.sourceLabel} ${it.label}`.toLowerCase().includes(rq)) {
+        ai.refSelectedKeys.add(it.refKey);
+        ai.refSelectedData.set(it.refKey, it);
+      }
+    });
+    persistDraft(ai);
+    uiCtx.renderPreviewModal();
     return true;
   }
   if (action === 'ai-ref-select-enabled') {

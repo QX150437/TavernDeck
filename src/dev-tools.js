@@ -30,7 +30,7 @@ const OWN_FILES = [
   'ui-ai-assistant.js', 'ui-mvu.js', 'ui-merge-panel.js', 'ui-merge-dialogs.js',
   'ui-settings.js', 'ui-tools.js', 'ui-help.js', 'ui-snippets.js', 'ui-editor-search.js',
   'edit-draft.js', 'ui-personas.js', 'ui-ai-ref.js', 'ui-regex-test.js',
-  'storage-backend.js', 'storage-diag.js', 'ui-favorites.js', 'ui-notes.js',
+  'storage-backend.js', 'storage-diag.js', 'store.js', 'fav-render.js', 'ui-favorites.js', 'ui-notes.js',
   'character-manager.js', 'ui-characters.js', 'api-manager.js', 'ui-api-manager.js',
   'ui-regex-manager.js',
 ];
@@ -196,10 +196,6 @@ export function recordOpStep(stepLabel, detail = '') {
   if (opStepBuffer.length > MAX_STEPS) opStepBuffer.length = MAX_STEPS;
 }
 
-export function getRecentOpSteps(limit = 6) {
-  return opStepBuffer.slice(0, limit);
-}
-
 export function pushDevLog(level, message, extra = {}) {
   const now = new Date();
   const date = getNowDateStr(now);
@@ -242,20 +238,6 @@ export function getDevLogs(levelFilter = 'ALL') {
 
 export function clearDevLogs() {
   logBuffer.length = 0;
-}
-
-export function getDevLogsStorageInfo() {
-  let bytes = 0;
-  try {
-    const str = JSON.stringify(logBuffer) + JSON.stringify(opStepBuffer);
-    bytes = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).length : str.length;
-  } catch (e) {}
-  return {
-    count: logBuffer.length,
-    maxCount: MAX_LOGS,
-    opStepCount: opStepBuffer.length,
-    bytes,
-  };
 }
 
 export function formatSingleLogReport(l) {

@@ -1,5 +1,58 @@
 # TavernDeck 更新日志
 
+- **本次提交** (2026-12-25)
+  - 预设、世界书及正则 AI 编辑的「参考条目」与「待编辑条目 / 正则」区域新增「全选」按钮，支持一键勾选当前筛选/搜索结果中的所有可见项。
+
+- **本次提交** (2026-12-25)
+  - 将预设、世界书及正则管理的移动与批量移动目标位置改为「放在所选条目之后」，同步调整序号输入移动为「移到此序号后」。
+
+- **本次提交** (2026-12-24)
+  - 同步移除世界书对比缝合选择页中切换 B 自动覆盖 A 的联动规则，A / B 选择互不影响。
+
+- **本次提交** (2026-12-24)
+  - 移除预设对比缝合选择页中切换预设 B 自动覆盖预设 A 的联动规则，A / B 选择互不影响。
+  - 修复并补全预设（含从未添加池加入主列表）、世界书与正则管理在移动或批量移动条目后的自动定位逻辑，精确滚至目标首项位置。
+
+- **本次提交** (2026-12-24)
+  - 模块拆分治理：将 `src/ui-favorites.js`（约 1380 行）中的高亮/批注归一化、HTML 净化、MVU/jQuery iframe 桥接垫片、合并楼层解析、正文提取规则与故事档案导出拆出为独立模块 `src/fav-render.js`（约 600 行），使 `src/ui-favorites.js` 回落至约 760 行并保持单向 DAG，同步更新 `src/dev-tools.js` 与 `AI_GUIDE.md`。
+
+- **本次提交** (2026-12-24)
+  - 架构治理：将 `hasUnsavedPresetChanges` 及签名比对辅助函数下沉至 `src/preset-manager.js`（`src/preset-merge.js` 保留单向 re-export），彻底消除 `preset-manager.js` ↔ `preset-merge.js` 直接环及 `preset-manager.js` → `preset-merge.js` → `snapshot.js` → `preset-manager.js` 三方循环依赖，并同步更新 `AI_GUIDE.md`。
+
+- **本次提交** (2026-12-24)
+  - 数据安全与核心 Bug 修复：区分后端读取「404 不存在」与「网络/服务端异常」，防止异常返回空值覆写收藏夹、笔记或自动解除加密密钥库锁定；多分支选择弹窗（重复导入、快照恢复模式、未保存切换、AI 结果返回切换）统一改用 `openConfirm` 避免关闭二次确认破坏分支；回收站恢复旧版快照载荷后自动还原 `mode='full'` 与 `payloadBytes`；修复 `charWbBind` 切换主书/聊天书被勾选附加书冲掉的问题；后台 AI 写回（预设/世界书/正则）改为优先按 ID/UID 精准匹配且正则重新读取最新列表。
+  - 交互与边界优化：轻量模式同步酒馆事件并保护面板状态；预设/世界书详情改回原状时自动清理草稿；补传预设变更明细中的正则数组；修复角色卡开场白批量替换光标与输入法、详情打开跳过脏检查、网格批量复选框防误触及跨页返回头像 URL 释放；`catalog.js` 并发刷新改用累计标记；补齐 API 写盘失败回滚、锁定态删除/拉取提示与解锁回车提交；修复 AI 结果取消草稿、收藏/笔记详情切换丢失编辑、二级弹窗 Esc/遮罩返回上级与 iframe `ev.source` 校验。
+  - 性能与清理：宿主日志防抖拉长至 4s 并合并连续重复条目；`setSnapshotPayload` 复用 `deleteBackendFileByName` 消除多余 404 WARN；删除预设/世界书时同步清理绑定、草稿与忽略项；补齐 `runAiGenerateAliases` 的 `err.rawReply`、MVU `replyTimer` 清理、搜索框防抖并更新 `ui-help.js` 过时文案。
+
+- **本次提交** (2026-12-24)
+  - 全面修复核心 Bug：补齐收藏夹/笔记快照导出与导入载荷（`favoritesData` / `notesData`）；修复角色卡批量操作提示 `undefined`、收藏夹/笔记新增标签清空当前表单输入、AI 结果编辑自动草稿失效、AI 短别名索引错位、正则管理切换 API 不清模型与修改不同步主面板、覆盖收藏/笔记快照提示文案错报、短别名跨方案误取消、`Ctrl+S` 在双栏缝合误写 A 侧、`merge-ui.js` 读取 `customPrompt` 笔误及锁定态切换 API 密钥丢失问题。
+  - 修复多项潜在隐患：收藏夹/笔记并发加载复用 Promise 防覆写；后端文件存储不可用时明确报错而非静默丢数据；修复 API 加密文件缺失死锁；`index.js` 同步防并发重入与保护面板内状态；世界书加载中点击「加载其余世界书」自动排队补刷；角色卡详情接入未保存脏检查与临时头像 ObjectURL 释放；双栏世界书保存后同步更新差异基准；卸载时恢复原生折叠区与 `toastr` 并及时清理自动滚动键盘监听；为预设列表与角色卡列表增加搜索缓存。
+  - 彻底清理死代码与孤儿样式：移除各模块无用导入/导出与不可达分支、清理 `style.css` 遗留无效类、修正 `ui-settings.js` / `ui-help.js` 过时文案并同步更新 `AI_GUIDE.md` 模块索引表。
+
+- **本次提交** (2026-12-24)
+  - 全面清理死代码与不可达分支：移除 `ui-tools.js` 旧版内联 `storage-*` 分支、11 个无效折叠状态字段及 `storageItemManager` 无入口的 5 个子分支（`backendSnaps` / `favorites` / `notes` / `apiSecrets` / `orbImage`）。
+  - 彻底移除预设详情页内的正则编辑残留（`ui-presets.js`、`ui-ai-assistant.js`、`ai-preset-edit.js`、`edit-draft.js`、`ui-settings.js`、`ui-app.js`），AI 编辑预设仅处理提示词，正则统一走「正则管理」。
+  - 清理 `ui-presets.js` 与 `ui-worldbooks.js` 中无入口的旧批量模式分支，移除 `ai-preset-edit.js` 废弃的 `profile:` / `proxy:` API 通道及零散未调用导出/导入（`slimFullSnapshot`、`slimAllUnpinnedFullSnapshots`、`clearAllMergeDrafts`、`createOrBindChatWorldbookSafe`、`td-merge-settings-cb`），并同步更新 `AI_GUIDE.md`。
+
+- **本次提交** (2026-12-24)
+  - 修复 `api-manager.js` 关闭主密码加密时被 `apiSecretsMeta.encrypted` 拦截导致必然失败回滚的问题。
+  - `regexAiEdit` 升级为 `state.regexAiJobs` 后台任务：关闭页面不中止请求，仅点击「停止生成」才取消；后台完成后自动弹出检视窗口，卸载时统一清理句柄。
+  - 修复收藏夹快捷「记笔记」与 `ui-notes.js` 之间的并发写入竞态（统一走 `appendNoteFromExternal` 串行队列）。
+  - 补齐 `Ctrl+S` 保存快捷键覆盖范围；修复短别名 AI 生成 `.catch()` 未校验 `schemeId` 与双栏缝合属性应用提示文案；清理 `ui-favorites.js`、`ui-notes.js`、`ui-preset-vars.js` 遗留死代码并同步 `AI_GUIDE.md` 索引表。
+
+- **本次提交** (2026-12-24)
+  - 清理重构遗留死代码：`ui-tools.js` 移除 `storageManager` 未渲染的冗余 HTML 构建变量；`ui-favorites.js` / `ui-notes.js` 移除空 `folderMgrHtml` 及已失效的内联文件夹/高亮/批注删除分支；`ui-preset-vars.js` 移除未渲染的 `refTargetOpts` / `showRefBar` / `unusedTargetCount` 与 `td-pv-ref-target-sel`。
+  - `src/dev-tools.js` 的 `OWN_FILES` 补齐 `store.js`。
+  - 同步更新 `AI_GUIDE.md` 模块索引表（`ui-preset-vars.js`、`ui-groups.js`、`ui-presets.js`、`ui-tools.js`），并新增「重构或移除功能时顺手清零残留」协作规范。
+
+- **本次提交** (2026-12-24)
+  - 修复 `api-manager.js` 密钥写入链失败后永久卡死问题，并为主密码启用/修改/关闭补充后端写入失败回滚。
+  - 修复 `storage-backend.js` 酒馆/扩展日志删除队列混用竞态，并为全部按天日志删除/清空队列补充 `.catch()` 防断链保护。
+  - 修复正则 AI 编辑报错弹窗「查看报错 / 清除」失效、缺少密钥脱敏及关闭未写回检视结果漏确认的问题。
+  - 短别名 AI 生成升级为 `state.aliasAiJob` 后台任务：关闭弹窗不再中止请求，仅点击「停止生成」按钮才取消，重新打开可继续查看进度或结果。
+  - 修复角色卡开场白正则批量替换在断言/锚点下可能计数未替换的问题；修复 AI 参考条目取消最后一项时误禁用清除按钮与摘要丢失问题；补齐轻量模式 `Escape` 关闭与尺寸输入框回车应用；修复存储管理日志提醒按钮跳转失效及 `knownExtKeys` 统计遗漏；统一轻量面板最大宽高提示。
+  - 更新 `AI_GUIDE.md` 增量补丁分块规则：中小型改动单块输出，较长改动按业务层拆分为 2~3 个大块，避免十几行碎块。
+
 - **本次提交** (2026-12-23)
   - 精简轻量模式顶部栏：移除预设与方案切换下拉框，将「条目短别名管理」图标移至最左侧；修复关闭短别名管理弹窗时误切回完整控制台的问题。
   - 修复轻量模式分组滚动吸顶时顶部留空的问题，使其紧贴顶部边缘。

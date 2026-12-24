@@ -382,18 +382,6 @@ export async function createAutoBackupSnapshot(kind, targetName, reason = '操�
   }
 }
 
-export async function slimFullSnapshot(snapId) {
-  const snap = (state.store.snapshots || []).find((s) => s.id === snapId);
-  if (!snap || snap.mode !== 'full') return false;
-  await deleteSnapshotPayload(snap);
-  snap.mode = 'state';
-  snap.payloadBytes = 0;
-  delete snap.payloadFile;
-  snap.updatedAt = Date.now();
-  saveStore(state.store);
-  return true;
-}
-
 export function computeSnapshotDiff(snap) {
   if (!snap) return [];
   const diffs = [];
@@ -1316,7 +1304,7 @@ export async function exportSingleSnapshotAsStandardJson(snap) {
       notify('success', `已导出标准世界书文件「${safeName}」`);
       return;
     }
-    if (snap.kind !== 'worldbook' && payload.fullPresetData) {
+    if ((!snap.kind || snap.kind === 'preset') && payload.fullPresetData) {
       const fp = payload.fullPresetData;
       const extensions = Array.isArray(fp.regexes) && fp.regexes.length > 0
         ? { regex_scripts: fp.regexes.map(tavernRegexToRawScript) }
@@ -1333,10 +1321,13 @@ export async function exportSingleSnapshotAsStandardJson(snap) {
     }
   }
   const copy = JSON.parse(JSON.stringify(snap));
+  delete copy.payloadFile;
   if (payload) {
     if (payload.fullPresetData) copy.fullPresetData = serializeRegExpDeep(payload.fullPresetData);
     if (payload.fullWorldbookData) copy.fullWorldbookData = serializeRegExpDeep(payload.fullWorldbookData);
     if (payload.fullChatData) copy.fullChatData = payload.fullChatData;
+    if (payload.favoritesData) copy.favoritesData = payload.favoritesData;
+    if (payload.notesData) copy.notesData = payload.notesData;
   }
   downloadJsonFile({ app: 'TavernDeck', schemaVersion: 3, exportedAt: Date.now(), scope: 'partial', snapshots: [copy] }, `${safeName}-快照.json`);
   notify('success', `已导出快照「${snap.name}」`);

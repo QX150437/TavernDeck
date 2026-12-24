@@ -3,7 +3,7 @@ import {
   hasTH, callTH, getST, genId, copyToClipboard, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
-import { PRESET_SYSTEM_IDS, buildNewPromptEntry, buildDefaultPresetRegex } from './preset-manager.js';
+import { PRESET_SYSTEM_IDS, buildNewPromptEntry } from './preset-manager.js';
 import { buildDefaultWorldbookEntry } from './worldbook-manager.js';
 import {
   fetchModelsForApiTarget, runAiPresetEdit, runAiWorldbookEdit, stopAiGenerationRequest,
@@ -14,13 +14,10 @@ import {
 } from './api-manager.js';
 import { ICONS, uiCtx, openConfirm, confirmBySetting } from './ui-common.js';
 import {
-  getAllSavedPresetNames, getAllWorldbookNames, getPresetRefItems, getWorldbookRefItemsSync,
+  getAllSavedPresetNames, getAllWorldbookNames,
   hydrateSelectedRefData, resolveAllSelectedReferenceItems, ensureAiRefDefaults,
   renderReferencePickerHtml, handleAiRefClick, handleAiRefChange,
 } from './ui-ai-ref.js';
-import {
-  buildRegexAttrFieldsHtml, readRegexAttrFields, openRegexTestPreview,
-} from './ui-regex-test.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents, syncEditorSearchHighlights } from './ui-editor-search.js';
 import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
@@ -55,12 +52,6 @@ function encodeAiKeySet(type, keySet) {
   if (type === 'pmAiEdit' && state.modal?.type === 'presetDetail') {
     keySet.forEach((k) => {
       const [listName, idxStr] = String(k).split('::');
-      if (listName === 'regex') {
-        const r = state.modal.regexes?.[Number(idxStr)];
-        if (!r) return;
-        out.push(r.id ? `regex::id::${r.id}` : `regex::idx::${idxStr}`);
-        return;
-      }
       const p = state.modal.data?.[listName]?.[Number(idxStr)];
       if (!p) return;
       out.push(p.id ? `${listName}::id::${p.id}` : `${listName}::idx::${idxStr}`);
@@ -86,12 +77,6 @@ function buildAiTokenMap(type) {
         map.set(`${listName}::idx::${idx}`, k);
         map.set(k, k);
       });
-    });
-    (state.modal.regexes || []).forEach((r, idx) => {
-      const k = `regex::${idx}`;
-      if (r?.id) map.set(`regex::id::${r.id}`, k);
-      map.set(`regex::idx::${idx}`, k);
-      map.set(k, k);
     });
   } else if (type === 'wbAiEdit' && state.modal?.type === 'worldbookDetail') {
     (state.modal.entries || []).forEach((e, idx) => {
@@ -208,7 +193,7 @@ function presentCompletedAiJob(job) {
     return;
   }
 
-  confirmBySetting('discardDraft', {
+  openConfirm({
     title: 'AI 编辑结果已返回',
     message: `AI 已处理完成并生成 ${ai.results.length} 条结果，当前正在编辑其他未保存内容，是否切换并打开检视界面？`,
     confirmText: '打开检视',
@@ -344,11 +329,10 @@ export function flushAiEditDraft(previewLayerEl) {
   persistAiEditDraft(pc);
 }
 
-function readAiResultEditSnapshot(selectLayerEl, itemType) {
+function readAiResultEditSnapshot(selectLayerEl) {
   const q = (sel) => selectLayerEl?.querySelector(sel);
   return {
     name: q('#td-aire-name')?.value ?? '',
-    findRegex: itemType === 'regex' ? (q('#td-aire-find-regex')?.value ?? '') : '',
     content: q('#td-aire-content')?.value ?? '',
   };
 }
@@ -356,7 +340,6 @@ function readAiResultEditSnapshot(selectLayerEl, itemType) {
 function aiEditSnapshotsEqual(a, b) {
   return !!a && !!b
     && a.name === b.name
-    && a.findRegex === b.findRegex
     && a.content === b.content;
 }
 
@@ -368,14 +351,12 @@ function updateAiEditHistoryButtons(selectLayerEl, sp) {
   if (redoBtn) redoBtn.disabled = !sp.history || sp.historyIdx >= sp.history.length - 1;
 }
 
-function applyAiResultEditSnapshot(selectLayerEl, sp, snap) {
+function applyAiResultEditSnapshot(selectLayerEl, snap) {
   if (!selectLayerEl || !snap) return;
   const q = (sel) => selectLayerEl.querySelector(sel);
   const nameEl = q('#td-aire-name');
-  const findEl = q('#td-aire-find-regex');
   const contentEl = q('#td-aire-content');
   if (nameEl) nameEl.value = snap.name;
-  if (findEl && sp.itemType === 'regex') findEl.value = snap.findRegex || '';
   if (contentEl) contentEl.value = snap.content;
   syncEditorSearchHighlights('td-aire-content', selectLayerEl, false);
 }
@@ -383,7 +364,7 @@ function applyAiResultEditSnapshot(selectLayerEl, sp, snap) {
 function pushAiEditSnapshot(selectLayerEl, sp, force = false) {
   if (!sp || sp.type !== 'aiResultContentEdit') return;
   if (sp.timer) { clearTimeout(sp.timer); sp.timer = null; }
-  const snap = readAiResultEditSnapshot(selectLayerEl, sp.itemType);
+  const snap = readAiResultEditSnapshot(selectLayerEl);
   if (!Array.isArray(sp.history)) {
     sp.history = [snap];
     sp.historyIdx = 0;
@@ -643,7 +624,6 @@ function renderAiEditSetupHtml({ title, ai, items, itemLabelFn }) {
     if (ai.type === 'pmAiEdit') {
       if (tFilter === 'prompts' && it.listName !== 'prompts') return false;
       if (tFilter === 'unused' && it.listName !== 'prompts_unused') return false;
-      if (tFilter === 'regex' && it.listName !== 'regex') return false;
       if (tFilter === 'selected' && !ai.selectedKeys.has(it.key)) return false;
     }
     return !q || itemLabelFn(it).toLowerCase().includes(q);
@@ -678,6 +658,7 @@ function renderAiEditSetupHtml({ title, ai, items, itemLabelFn }) {
           <div class='td-ai-sec-row'>
             <div style='display:flex;align-items:center;gap:5px;min-width:0;'>
               <label class='td-label' data-role='ai-selected-label' style='margin:0;white-space:nowrap;'>待编辑条目 (已选 ${ai.selectedKeys.size})</label>
+              <button type='button' class='td-chip sm' data-action='ai-select-all-visible' title='全选当前可见条目'>全选</button>
               <button type='button' class='td-chip sm' data-action='ai-clear-selected' ${ai.selectedKeys.size > 0 ? '' : 'disabled'} title='清除已勾选条目'>清除</button>
             </div>
             <div class='td-search-input-wrap' style='flex:1;max-width:170px;'>
@@ -716,13 +697,6 @@ function renderAiEditSetupHtml({ title, ai, items, itemLabelFn }) {
         <button class='td-btn ${ai.loading ? 'danger' : 'primary'}' data-action='ai-run' title='${ai.loading ? '点击手动终止本次 AI 请求' : ''}'>${escapeHtml(getAiRunIdleLabel(ai))}</button>
       </div>
     </div>`;
-}
-
-export function setAiRunBtnLoading(previewLayerEl, loading, selector = "[data-action='ai-run']", idleText = '发送给 AI 编辑') {
-  const btn = previewLayerEl?.querySelector(selector);
-  if (!btn) return;
-  btn.disabled = !!loading;
-  btn.textContent = loading ? 'AI 处理中，请稍候...' : idleText;
 }
 
 function formatAiNotesText(pc) {
@@ -863,42 +837,32 @@ export const aiAssistantUiModule = {
       const pc = state.previewCtx;
       const r = pc?.results?.[sp.rIdx];
       if (!pc || !r || (pc.type !== 'pmAiEdit' && pc.type !== 'wbAiEdit')) return false;
-      const isRegex = pc.type === 'pmAiEdit' && r.itemType === 'regex';
-      const isPresetPrompt = pc.type === 'pmAiEdit' && !isRegex;
+      const isPresetPrompt = pc.type === 'pmAiEdit';
 
-      const attrBodyHtml = isRegex
-        ? buildRegexAttrFieldsHtml({
-            source: r.newSource || r.oldRegex?.source || {},
-            destination: r.newDestination || r.oldRegex?.destination || {},
-            run_on_edit: r.newRunOnEdit !== undefined ? r.newRunOnEdit : (r.oldRegex?.run_on_edit ?? true),
-            min_depth: r.newMinDepth !== undefined ? r.newMinDepth : (r.oldRegex?.min_depth ?? null),
-            max_depth: r.newMaxDepth !== undefined ? r.newMaxDepth : (r.oldRegex?.max_depth ?? null),
-            trim_strings: r.newTrimStrings !== undefined ? r.newTrimStrings : (r.oldRegex?.trim_strings || []),
-          }, 'td-aire-r')
-        : (isPresetPrompt
-          ? `<div class='td-field'>
-               <label class='td-label'>角色身份 (Role)</label>
-               <select class='td-select' id='td-aire-role'>
-                 <option value='system' ${r.newRole === 'system' ? 'selected' : ''}>System</option>
-                 <option value='user' ${r.newRole === 'user' ? 'selected' : ''}>User</option>
-                 <option value='assistant' ${r.newRole === 'assistant' ? 'selected' : ''}>Assistant</option>
-               </select>
-             </div>`
-          : `<div class='td-field'>
-               <label class='td-label'>触发策略</label>
-               <select class='td-select' id='td-aire-stype'>
-                 <option value='selective' ${(r.newStrategyType || 'selective') === 'selective' ? 'selected' : ''}>绿灯 (关键词)</option>
-                 <option value='constant' ${r.newStrategyType === 'constant' ? 'selected' : ''}>蓝灯 (常驻)</option>
-                 <option value='vectorized' ${r.newStrategyType === 'vectorized' ? 'selected' : ''}>向量化</option>
-               </select>
-             </div>
-             <div class='td-field'>
-               <label class='td-label'>主要关键词（逗号或换行分隔）</label>
-               <input class='td-input' id='td-aire-keys' type='text' value='${escapeHtml(r.newKeys || '')}' />
-             </div>`);
+      const attrBodyHtml = isPresetPrompt
+        ? `<div class='td-field'>
+             <label class='td-label'>角色身份 (Role)</label>
+             <select class='td-select' id='td-aire-role'>
+               <option value='system' ${r.newRole === 'system' ? 'selected' : ''}>System</option>
+               <option value='user' ${r.newRole === 'user' ? 'selected' : ''}>User</option>
+               <option value='assistant' ${r.newRole === 'assistant' ? 'selected' : ''}>Assistant</option>
+             </select>
+           </div>`
+        : `<div class='td-field'>
+             <label class='td-label'>触发策略</label>
+             <select class='td-select' id='td-aire-stype'>
+               <option value='selective' ${(r.newStrategyType || 'selective') === 'selective' ? 'selected' : ''}>绿灯 (关键词)</option>
+               <option value='constant' ${r.newStrategyType === 'constant' ? 'selected' : ''}>蓝灯 (常驻)</option>
+               <option value='vectorized' ${r.newStrategyType === 'vectorized' ? 'selected' : ''}>向量化</option>
+             </select>
+           </div>
+           <div class='td-field'>
+             <label class='td-label'>主要关键词（逗号或换行分隔）</label>
+             <input class='td-input' id='td-aire-keys' type='text' value='${escapeHtml(r.newKeys || '')}' />
+           </div>`;
 
       selectLayerEl.innerHTML = `
-        <div class='td-modal ${isRegex ? 'td-modal-tall' : 'td-modal-sm'}'>
+        <div class='td-modal td-modal-sm'>
           <div class='td-modal-head'>
             <div class='td-modal-title'>编辑属性 · ${escapeHtml(r.newName || `结果 #${sp.rIdx + 1}`)}</div>
             <button type='button' class='td-icon-btn' data-action='close-select-popup' title='关闭'>${ICONS.close}</button>
@@ -906,7 +870,7 @@ export const aiAssistantUiModule = {
           <div class='td-modal-body'>
             <div style='display:flex;gap:8px;align-items:center;'>
               <div class='td-field' style='flex:1;'>
-                <label class='td-label'>${isRegex ? '正则名称' : '条目名称'}</label>
+                <label class='td-label'>条目名称</label>
                 <input class='td-input' id='td-aire-name' type='text' value='${escapeHtml(r.newName || '')}' />
               </div>
               <div style='display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding-top:18px;flex-shrink:0;'>
@@ -928,14 +892,11 @@ export const aiAssistantUiModule = {
       const pc = state.previewCtx;
       const r = pc?.results?.[sp.rIdx];
       if (!pc || !r || (pc.type !== 'pmAiEdit' && pc.type !== 'wbAiEdit')) return false;
-      const isRegex = pc.type === 'pmAiEdit' && (sp.itemType === 'regex' || r.itemType === 'regex');
-      sp.itemType = isRegex ? 'regex' : 'default';
 
       if (!Array.isArray(sp.history) || sp.history.length === 0) {
         sp.history = [{
           name: r.newName || '',
-          findRegex: isRegex ? (r.newFindRegex || '') : '',
-          content: isRegex ? (r.newReplaceString || '') : (r.newContent || ''),
+          content: r.newContent || '',
         }];
         sp.historyIdx = 0;
       }
@@ -956,16 +917,11 @@ export const aiAssistantUiModule = {
           <div class='td-modal-body'>
             ${draftBanner}
             <div class='td-field'>
-              <label class='td-label'>${isRegex ? '正则名称' : '条目名称'}</label>
+              <label class='td-label'>条目名称</label>
               <input class='td-input' id='td-aire-name' type='text' value='${escapeHtml(cur.name || '')}' />
             </div>
-            ${isRegex ? `
-              <div class='td-field'>
-                <label class='td-label'>查找正则 (Find Regex)</label>
-                <input class='td-input' id='td-aire-find-regex' type='text' value='${escapeHtml(cur.findRegex || '')}' />
-              </div>` : ''}
             <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:170px;'>
-              <label class='td-label'>${isRegex ? '替换为 (Replace String · 支持撤销/重做)' : '条目正文（支持撤销/重做）'}</label>
+              <label class='td-label'>条目正文（支持撤销/重做）</label>
               ${renderQuickInsertHtml('td-aire-content')}
               ${renderSearchableTextareaHtml({ id: 'td-aire-content', value: cur.content || '', minHeight: '170px' })}
             </div>
@@ -1000,13 +956,8 @@ export const aiAssistantUiModule = {
         const addCnt = acceptedList.filter((x) => x.writeMode === 'add').length;
         const reviewRows = (ai.results || []).map((r, rIdx) => {
           const isAdd = r.writeMode === 'add';
-          const isRegex = r.itemType === 'regex';
-          const oldDiffTxt = isRegex
-            ? (isAdd ? '' : `查找正则: ${r.oldRegex?.find_regex || ''}\n---\n${r.oldRegex?.replace_string || ''}`)
-            : (isAdd ? '' : (r.oldPrompt?.content || ''));
-          const newDiffTxt = isRegex
-            ? `查找正则: ${r.newFindRegex || ''}\n---\n${r.newReplaceString || ''}`
-            : (r.newContent || '');
+          const oldDiffTxt = isAdd ? '' : (r.oldPrompt?.content || '');
+          const newDiffTxt = r.newContent || '';
           const lines = computeLineDiff(oldDiffTxt, newDiffTxt);
           const tagHtml = r.isAiNew
             ? "<span class='td-mode-tag ok'>AI 新增</span>"
@@ -1017,20 +968,18 @@ export const aiAssistantUiModule = {
                 <div class='td-mgr-row-left' style='flex-wrap:wrap;row-gap:4px;'>
                   <input type='checkbox' class='td-checkbox' data-action='ai-toggle-accept' data-ridx='${rIdx}' ${r.accepted ? 'checked' : ''} />
                   ${tagHtml}
-                  ${isRegex ? "<span class='td-mode-tag single'>正则</span>" : ''}
                   ${r.manualEdited ? "<span class='td-mode-tag multi'>已手动编辑</span>" : ''}
                   ${!r.isAiNew ? `<span class='td-idx-badge'>#${r.index + 1}</span>` : ''}
                   <span class='td-mgr-row-title is-wrap' style='flex:1 1 130px;' title='${escapeHtml(r.newName)}'>${escapeHtml(r.newName)}</span>
                 </div>
-                <span class='td-src-badge'>${isRegex ? '预设正则' : escapeHtml(r.newRole)} · ${r.newEnabled ? '开' : '关'}</span>
+                <span class='td-src-badge'>${escapeHtml(r.newRole)} · ${r.newEnabled ? '开' : '关'}</span>
               </div>
               ${renderAiReviewNoteHtml(r, rIdx)}
               <div class='td-mgr-row-actions'>
                 <button type='button' class='td-btn sm primary' data-action='ai-edit-result-content' data-ridx='${rIdx}'>${ICONS.eye} 编辑内容</button>
                 <button type='button' class='td-btn sm' data-action='ai-edit-result-attrs' data-ridx='${rIdx}'>${ICONS.edit} 属性</button>
-                ${isRegex ? `<button type='button' class='td-btn sm' data-action='ai-test-regex' data-ridx='${rIdx}'>测试</button>` : ''}
                 ${!r.isAiNew ? `<button type='button' class='td-btn sm ${isAdd ? 'warn' : ''}' data-action='ai-toggle-write-mode' data-ridx='${rIdx}'>${isAdd ? '切换为覆盖原条目' : '新增条目写入'}</button>` : ''}
-                ${isAdd && !isRegex ? `<button type='button' class='td-btn sm' data-action='ai-toggle-target-list' data-ridx='${rIdx}'>目标: ${r.targetList === 'prompts_unused' ? '未添加池' : '主列表'}</button>` : ''}
+                ${isAdd ? `<button type='button' class='td-btn sm' data-action='ai-toggle-target-list' data-ridx='${rIdx}'>目标: ${r.targetList === 'prompts_unused' ? '未添加池' : '主列表'}</button>` : ''}
               </div>
               <div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
             </div>`;
@@ -1154,22 +1103,6 @@ export const aiAssistantUiModule = {
       const k = actionEl.getAttribute('data-key') || '';
       if (state.previewCtx.type === 'pmAiEdit' && state.modal?.type === 'presetDetail') {
         const [listName, idxStr] = k.split('::');
-        if (listName === 'regex') {
-          const r = state.modal.regexes?.[Number(idxStr)];
-          if (!r) return true;
-          state.selectPopup = {
-            type: 'aiItemPreview',
-            title: r.script_name || r.id,
-            metas: [
-              `预设正则 #${Number(idxStr) + 1}`,
-              `状态: ${r.enabled ? '开启' : '关闭'}`,
-              r.run_on_edit ? '编辑时运行' : '',
-            ],
-            content: `查找正则 (Find Regex):\n${r.find_regex || ''}\n\n替换为 (Replace String):\n${r.replace_string || ''}`,
-          };
-          uiCtx.renderSelectPopup();
-          return true;
-        }
         const p = state.modal.data[listName]?.[Number(idxStr)];
         if (!p) return true;
         const posLabel = p.position?.type === 'in_chat' ? `@D${p.position.depth ?? 0}` : '相对位置';
@@ -1291,6 +1224,22 @@ export const aiAssistantUiModule = {
           persistAiEditDraft(state.previewCtx);
         },
       });
+      return true;
+    }
+    if (action === 'ai-select-all-visible' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
+      syncAiPreviewDraftInputs(previewLayerEl);
+      let added = 0;
+      previewLayerEl?.querySelectorAll("[data-action='ai-toggle-item'][data-key]").forEach((el) => {
+        const k = el.getAttribute('data-key');
+        if (k && !state.previewCtx.selectedKeys.has(k)) {
+          state.previewCtx.selectedKeys.add(k);
+          added++;
+        }
+      });
+      if (added > 0) {
+        persistAiEditDraft(state.previewCtx);
+        uiCtx.renderPreviewModal();
+      }
       return true;
     }
     if (action === 'ai-clear-selected' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
@@ -1492,13 +1441,13 @@ export const aiAssistantUiModule = {
         });
       return true;
     }
-    if (action === 'ai-view-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit' || state.previewCtx?.type === 'mvuAiUpdate')) {
+    if (action === 'ai-view-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit' || state.previewCtx?.type === 'mvuAiUpdate' || state.previewCtx?.type === 'regexAiEdit')) {
       if (!state.previewCtx.lastError) return true;
       state.selectPopup = { type: 'aiErrorDetail' };
       uiCtx.renderSelectPopup();
       return true;
     }
-    if (action === 'ai-clear-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit' || state.previewCtx?.type === 'mvuAiUpdate')) {
+    if (action === 'ai-clear-error' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'personaAiEdit' || state.previewCtx?.type === 'mvuAiUpdate' || state.previewCtx?.type === 'regexAiEdit')) {
       state.previewCtx.lastError = null;
       uiCtx.renderPreviewModal();
       return true;
@@ -1553,7 +1502,6 @@ export const aiAssistantUiModule = {
       state.selectPopup = {
         type: 'aiResultContentEdit',
         aiType: state.previewCtx.type,
-        itemType: r.itemType === 'regex' ? 'regex' : 'default',
         rIdx,
         history: null,
         historyIdx: 0,
@@ -1569,30 +1517,9 @@ export const aiAssistantUiModule = {
       state.selectPopup = {
         type: 'aiResultAttrEdit',
         aiType: state.previewCtx.type,
-        itemType: r.itemType === 'regex' ? 'regex' : 'default',
         rIdx,
       };
       uiCtx.renderSelectPopup();
-      return true;
-    }
-    if (action === 'ai-test-regex' && state.previewCtx?.type === 'pmAiEdit') {
-      const rIdx = Number(actionEl.getAttribute('data-ridx'));
-      const r = state.previewCtx.results?.[rIdx];
-      if (!r || r.itemType !== 'regex') return true;
-      const ai = state.previewCtx;
-      ai._pendingScrollTop = previewLayerEl?.querySelector('.td-picker-list')?.scrollTop || 0;
-      openRegexTestPreview({
-        title: r.newName || 'AI 正则结果',
-        findRegex: r.newFindRegex || '',
-        replaceString: r.newReplaceString || '',
-        trimStrings: r.newTrimStrings || r.oldRegex?.trim_strings || [],
-        returnPreviewCtx: ai,
-        onApplyBack: (next) => {
-          r.newFindRegex = next.find_regex;
-          r.newReplaceString = next.replace_string;
-          r.manualEdited = true;
-        },
-      });
       return true;
     }
     if (action === 'ai-edit-undo' && state.selectPopup?.type === 'aiResultContentEdit') {
@@ -1601,7 +1528,7 @@ export const aiAssistantUiModule = {
       pushAiEditSnapshot(selectLayerEl, sp, true);
       if (sp.historyIdx > 0) {
         sp.historyIdx--;
-        applyAiResultEditSnapshot(selectLayerEl, sp, sp.history[sp.historyIdx]);
+        applyAiResultEditSnapshot(selectLayerEl, sp.history[sp.historyIdx]);
         updateAiEditHistoryButtons(selectLayerEl, sp);
       }
       return true;
@@ -1611,7 +1538,7 @@ export const aiAssistantUiModule = {
       const sp = state.selectPopup;
       if (Array.isArray(sp.history) && sp.historyIdx < sp.history.length - 1) {
         sp.historyIdx++;
-        applyAiResultEditSnapshot(selectLayerEl, sp, sp.history[sp.historyIdx]);
+        applyAiResultEditSnapshot(selectLayerEl, sp.history[sp.historyIdx]);
         updateAiEditHistoryButtons(selectLayerEl, sp);
       }
       return true;
@@ -1625,16 +1552,11 @@ export const aiAssistantUiModule = {
       const selectLayerEl = uiCtx.getSelectLayer();
       const sp = state.selectPopup;
       pushAiEditSnapshot(selectLayerEl, sp, true);
-      const snap = readAiResultEditSnapshot(selectLayerEl, sp.itemType);
+      const snap = readAiResultEditSnapshot(selectLayerEl);
       const r = state.previewCtx?.results?.[sp.rIdx];
       if (r) {
         if (snap.name.trim()) r.newName = snap.name.trim();
-        if (sp.aiType === 'pmAiEdit' && r.itemType === 'regex') {
-          r.newFindRegex = snap.findRegex;
-          r.newReplaceString = snap.content;
-        } else {
-          r.newContent = snap.content;
-        }
+        r.newContent = snap.content;
         r.manualEdited = true;
       }
       if (sp.timer) { clearTimeout(sp.timer); sp.timer = null; }
@@ -1653,15 +1575,7 @@ export const aiAssistantUiModule = {
         const nameVal = (selectLayerEl?.querySelector('#td-aire-name')?.value ?? '').trim();
         if (nameVal) r.newName = nameVal;
         r.newEnabled = !!selectLayerEl?.querySelector('#td-aire-enabled')?.checked;
-        if (sp.aiType === 'pmAiEdit' && r.itemType === 'regex') {
-          const attrs = readRegexAttrFields(selectLayerEl, 'td-aire-r');
-          r.newSource = attrs.source;
-          r.newDestination = attrs.destination;
-          r.newRunOnEdit = attrs.run_on_edit;
-          r.newMinDepth = attrs.min_depth;
-          r.newMaxDepth = attrs.max_depth;
-          r.newTrimStrings = attrs.trim_strings;
-        } else if (sp.aiType === 'pmAiEdit') {
+        if (sp.aiType === 'pmAiEdit') {
           const roleVal = selectLayerEl?.querySelector('#td-aire-role')?.value || 'system';
           r.newRole = ['system', 'user', 'assistant'].includes(roleVal) ? roleVal : 'system';
         } else if (sp.aiType === 'wbAiEdit') {
@@ -1714,41 +1628,9 @@ export const aiAssistantUiModule = {
       let updated = 0;
       let added = 0;
       if (state.previewCtx.type === 'pmAiEdit' && state.modal?.type === 'presetDetail') {
-        const addedByList = { prompts: [], prompts_unused: [], regex: [] };
+        const addedByList = { prompts: [], prompts_unused: [] };
         (state.previewCtx.results || []).forEach((r) => {
           if (!r.accepted) return;
-          if (r.itemType === 'regex') {
-            if (r.writeMode === 'add') {
-              const newReg = buildDefaultPresetRegex({
-                script_name: r.newName,
-                enabled: r.newEnabled,
-                find_regex: r.newFindRegex || '',
-                replace_string: r.newReplaceString || '',
-                source: r.newSource,
-                destination: r.newDestination,
-                run_on_edit: r.newRunOnEdit,
-                min_depth: r.newMinDepth,
-                max_depth: r.newMaxDepth,
-                trim_strings: r.newTrimStrings,
-              });
-              addedByList.regex.push(newReg);
-              added++;
-            } else {
-              const target = state.modal.regexes?.[r.index]; if (!target) return;
-              target.script_name = r.newName;
-              target.enabled = !!r.newEnabled;
-              target.find_regex = r.newFindRegex ?? '';
-              target.replace_string = r.newReplaceString ?? '';
-              if (r.newSource) target.source = JSON.parse(JSON.stringify(r.newSource));
-              if (r.newDestination) target.destination = JSON.parse(JSON.stringify(r.newDestination));
-              if (r.newRunOnEdit !== undefined) target.run_on_edit = !!r.newRunOnEdit;
-              if (r.newMinDepth !== undefined) target.min_depth = r.newMinDepth;
-              if (r.newMaxDepth !== undefined) target.max_depth = r.newMaxDepth;
-              if (Array.isArray(r.newTrimStrings)) target.trim_strings = r.newTrimStrings.slice();
-              updated++;
-            }
-            return;
-          }
           if (r.writeMode === 'add') {
             const targetList = r.targetList === 'prompts_unused' ? 'prompts_unused' : 'prompts';
             const newPrompt = buildNewPromptEntry({
@@ -1761,7 +1643,9 @@ export const aiAssistantUiModule = {
             addedByList[targetList].push(newPrompt);
             added++;
           } else {
-            const target = state.modal.data[r.listName]?.[r.index]; if (!target) return;
+            const list = state.modal.data[r.listName] || [];
+            const target = (r.oldPrompt?.id ? list.find((p) => p && p.id === r.oldPrompt.id) : null) || list[r.index];
+            if (!target) return;
             target.name = r.newName; target.role = r.newRole; target.enabled = r.newEnabled;
             if (typeof target.content === 'string' || r.newContent.length > 0 || !PRESET_SYSTEM_IDS.has(target.id)) target.content = r.newContent;
             updated++;
@@ -1773,11 +1657,6 @@ export const aiAssistantUiModule = {
             state.modal.data[ln].unshift(...addedByList[ln]);
           }
         });
-        if (addedByList.regex.length > 0) {
-          state.modal.regexes = Array.isArray(state.modal.regexes) ? state.modal.regexes : [];
-          state.modal.regexes.unshift(...addedByList.regex);
-          state.modal.tab = 'regex';
-        }
         if (updated + added > 0) state.modal.dirty = true;
         if (state.previewCtx.draftKey) getAiJobsMap().delete(state.previewCtx.draftKey);
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
@@ -1802,7 +1681,11 @@ export const aiAssistantUiModule = {
             addedEntries.push(newEntry);
             added++;
           } else {
-            const target = state.modal.entries?.[r.index]; if (!target) return;
+            const list = state.modal.entries || [];
+            const target = (r.uid !== undefined && r.uid !== null && r.uid !== -1
+              ? list.find((e) => e && Number(e.uid) === Number(r.uid))
+              : null) || list[r.index];
+            if (!target) return;
             target.name = r.newName; target.enabled = r.newEnabled; target.content = r.newContent;
             target.strategy = target.strategy || { type: 'selective', keys: [], keys_secondary: { logic: 'and_any', keys: [] }, scan_depth: 'same_as_global' };
             if (r.newStrategyType) target.strategy.type = r.newStrategyType;
@@ -1830,7 +1713,7 @@ export const aiAssistantUiModule = {
     const target = e.target;
     if (!target) return false;
     const id = target.id || '';
-    if (state.selectPopup?.type === 'aiResultContentEdit' && ['td-aire-name', 'td-aire-find-regex', 'td-aire-content'].includes(id)) {
+    if (state.selectPopup?.type === 'aiResultContentEdit' && ['td-aire-name', 'td-aire-content'].includes(id)) {
       const selectLayerEl = uiCtx.getSelectLayer();
       const isLarge = e.inputType === 'insertFromPaste' || e.inputType === 'deleteByCut';
       if (isLarge) pushAiEditSnapshot(selectLayerEl, state.selectPopup, true);

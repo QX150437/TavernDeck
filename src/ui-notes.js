@@ -22,12 +22,14 @@ function getPreviewFontSize() {
 const noteStore = {
   loaded: false,
   loading: false,
+  loadError: '',
   metaTs: -1,
   items: [],
   folders: [],
   categories: DEFAULT_NOTE_TAGS.slice(),
 };
 let noteWriteChain = Promise.resolve();
+let noteLoadPromise = null;
 let noteSearchTimer = null;
 
 function scheduleNotesRender() {
@@ -57,31 +59,46 @@ function getNotesMeta() {
 async function ensureNotesLoaded(force = false) {
   const meta = getNotesMeta();
   const curMetaTs = Number(meta?.updatedAt) || 0;
-  if (!force && noteStore.loaded && noteStore.metaTs === curMetaTs) return noteStore;
-  if (noteStore.loading) return noteStore;
+  if (!force && noteStore.loaded && !noteStore.loadError && noteStore.metaTs === curMetaTs) return noteStore;
+  if (noteLoadPromise && !force) return noteLoadPromise;
   noteStore.loading = true;
-  try {
-    const doc = await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '');
-    noteStore.items = Array.isArray(doc?.items) ? doc.items : [];
-    noteStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
-    noteStore.categories = Array.isArray(doc?.categories)
-      ? doc.categories.filter((x) => typeof x === 'string' && x.trim())
-      : DEFAULT_NOTE_TAGS.slice();
-    noteStore.loaded = true;
-    noteStore.metaTs = curMetaTs;
-  } catch (e) {
-    logWarn('读取后端笔记文件失败', e);
-    noteStore.items = [];
-    noteStore.folders = [];
-    noteStore.categories = DEFAULT_NOTE_TAGS.slice();
-    noteStore.loaded = true;
-  } finally {
-    noteStore.loading = false;
-  }
-  return noteStore;
+  noteLoadPromise = (async () => {
+    try {
+      const doc = await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '', { throwOnError: true });
+      if ((!doc || typeof doc !== 'object') && Number(meta?.count) > 0) {
+        noteStore.loadError = '未读取到已有笔记文件，已阻止空数据覆写';
+        noteStore.loaded = false;
+        logWarn(noteStore.loadError);
+        return noteStore;
+      }
+      noteStore.items = Array.isArray(doc?.items) ? doc.items : [];
+      noteStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
+      noteStore.categories = Array.isArray(doc?.categories)
+        ? doc.categories.filter((x) => typeof x === 'string' && x.trim())
+        : DEFAULT_NOTE_TAGS.slice();
+      noteStore.loadError = '';
+      noteStore.loaded = true;
+      noteStore.metaTs = curMetaTs;
+    } catch (e) {
+      logWarn('读取后端笔记文件失败', e);
+      noteStore.loadError = e?.message || String(e);
+      noteStore.loaded = false;
+    } finally {
+      noteStore.loading = false;
+      noteLoadPromise = null;
+    }
+    return noteStore;
+  })();
+  return noteLoadPromise;
 }
 
 function persistNotesToBackend() {
+  const meta = getNotesMeta();
+  if (noteStore.loadError || (!noteStore.loaded && Number(meta?.count) > 0)) {
+    const errMsg = noteStore.loadError || '笔记尚未成功加载';
+    notify('error', `笔记读取异常，已阻止覆写保存：${errMsg}`);
+    return Promise.resolve();
+  }
   const snapshot = {
     app: 'TavernDeck',
     updatedAt: Date.now(),
@@ -107,6 +124,54 @@ function persistNotesToBackend() {
     notify('warning', `笔记写入后端失败：${err?.message || err}`);
   });
   return noteWriteChain;
+}
+
+export function appendNoteFromExternal(noteObj) {
+  if (!noteObj) return Promise.resolve(false);
+  const task = noteWriteChain.then(async () => {
+    const meta = getNotesMeta();
+    const curMetaTs = Number(meta?.updatedAt) || 0;
+    if (!noteStore.loaded || noteStore.loadError || noteStore.metaTs !== curMetaTs) {
+      const doc = await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '', { throwOnError: true });
+      if ((!doc || typeof doc !== 'object') && Number(meta?.count) > 0) {
+        noteStore.loadError = '未读取到已有笔记文件，已阻止空数据覆写';
+        throw new Error(noteStore.loadError);
+      }
+      noteStore.items = Array.isArray(doc?.items) ? doc.items : [];
+      noteStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
+      noteStore.categories = Array.isArray(doc?.categories)
+        ? doc.categories.filter((x) => typeof x === 'string' && x.trim())
+        : DEFAULT_NOTE_TAGS.slice();
+      noteStore.loadError = '';
+      noteStore.loaded = true;
+      noteStore.metaTs = curMetaTs;
+    }
+    noteStore.items.unshift(noteObj);
+    const snapshot = {
+      app: 'TavernDeck',
+      updatedAt: Date.now(),
+      folders: JSON.parse(JSON.stringify(noteStore.folders)),
+      categories: noteStore.categories.slice(),
+      items: JSON.parse(JSON.stringify(noteStore.items)),
+    };
+    const res = await writeBackendJsonFile(NOTE_FILE_NAME, snapshot, { prevFileName: meta?.fileName || '' });
+    state.store.extensions = state.store.extensions || {};
+    state.store.extensions.notesMeta = {
+      fileName: res.fileName || NOTE_FILE_NAME,
+      count: snapshot.items.length,
+      folderCount: snapshot.folders.length,
+      bytes: res.bytes,
+      updatedAt: snapshot.updatedAt,
+    };
+    noteStore.metaTs = snapshot.updatedAt;
+    saveStore(state.store, { silent: true });
+    if (state.panelOpen && state.modal?.type === 'notes') uiCtx.renderModal();
+    return true;
+  });
+  noteWriteChain = task.catch((err) => {
+    logWarn('写入后端笔记文件失败', err);
+  });
+  return task;
 }
 
 function saveNoteCategories(list) {
@@ -289,8 +354,6 @@ function renderNotesModal(m, modalLayerEl) {
       <button type='button' class='td-chip sm td-bar-fixed-btn' data-action='note-open-folder-mgr'>${ICONS.folderPlus} 管理文件夹</button>
     </div>`;
 
-  const folderMgrHtml = '';
-
   const noteTagSummary = getAllNoteTagsSummary(scopedNotes);
   const allNoteTagNames = noteTagSummary.map((x) => x.tag);
 
@@ -369,7 +432,6 @@ function renderNotesModal(m, modalLayerEl) {
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
         ${folderChipsHtml}
-        ${folderMgrHtml}
         <div class='td-jrn-quick-box'>
           <div style='display:flex;gap:6px;align-items:flex-end;'>
             <textarea class='td-textarea td-scroll' id='td-note-quick-input' style='flex:1;min-height:50px;height:56px;padding:7px 9px;font-size:13px;font-family:inherit;' placeholder='随手记下角色生日、喜好、约定...（Ctrl+Enter 快捷保存）'>${escapeHtml(m.draftContent || '')}</textarea>
@@ -549,6 +611,9 @@ export const notesUiModule = {
       if (!note) return false;
       const folders = noteStore.folders;
       if (!Array.isArray(sp.tags)) sp.tags = getNoteTags(note);
+      if (sp.draftTitle === undefined) sp.draftTitle = note.title || '';
+      if (sp.draftFolder === undefined) sp.draftFolder = note.folderId || '';
+      if (sp.draftNote === undefined) sp.draftNote = note.note || '';
       const allNoteTagNames = getAllNoteTagsSummary(noteStore.items).map((x) => x.tag);
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-sm'>
@@ -559,13 +624,13 @@ export const notesUiModule = {
           <div class='td-modal-body' style='gap:8px;'>
             <div class='td-field'>
               <label class='td-label'>标题（可选）</label>
-              <input class='td-input' id='td-note-qe-title' type='text' value='${escapeHtml(note.title || '')}' placeholder='输入笔记标题...' />
+              <input class='td-input' id='td-note-qe-title' type='text' value='${escapeHtml(sp.draftTitle)}' placeholder='输入笔记标题...' />
             </div>
             <div class='td-field'>
               <label class='td-label'>所属文件夹</label>
               <select class='td-select' id='td-note-qe-folder' style='flex:none;width:100%;height:36px;'>
-                <option value='' ${!note.folderId ? 'selected' : ''}>未归类</option>
-                ${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${note.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
+                <option value='' ${!sp.draftFolder ? 'selected' : ''}>未归类</option>
+                ${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${sp.draftFolder === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
               </select>
             </div>
             <div class='td-field'>
@@ -580,7 +645,7 @@ export const notesUiModule = {
             </div>
             <div class='td-field'>
               <label class='td-label'>备注 / 批注</label>
-              <textarea class='td-textarea td-scroll' id='td-note-qe-note' style='min-height:66px;height:78px;font-family:inherit;font-size:13px;'>${escapeHtml(note.note || '')}</textarea>
+              <textarea class='td-textarea td-scroll' id='td-note-qe-note' style='min-height:66px;height:78px;font-family:inherit;font-size:13px;'>${escapeHtml(sp.draftNote)}</textarea>
             </div>
           </div>
           <div class='td-modal-foot'>
@@ -625,6 +690,9 @@ export const notesUiModule = {
     const fName = note.folderId ? (noteStore.folders.find((f) => f.id === note.folderId)?.name || '') : '';
     if (pc._draftNoteId !== note.id) {
       pc._draftNoteId = note.id;
+      pc.draftTitle = note.title || '';
+      pc.draftFolder = note.folderId || '';
+      pc.draftNote = note.note || '';
       pc.draftTags = getNoteTags(note);
     }
     const allNoteTagNames = getAllNoteTagsSummary(noteStore.items).map((x) => x.tag);
@@ -682,8 +750,8 @@ export const notesUiModule = {
               <summary class='td-attr-diff-head' data-action='note-detail-toggle-meta'><span>编辑标题、文件夹、标签与备注</span></summary>
               <div style='padding:8px 10px;display:flex;flex-direction:column;gap:7px;border-top:1px solid var(--td-border);'>
                 <div class='td-form-grid'>
-                  <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-note-det-title' type='text' value='${escapeHtml(note.title || '')}' style='height:32px;font-size:12.5px;' /></div>
-                  <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-note-det-folder' style='flex:none;width:100%;height:32px;font-size:12.5px;'><option value='' ${!note.folderId ? 'selected' : ''}>未归类</option>${noteStore.folders.map((f) => `<option value='${escapeHtml(f.id)}' ${note.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
+                  <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-note-det-title' type='text' value='${escapeHtml(pc.draftTitle ?? note.title ?? '')}' style='height:32px;font-size:12.5px;' /></div>
+                  <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-note-det-folder' style='flex:none;width:100%;height:32px;font-size:12.5px;'><option value='' ${!(pc.draftFolder ?? note.folderId) ? 'selected' : ''}>未归类</option>${noteStore.folders.map((f) => `<option value='${escapeHtml(f.id)}' ${(pc.draftFolder ?? note.folderId) === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
                 </div>
                 <div class='td-field'><label class='td-label'>标签（可多选）</label>${renderTagCheckboxesHtml({
                   allTags: allNoteTagNames,
@@ -692,7 +760,7 @@ export const notesUiModule = {
                   addInputId: 'td-note-det-tag-add',
                   addAction: 'note-det-add-tag',
                 })}</div>
-                <div class='td-field'><label class='td-label'>笔记备注 / 批注</label><textarea class='td-textarea td-scroll' id='td-note-det-note' style='min-height:54px;height:62px;font-size:12.5px;font-family:inherit;'>${escapeHtml(note.note || '')}</textarea></div>
+                <div class='td-field'><label class='td-label'>笔记备注 / 批注</label><textarea class='td-textarea td-scroll' id='td-note-det-note' style='min-height:54px;height:62px;font-size:12.5px;font-family:inherit;'>${escapeHtml(pc.draftNote ?? note.note ?? '')}</textarea></div>
                 <div style='display:flex;justify-content:flex-end;'><button type='button' class='td-btn sm primary' data-action='note-detail-save-meta'>${ICONS.save} 保存信息</button></div>
               </div>
             </details>
@@ -715,7 +783,7 @@ export const notesUiModule = {
 
     if (action === 'open-notes') {
       const meta = getCurrentChatMeta();
-      state.modal = { type: 'notes', scope: meta.chatId ? 'chat' : 'all', folderFilter: 'all', tagFilter: 'all', draftTags: [], draftContent: '', query: '', editingId: null, folderMgrOpen: false };
+      state.modal = { type: 'notes', scope: meta.chatId ? 'chat' : 'all', folderFilter: 'all', tagFilter: 'all', draftTags: [], draftContent: '', query: '', editingId: null };
       uiCtx.renderModal();
       ensureNotesLoaded().then(() => { if (state.modal?.type === 'notes') uiCtx.renderModal(); });
       return true;
@@ -1004,6 +1072,9 @@ export const notesUiModule = {
         return true;
       }
       if (action === 'note-qe-add-tag') {
+        sp.draftTitle = selectLayerEl?.querySelector('#td-note-qe-title')?.value ?? sp.draftTitle;
+        sp.draftFolder = selectLayerEl?.querySelector('#td-note-qe-folder')?.value ?? sp.draftFolder;
+        sp.draftNote = selectLayerEl?.querySelector('#td-note-qe-note')?.value ?? sp.draftNote;
         const inp = selectLayerEl?.querySelector('#td-note-qe-tag-add');
         const names = parseNoteTagsInput(inp?.value || '');
         if (names.length === 0) return true;
@@ -1107,7 +1178,15 @@ export const notesUiModule = {
         if (valEl) valEl.textContent = `${nextSz}px`;
         return true;
       }
-      if (action === 'note-detail-fullscreen') { pc.isFullscreen = !pc.isFullscreen; uiCtx.renderPreviewModal(); return true; }
+      if (action === 'note-detail-fullscreen') {
+        const pl = uiCtx.getPreviewLayer();
+        if (pl?.querySelector('#td-note-det-title')) pc.draftTitle = pl.querySelector('#td-note-det-title').value;
+        if (pl?.querySelector('#td-note-det-folder')) pc.draftFolder = pl.querySelector('#td-note-det-folder').value;
+        if (pl?.querySelector('#td-note-det-note')) pc.draftNote = pl.querySelector('#td-note-det-note').value;
+        pc.isFullscreen = !pc.isFullscreen;
+        uiCtx.renderPreviewModal();
+        return true;
+      }
       if (action === 'note-detail-step') {
         const dir = Number(actionEl.getAttribute('data-dir')) || 0;
         const navIds = Array.isArray(pc.navIds) ? pc.navIds : [];
@@ -1131,6 +1210,9 @@ export const notesUiModule = {
       }
       if (action === 'note-det-add-tag') {
         const pl = uiCtx.getPreviewLayer();
+        pc.draftTitle = pl?.querySelector('#td-note-det-title')?.value ?? pc.draftTitle;
+        pc.draftFolder = pl?.querySelector('#td-note-det-folder')?.value ?? pc.draftFolder;
+        pc.draftNote = pl?.querySelector('#td-note-det-note')?.value ?? pc.draftNote;
         const inp = pl?.querySelector('#td-note-det-tag-add');
         const names = parseNoteTagsInput(inp?.value || '');
         if (names.length === 0) return true;
@@ -1151,6 +1233,9 @@ export const notesUiModule = {
           setNoteTags(note, finalTags);
           note.note = (pl.querySelector('#td-note-det-note')?.value || '').trim();
           note.updatedAt = Date.now();
+          pc.draftTitle = note.title;
+          pc.draftFolder = note.folderId;
+          pc.draftNote = note.note;
           pc.draftTags = finalTags.slice();
           persistNotesToBackend();
           uiCtx.renderPreviewModal();
@@ -1191,55 +1276,6 @@ export const notesUiModule = {
     if (action === 'note-open-export') { state.selectPopup = { type: 'noteExport', scope: 'visible' }; uiCtx.renderSelectPopup(); return true; }
     if (action === 'note-set-folder') { m.folderFilter = actionEl.getAttribute('data-folder') || 'all'; uiCtx.renderModal(); return true; }
     if (action === 'note-open-folder-mgr') { state.selectPopup = { type: 'noteFolderManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
-    if (action === 'note-folder-add') {
-      const inp = modalLayerEl?.querySelector('#td-note-folder-new-input');
-      const name = (inp?.value || '').trim();
-      if (!name) { notify('warning', '请输入文件夹名称'); inp?.focus(); return true; }
-      if (noteStore.folders.some((f) => f.name === name)) { notify('info', `文件夹「${name}」已存在`); return true; }
-      noteStore.folders.push({ id: genId(), name, createdAt: Date.now() });
-      persistNotesToBackend();
-      uiCtx.renderModal();
-      modalLayerEl?.querySelector('#td-note-folder-new-input')?.focus();
-      notify('success', `已创建文件夹「${name}」`);
-      return true;
-    }
-    if (action === 'note-folder-rename') {
-      const fid = actionEl.getAttribute('data-id') || '';
-      const folder = noteStore.folders.find((f) => f.id === fid);
-      if (!folder) return true;
-      openPrompt({
-        title: `重命名文件夹 · ${folder.name}`, placeholder: '请输入新文件夹名称', defaultValue: folder.name, confirmText: '保存',
-        onConfirm: (rawName) => {
-          const nextName = String(rawName || '').trim();
-          if (!nextName || nextName === folder.name) return;
-          folder.name = nextName;
-          persistNotesToBackend();
-          uiCtx.renderModal();
-          notify('success', `已重命名为「${nextName}」`);
-        },
-      });
-      return true;
-    }
-    if (action === 'note-folder-del') {
-      const fid = actionEl.getAttribute('data-id') || '';
-      const folder = noteStore.folders.find((f) => f.id === fid);
-      if (!folder) return true;
-      const usedCnt = noteStore.items.filter((n) => n && n.folderId === fid).length;
-      confirmBySetting('deleteData', {
-        title: '删除文件夹确认',
-        message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条笔记将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
-        confirmText: '确认删除',
-        onConfirm: () => {
-          noteStore.folders = noteStore.folders.filter((f) => f.id !== fid);
-          if (usedCnt > 0) noteStore.items.forEach((n) => { if (n && n.folderId === fid) n.folderId = ''; });
-          if (m.folderFilter === fid) m.folderFilter = 'all';
-          persistNotesToBackend();
-          uiCtx.renderModal();
-          notify('info', `已删除文件夹「${folder.name}」`);
-        },
-      });
-      return true;
-    }
     if (action === 'note-toggle-batch') {
       m.batchMode = !m.batchMode;
       if (!m.batchMode) m.selectedIds = new Set();

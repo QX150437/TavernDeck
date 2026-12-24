@@ -231,10 +231,16 @@ function saveCustomApiList(list) {
 }
 
 export function isApiSecretsEncrypted() {
+  if (secretsLoaded) {
+    return !!(memEncryptedDoc?.encrypted || state.store?.extensions?.apiSecurity?.lockEnabled);
+  }
   return !!(memEncryptedDoc?.encrypted || state.store?.extensions?.apiSecretsMeta?.encrypted || state.store?.extensions?.apiSecurity?.lockEnabled);
 }
 
 export function isApiSecretsLocked() {
+  if (secretsLoaded) {
+    return !!(memEncryptedDoc?.encrypted && !memMasterKey);
+  }
   if (!memEncryptedDoc?.encrypted) {
     return !!state.store?.extensions?.apiSecretsMeta?.encrypted && !memMasterKey;
   }
@@ -260,10 +266,16 @@ export async function ensureApiSecretsLoaded(force = false) {
 
   secretsLoading = (async () => {
     try {
-      const doc = await readBackendJsonFile(API_SECRETS_FILE, meta?.fileName || '');
+      const doc = await readBackendJsonFile(API_SECRETS_FILE, meta?.fileName || '', { throwOnError: true });
       if (!doc || typeof doc !== 'object') {
+        if (meta?.encrypted || state.store?.extensions?.apiSecurity?.lockEnabled) {
+          logWarn('检测到加密密钥库元数据，但未读取到后端密钥文件，已保留锁定状态防止明文覆写（如需重建请在安全设置中重置密钥）');
+          secretsLoaded = false;
+          return { locked: true, encrypted: true, missing: true };
+        }
         memBackendKeys = {};
         memEncryptedDoc = null;
+        memMasterKey = null;
         secretsLoaded = true;
         secretsMetaTs = curMetaTs;
         return { locked: false, encrypted: false };
@@ -308,8 +320,8 @@ export async function ensureApiSecretsLoaded(force = false) {
       return { locked: false, encrypted: false };
     } catch (e) {
       logWarn('读取后端 API 密钥文件失败', e);
-      secretsLoaded = true;
-      return { locked: isApiSecretsLocked(), encrypted: isApiSecretsEncrypted() };
+      secretsLoaded = false;
+      return { locked: isApiSecretsLocked(), encrypted: isApiSecretsEncrypted(), error: e?.message || String(e) };
     } finally {
       secretsLoading = null;
     }
@@ -317,14 +329,14 @@ export async function ensureApiSecretsLoaded(force = false) {
   return secretsLoading;
 }
 
-async function persistBackendKeys() {
+async function persistBackendKeys(forceEncMode = undefined) {
   const keysCopy = Object.assign({}, memBackendKeys);
-  const encMode = isApiSecretsEncrypted();
+  const encMode = forceEncMode !== undefined ? !!forceEncMode : isApiSecretsEncrypted();
   if (encMode && !memMasterKey) {
     throw new Error('密钥库已锁定，请先输入主密码解锁后再保存');
   }
   const saltB64 = memEncryptedDoc?.salt || '';
-  secretsWriteChain = secretsWriteChain.then(async () => {
+  const task = secretsWriteChain.then(async () => {
     const ext = (state.store.extensions = state.store.extensions || {});
     const prevMeta = ext.apiSecretsMeta || null;
     const payload = (encMode && memMasterKey)
@@ -337,12 +349,8 @@ async function persistBackendKeys() {
           keys: keysCopy,
           updatedAt: Date.now(),
         };
-    if (payload.encrypted) {
-      memEncryptedDoc = payload;
-    } else {
-      memEncryptedDoc = null;
-    }
     const res = await writeBackendJsonFile(API_SECRETS_FILE, payload, { prevFileName: prevMeta?.fileName || '' });
+    memEncryptedDoc = payload.encrypted ? payload : null;
     ext.apiSecretsMeta = {
       fileName: res.fileName || API_SECRETS_FILE,
       bytes: res.bytes,
@@ -352,7 +360,10 @@ async function persistBackendKeys() {
     secretsMetaTs = payload.updatedAt;
     saveStore(state.store, { silent: true });
   });
-  return secretsWriteChain;
+  secretsWriteChain = task.catch((err) => {
+    logWarn('写入后端 API 密钥队列异常', err);
+  });
+  return task;
 }
 
 export async function unlockApiSecretsWithPassword(password) {
@@ -394,13 +405,23 @@ export async function enableApiMasterPassword(password, keepUnlockedOnReload = t
   if (!getCryptoSubtle()) throw new Error('当前环境不支持 Web Crypto 加密（需 HTTPS 或 localhost）');
   await ensureApiSecretsLoaded(false);
   if (isApiSecretsLocked()) throw new Error('当前已存在主密码，请先解锁或使用修改主密码');
+  const prevMasterKey = memMasterKey;
+  const prevEncryptedDoc = memEncryptedDoc;
+  const prevSecCfg = getApiSecurityConfig();
   const saltBytes = window.crypto.getRandomValues(new Uint8Array(16));
   const saltB64 = bytesToBase64(saltBytes);
   const key = await deriveAesKeyFromPassword(pwd, saltBytes);
   memMasterKey = key;
   memEncryptedDoc = { encrypted: true, salt: saltB64 };
   saveApiSecurityConfig({ lockEnabled: true, keepUnlockedOnReload: !!keepUnlockedOnReload });
-  await persistBackendKeys();
+  try {
+    await persistBackendKeys();
+  } catch (err) {
+    memMasterKey = prevMasterKey;
+    memEncryptedDoc = prevEncryptedDoc;
+    saveApiSecurityConfig(prevSecCfg);
+    throw err;
+  }
   if (keepUnlockedOnReload) {
     await saveSessionUnlockCache(key, saltB64);
   } else {
@@ -413,13 +434,23 @@ export async function changeApiMasterPassword(oldPassword, newPassword, keepUnlo
   const nextPwd = String(newPassword || '');
   if (nextPwd.length < 4) throw new Error('新主密码至少需要 4 个字符');
   await unlockApiSecretsWithPassword(oldPassword);
+  const prevMasterKey = memMasterKey;
+  const prevEncryptedDoc = memEncryptedDoc;
+  const prevSecCfg = getApiSecurityConfig();
   const saltBytes = window.crypto.getRandomValues(new Uint8Array(16));
   const saltB64 = bytesToBase64(saltBytes);
   const nextKey = await deriveAesKeyFromPassword(nextPwd, saltBytes);
   memMasterKey = nextKey;
   memEncryptedDoc = { encrypted: true, salt: saltB64 };
   saveApiSecurityConfig({ lockEnabled: true, keepUnlockedOnReload: !!keepUnlockedOnReload });
-  await persistBackendKeys();
+  try {
+    await persistBackendKeys();
+  } catch (err) {
+    memMasterKey = prevMasterKey;
+    memEncryptedDoc = prevEncryptedDoc;
+    saveApiSecurityConfig(prevSecCfg);
+    throw err;
+  }
   if (keepUnlockedOnReload) {
     await saveSessionUnlockCache(nextKey, saltB64);
   } else {
@@ -430,11 +461,21 @@ export async function changeApiMasterPassword(oldPassword, newPassword, keepUnlo
 
 export async function disableApiMasterPassword(password) {
   await unlockApiSecretsWithPassword(password);
+  const prevMasterKey = memMasterKey;
+  const prevEncryptedDoc = memEncryptedDoc;
+  const prevSecCfg = getApiSecurityConfig();
   memEncryptedDoc = null;
   memMasterKey = null;
+  saveApiSecurityConfig({ lockEnabled: false, keepUnlockedOnReload: prevSecCfg.keepUnlockedOnReload });
+  try {
+    await persistBackendKeys(false);
+  } catch (err) {
+    memMasterKey = prevMasterKey;
+    memEncryptedDoc = prevEncryptedDoc;
+    saveApiSecurityConfig(prevSecCfg);
+    throw err;
+  }
   clearSessionUnlockCache();
-  saveApiSecurityConfig({ lockEnabled: false, keepUnlockedOnReload: getApiSecurityConfig().keepUnlockedOnReload });
-  await persistBackendKeys();
   return true;
 }
 
@@ -496,17 +537,23 @@ export async function saveCustomApiItem({
   let sessDirty = false;
 
   if (keepOldKey && existing) {
-    nextKey = getApiKeyValue(targetId);
     if (storageMode === 'session' && existing.keyStorage !== 'session') {
+      if (isApiSecretsLocked()) {
+        throw new Error('后端密钥库当前已锁定，请先解锁后再将持久密钥转为仅本次会话记住');
+      }
+      nextKey = getApiKeyValue(targetId);
       if (nextKey) { sessMap[targetId] = nextKey; sessDirty = true; }
-      if (memBackendKeys[targetId] && !isApiSecretsLocked()) {
+      if (memBackendKeys[targetId]) {
         delete memBackendKeys[targetId];
         backendDirty = true;
       }
     } else if (storageMode === 'backend' && existing.keyStorage === 'session') {
+      nextKey = getApiKeyValue(targetId);
       if (isApiSecretsLocked()) throw new Error('后端密钥库已锁定，无法将临时密钥转为持久保存');
       if (nextKey) { memBackendKeys[targetId] = nextKey; backendDirty = true; }
       if (sessMap[targetId]) { delete sessMap[targetId]; sessDirty = true; }
+    } else {
+      nextKey = getApiKeyValue(targetId);
     }
   } else {
     nextKey = String(apiKey || '').trim();
@@ -529,8 +576,20 @@ export async function saveCustomApiItem({
     }
   }
 
+  const prevBackendExists = Object.prototype.hasOwnProperty.call(memBackendKeys, targetId);
+  const prevBackendVal = memBackendKeys[targetId];
+  const prevSessMap = sessDirty ? readSessionKeysMap() : null;
   if (sessDirty) writeSessionKeysMap(sessMap);
-  if (backendDirty) await persistBackendKeys();
+  if (backendDirty) {
+    try {
+      await persistBackendKeys();
+    } catch (err) {
+      if (prevBackendExists) memBackendKeys[targetId] = prevBackendVal;
+      else delete memBackendKeys[targetId];
+      if (prevSessMap) writeSessionKeysMap(prevSessMap);
+      throw err;
+    }
+  }
 
   const now = Date.now();
   const nextEntry = {
@@ -559,9 +618,15 @@ export async function deleteCustomApiItem(id) {
     delete sessMap[clean];
     writeSessionKeysMap(sessMap);
   }
+  let orphanBackendKey = false;
   if (memBackendKeys[clean] && !isApiSecretsLocked()) {
     delete memBackendKeys[clean];
     await persistBackendKeys();
+  } else if (isApiSecretsLocked() && getCustomApiById(clean)?.keyStorage === 'backend') {
+    orphanBackendKey = true;
+  }
+  if (orphanBackendKey) {
+    notify('warning', '已删除配置项；因密钥库处于锁定状态，加密文件中的原 Key 暂未清理，解锁后不会再生效');
   }
   const list = getCustomApiList().filter((x) => x.id !== clean);
   saveCustomApiList(list);
