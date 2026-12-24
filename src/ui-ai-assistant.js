@@ -658,6 +658,7 @@ function renderAiEditSetupHtml({ title, ai, items, itemLabelFn }) {
           <div class='td-ai-sec-row'>
             <div style='display:flex;align-items:center;gap:5px;min-width:0;'>
               <label class='td-label' data-role='ai-selected-label' style='margin:0;white-space:nowrap;'>待编辑条目 (已选 ${ai.selectedKeys.size})</label>
+              <button type='button' class='td-chip sm' data-action='ai-select-all-visible' title='全选当前可见条目'>全选</button>
               <button type='button' class='td-chip sm' data-action='ai-clear-selected' ${ai.selectedKeys.size > 0 ? '' : 'disabled'} title='清除已勾选条目'>清除</button>
             </div>
             <div class='td-search-input-wrap' style='flex:1;max-width:170px;'>
@@ -1223,6 +1224,22 @@ export const aiAssistantUiModule = {
           persistAiEditDraft(state.previewCtx);
         },
       });
+      return true;
+    }
+    if (action === 'ai-select-all-visible' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
+      syncAiPreviewDraftInputs(previewLayerEl);
+      let added = 0;
+      previewLayerEl?.querySelectorAll("[data-action='ai-toggle-item'][data-key]").forEach((el) => {
+        const k = el.getAttribute('data-key');
+        if (k && !state.previewCtx.selectedKeys.has(k)) {
+          state.previewCtx.selectedKeys.add(k);
+          added++;
+        }
+      });
+      if (added > 0) {
+        persistAiEditDraft(state.previewCtx);
+        uiCtx.renderPreviewModal();
+      }
       return true;
     }
     if (action === 'ai-clear-selected' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {

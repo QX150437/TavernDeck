@@ -395,6 +395,7 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
           <div class='td-ai-sec-row'>
             <div style='display:flex;align-items:center;gap:5px;'>
               <label class='td-label' data-role='rm-ai-sel-label' style='margin:0;white-space:nowrap;'>待编辑正则 (已选 ${ai.selectedKeys.size})</label>
+              <button type='button' class='td-chip sm' data-action='rm-ai-select-all' title='全选当前可见正则'>全选</button>
               <button type='button' class='td-chip sm' data-action='rm-ai-clear-selected' ${ai.selectedKeys.size > 0 ? '' : 'disabled'}>清除</button>
             </div>
             <input class='td-input' id='td-rm-ai-search' type='text' placeholder='筛选正则...' value='${escapeHtml(ai.search || '')}' style='flex:1;max-width:160px;height:28px;font-size:12px;border-radius:8px;' />
@@ -821,6 +822,19 @@ export const regexManagerUiModule = {
           confirmClass: 'warn',
           onConfirm: () => { ai.instruction = ''; uiCtx.renderPreviewModal(); },
         });
+        return true;
+      }
+      if (action === 'rm-ai-select-all') {
+        syncAiPreviewDraftInputs(previewLayerEl);
+        let added = 0;
+        previewLayerEl?.querySelectorAll("[data-action='rm-ai-toggle-item'][data-idx]").forEach((el) => {
+          const k = String(el.getAttribute('data-idx'));
+          if (!ai.selectedKeys.has(k)) {
+            ai.selectedKeys.add(k);
+            added++;
+          }
+        });
+        if (added > 0) uiCtx.renderPreviewModal();
         return true;
       }
       if (action === 'rm-ai-clear-selected') {
