@@ -250,11 +250,6 @@ export function clearMergeDraft(kind) {
   persistMergeDrafts();
 }
 
-export function clearAllMergeDrafts() {
-  state.mergeDrafts = { preset: null, worldbook: null };
-  persistMergeDrafts();
-}
-
 export const DEFAULT_TOOLS_LAYOUT = {
   common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
   tools: ['snapshots', 'presetMerge', 'wbMerge', 'regexManager', 'apiManager'],
@@ -1568,28 +1563,6 @@ export async function cleanAutoBackupSnapshots() {
   state.store.snapshots = kept;
   saveStore(state.store);
   return toDelete.length;
-}
-
-export async function slimAllUnpinnedFullSnapshots() {
-  const map = readAllSnapshotPayloads();
-  const targets = (state.store.snapshots || []).filter((s) => s && s.mode === 'full' && !s.pinned);
-  if (targets.length === 0) return 0;
-
-  await Promise.all(targets.map(async (s) => {
-    if (s.payloadFile) {
-      await deleteBackendFileByName(s.payloadFile);
-      delete s.payloadFile;
-    }
-    if (Object.prototype.hasOwnProperty.call(map, s.id)) {
-      delete map[s.id];
-    }
-    s.mode = 'state';
-    s.payloadBytes = 0;
-    s.updatedAt = Date.now();
-  }));
-  writeAllSnapshotPayloads(map);
-  saveStore(state.store);
-  return targets.length;
 }
 
 export async function migrateLocalSnapshotsToBackend() {

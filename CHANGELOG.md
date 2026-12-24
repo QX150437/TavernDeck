@@ -1,6 +1,11 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-24)
+  - 全面清理死代码与不可达分支：移除 `ui-tools.js` 旧版内联 `storage-*` 分支、11 个无效折叠状态字段及 `storageItemManager` 无入口的 5 个子分支（`backendSnaps` / `favorites` / `notes` / `apiSecrets` / `orbImage`）。
+  - 彻底移除预设详情页内的正则编辑残留（`ui-presets.js`、`ui-ai-assistant.js`、`ai-preset-edit.js`、`edit-draft.js`、`ui-settings.js`、`ui-app.js`），AI 编辑预设仅处理提示词，正则统一走「正则管理」。
+  - 清理 `ui-presets.js` 与 `ui-worldbooks.js` 中无入口的旧批量模式分支，移除 `ai-preset-edit.js` 废弃的 `profile:` / `proxy:` API 通道及零散未调用导出/导入（`slimFullSnapshot`、`slimAllUnpinnedFullSnapshots`、`clearAllMergeDrafts`、`createOrBindChatWorldbookSafe`、`td-merge-settings-cb`），并同步更新 `AI_GUIDE.md`。
+
+- **本次提交** (2026-12-24)
   - 修复 `api-manager.js` 关闭主密码加密时被 `apiSecretsMeta.encrypted` 拦截导致必然失败回滚的问题。
   - `regexAiEdit` 升级为 `state.regexAiJobs` 后台任务：关闭页面不中止请求，仅点击「停止生成」才取消；后台完成后自动弹出检视窗口，卸载时统一清理句柄。
   - 修复收藏夹快捷「记笔记」与 `ui-notes.js` 之间的并发写入竞态（统一走 `appendNoteFromExternal` 串行队列）。

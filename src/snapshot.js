@@ -382,18 +382,6 @@ export async function createAutoBackupSnapshot(kind, targetName, reason = 'æ“ä½
   }
 }
 
-export async function slimFullSnapshot(snapId) {
-  const snap = (state.store.snapshots || []).find((s) => s.id === snapId);
-  if (!snap || snap.mode !== 'full') return false;
-  await deleteSnapshotPayload(snap);
-  snap.mode = 'state';
-  snap.payloadBytes = 0;
-  delete snap.payloadFile;
-  snap.updatedAt = Date.now();
-  saveStore(state.store);
-  return true;
-}
-
 export function computeSnapshotDiff(snap) {
   if (!snap) return [];
   const diffs = [];

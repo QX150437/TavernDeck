@@ -22,7 +22,7 @@ import {
   handleMergeUiClick, handleMergeUiInput,
 } from './merge-ui.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
+  ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 
@@ -987,17 +987,6 @@ export const mergePanelUiModule = {
         const dir = target.getAttribute('data-dir') === 'b2a' ? 'b2a' : 'a2b';
         pushPresetSessionUndo(s);
         s.migrateSettingsDir = target.checked ? dir : 'none';
-        recomputePresetSessionDirty(s);
-        persistDualDraft(s);
-        updateDualMergeBody('preset');
-      }
-      return true;
-    }
-    if (id === 'td-merge-settings-cb' && state.modal?.type === 'presetMerge') {
-      const s = state.modal.session;
-      if (s?.v === 3) {
-        pushPresetSessionUndo(s);
-        s.migrateSettingsDir = target.checked ? 'a2b' : 'none';
         recomputePresetSessionDirty(s);
         persistDualDraft(s);
         updateDualMergeBody('preset');

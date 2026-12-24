@@ -113,15 +113,6 @@ export async function bindChatWorldbookSafe(bookName) {
   notify('success', `已绑定当前聊天世界书「${bookName}」`);
 }
 
-export async function createOrBindChatWorldbookSafe(customName) {
-  if (!isInActiveChat()) {
-    throw new Error('当前未处于任何聊天中，无法新建或绑定聊天世界书');
-  }
-  const created = await callTH('getOrCreateChatWorldbook', 'current', customName || undefined);
-  notify('success', `已启用当前聊天世界书「${created}」`);
-  return created;
-}
-
 export async function createWorldbookSafe(name, sourceName = '') {
   const clean = String(name || '').trim();
   if (!clean) throw new Error('请输入世界书名称');

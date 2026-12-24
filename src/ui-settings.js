@@ -12,7 +12,7 @@ import { moveWorldbookEntriesBatchBeforeIndex } from './worldbook-manager.js';
 import {
   ICONS, THEME_OPTIONS, ORB_STYLE_OPTIONS, TEXT_COLOR_PRESETS,
   TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS,
-  uiCtx, getOrbSize, openConfirm, confirmBySetting,
+  uiCtx, getOrbSize, confirmBySetting,
 } from './ui-common.js';
 
 let cropDrag = null;
@@ -333,10 +333,9 @@ function applyMoveTargetPick(sp, rawIdx) {
       notify('success', `已将 ${cnt} 个条目加入主列表`);
     }
   } else {
-    const list = sp.listName === 'regex' ? m.regexes : m.data[sp.listName];
+    const list = m.data[sp.listName];
     if (movePromptsBatchBeforeIndex(list, sp.fromIndices, beforeIdx)) {
       m.dirty = true;
-      if (m.selectedIdx instanceof Set) m.selectedIdx.clear();
       notify('success', '已调整条目顺序');
     } else {
       notify('info', '条目位置未发生变化');
@@ -541,14 +540,14 @@ export function renderSelectPopup() {
         ? (state.modal.regexes || [])
         : (isInsert
           ? (state.modal.data.prompts_unused || [])
-          : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || []))));
+          : (state.modal.data[sp.listName] || [])));
     const targetList = isWb
       ? (state.modal.entries || [])
       : (isRm
         ? (state.modal.regexes || [])
         : (isInsert
           ? (state.modal.data.prompts || [])
-          : (sp.listName === 'regex' ? (state.modal.regexes || []) : (state.modal.data[sp.listName] || []))));
+          : (state.modal.data[sp.listName] || [])));
     const fromSet = new Set(sp.fromIndices || []);
     const itemLabel = (item) => isWb ? (item.name || `条目 #${item.uid}`) : (item.script_name || item.name || item.id);
     const unitWord = isRm ? '正则' : '条目';
@@ -1214,7 +1213,7 @@ export const settingsUiModule = {
           ? (state.modal?.regexes || [])
           : (isInsert
             ? (state.modal?.data?.prompts_unused || [])
-            : (sp.listName === 'regex' ? (state.modal?.regexes || []) : (state.modal?.data?.[sp.listName] || []))));
+            : (state.modal?.data?.[sp.listName] || [])));
       sp.fromIndices = src.map((_, i) => i);
       renderSelectPopup();
       return true;
