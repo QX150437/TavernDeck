@@ -426,6 +426,13 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
       const tagHtml = r.isAiNew
         ? "<span class='td-mode-tag ok'>AI 新增</span>"
         : (isAdd ? "<span class='td-mode-tag single'>新增写入</span>" : "<span class='td-mode-tag multi'>覆盖修改</span>");
+      const attrTags = formatRegexAttrTags({
+        source: r.newSource,
+        destination: r.newDestination,
+        run_on_edit: r.newRunOnEdit,
+        min_depth: r.newMinDepth,
+        max_depth: r.newMaxDepth,
+      });
       return `
         <div class='td-mgr-row ${r.accepted ? 'is-active' : ''}'>
           <div class='td-mgr-row-head is-wrap-head'>
@@ -437,6 +444,7 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
             </div>
             <span class='td-src-badge'>${r.newEnabled ? '开' : '关'}</span>
           </div>
+          ${attrTags.length > 0 ? `<div class='td-mgr-row-sub' style='gap:4px;flex-wrap:wrap;'>${attrTags.map((t) => `<span class='td-src-badge'>${escapeHtml(t)}</span>`).join('')}</div>` : ''}
           ${r.note ? `<div class='td-ai-note-box'><div class='td-ai-note-text'><strong class='td-ai-note-label'>AI 说明：</strong>${escapeHtml(r.note)}</div></div>` : ''}
           <div class='td-mgr-row-actions'>
             <button type='button' class='td-btn sm' data-action='rm-ai-test-regex' data-ridx='${rIdx}'>${ICONS.play} 测试预览</button>
@@ -446,15 +454,18 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
         </div>`;
     }).join('');
 
+    const hasAiNotes = !!(ai.summary && ai.summary.trim()) || (ai.results || []).some((x) => x.note && x.note.trim());
     previewLayerEl.classList.add('is-open');
     previewLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
         <div class='td-modal-head'>
           <div class='td-modal-title'>检视 AI 正则结果 (${acceptedList.length}/${(ai.results || []).length})</div>
-          <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
+          <div class='td-modal-head-actions'>
+            <button type='button' class='td-icon-btn' data-action='ai-open-notes' title='查看 AI 返回的整体说明与指导信息' style='${hasAiNotes ? 'color:var(--td-single);' : ''}'>${ICONS.help}</button>
+            <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
+          </div>
         </div>
         <div class='td-modal-body td-picker-body' style='gap:7px;'>
-          ${ai.summary ? `<div class='td-ai-note-box td-scroll' style='flex-shrink:0;max-height:110px;overflow-y:auto;'><div class='td-ai-note-text'><strong class='td-ai-note-label'>整体说明：</strong>${escapeHtml(ai.summary)}</div></div>` : ''}
           <div class='td-picker-list td-scroll' style='flex:1;min-height:0;overflow-y:auto;'>${reviewRows}</div>
         </div>
         <div class='td-modal-foot'>
@@ -1109,6 +1120,12 @@ export const regexManagerUiModule = {
             target.enabled = !!r.newEnabled;
             target.find_regex = r.newFindRegex ?? '';
             target.replace_string = r.newReplaceString ?? '';
+            if (r.newSource && typeof r.newSource === 'object') target.source = Object.assign({}, target.source || {}, r.newSource);
+            if (r.newDestination && typeof r.newDestination === 'object') target.destination = Object.assign({}, target.destination || {}, r.newDestination);
+            if (typeof r.newRunOnEdit === 'boolean') target.run_on_edit = r.newRunOnEdit;
+            if (r.newMinDepth !== undefined) target.min_depth = r.newMinDepth;
+            if (r.newMaxDepth !== undefined) target.max_depth = r.newMaxDepth;
+            if (Array.isArray(r.newTrimStrings)) target.trim_strings = r.newTrimStrings.slice();
             updated++;
           }
         });

@@ -1,6 +1,10 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-25)
+  - AI 正则编辑检视页将整体说明移至右上角 `?` 弹窗展示，并在结果卡片上展示属性标签（作用范围/目标/深度等）。
+  - 补全 AI 正则编辑对 `source`、`destination`（兼容 `markdownOnly`/`promptOnly`）、`run_on_edit`、`min_depth`、`max_depth`、`trim_strings` 的解析、提示词约束与写回。
+
+- **本次提交** (2026-12-25)
   - 修复 AI 编辑 JSON 局部异常或截断时降级扫描只保留 1 条条目、其余 JSON 被塞入 `summary` 的问题，新增多对象聚合恢复与按键名独立扫描恢复。
   - 修复 AI 正则编辑检视结果页 `summary` 过长时挤压列表导致无法滚动的问题。
 

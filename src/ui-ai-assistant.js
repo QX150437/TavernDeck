@@ -768,7 +768,7 @@ export const aiAssistantUiModule = {
     }
     if (sp.type === 'aiNotes') {
       const pc = state.previewCtx;
-      if (!pc || (pc.type !== 'pmAiEdit' && pc.type !== 'wbAiEdit')) return false;
+      if (!pc || (pc.type !== 'pmAiEdit' && pc.type !== 'wbAiEdit' && pc.type !== 'regexAiEdit')) return false;
       const summary = String(pc.summary || '').trim();
       const notedItems = (pc.results || []).filter((r) => r && typeof r.note === 'string' && r.note.trim());
       const rawReply = String(pc.rawReply || '').trim();
@@ -1484,7 +1484,7 @@ export const aiAssistantUiModule = {
       }
       return true;
     }
-    if (action === 'ai-open-notes' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
+    if (action === 'ai-open-notes' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit' || state.previewCtx?.type === 'regexAiEdit')) {
       state.selectPopup = { type: 'aiNotes' };
       uiCtx.renderSelectPopup();
       return true;
