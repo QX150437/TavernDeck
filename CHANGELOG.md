@@ -1,6 +1,9 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-24)
+  - 模块拆分治理：将 `src/ui-favorites.js`（约 1380 行）中的高亮/批注归一化、HTML 净化、MVU/jQuery iframe 桥接垫片、合并楼层解析、正文提取规则与故事档案导出拆出为独立模块 `src/fav-render.js`（约 600 行），使 `src/ui-favorites.js` 回落至约 760 行并保持单向 DAG，同步更新 `src/dev-tools.js` 与 `AI_GUIDE.md`。
+
+- **本次提交** (2026-12-24)
   - 架构治理：将 `hasUnsavedPresetChanges` 及签名比对辅助函数下沉至 `src/preset-manager.js`（`src/preset-merge.js` 保留单向 re-export），彻底消除 `preset-manager.js` ↔ `preset-merge.js` 直接环及 `preset-manager.js` → `preset-merge.js` → `snapshot.js` → `preset-manager.js` 三方循环依赖，并同步更新 `AI_GUIDE.md`。
 
 - **本次提交** (2026-12-24)
