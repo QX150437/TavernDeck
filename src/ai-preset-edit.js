@@ -186,7 +186,10 @@ function sanitizeJsonText(raw) {
     const ch = s[i];
     if (inString) {
       if (escaped) {
-        out += ch;
+        const isValidEscape = ch === '"' || ch === '\\' || ch === '/'
+          || ch === 'b' || ch === 'f' || ch === 'n' || ch === 'r' || ch === 't'
+          || (ch === 'u' && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 1, i + 5)));
+        out += isValidEscape ? ch : `\\${ch}`;
         escaped = false;
         continue;
       }
@@ -390,6 +393,55 @@ function scanBalancedJsonSpans(str) {
   return spans;
 }
 
+function extractEntryObjectsByKeyScan(raw) {
+  const sanitized = sanitizeJsonText(raw);
+  const found = [];
+  const startRe = /\{\s*"(?:action|uidKey|script_name|name|index|id)"\s*:/g;
+  let m;
+  let minNextIdx = 0;
+  while ((m = startRe.exec(sanitized)) !== null) {
+    if (m.index < minNextIdx) continue;
+    let inString = false;
+    let escaped = false;
+    let depth = 0;
+    let endIdx = -1;
+    for (let i = m.index; i < sanitized.length; i++) {
+      const ch = sanitized[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          endIdx = i + 1;
+          break;
+        }
+      }
+    }
+    if (endIdx > m.index) {
+      try {
+        const obj = JSON.parse(sanitized.slice(m.index, endIdx));
+        if (looksLikeAiEntry(obj)) {
+          found.push(obj);
+          minNextIdx = endIdx;
+        }
+      } catch (e) {}
+    }
+  }
+  return found;
+}
+
+function extractSummaryFromRawJson(raw) {
+  const sumMatch = sanitizeJsonText(raw).match(/"(?:summary|guide|explanation|instructions|note)"\s*:\s*"((?:[^"\\]|\\.)*)"/i);
+  if (!sumMatch) return '';
+  try { return JSON.parse(`"${sumMatch[1]}"`); } catch (e) { return ''; }
+}
+
 export function extractAiEditResponse(rawText) {
   const text = String(rawText || '').trim();
   if (!text) throw new Error('AI 返回内容为空');
@@ -437,11 +489,35 @@ export function extractAiEditResponse(rawText) {
 
     if (!best || best.score < 50) {
       const spans = scanBalancedJsonSpans(src);
+      const collectedEntries = [];
       for (let k = 0; k < spans.length; k++) {
         const sp = spans[k];
         if (sp.text.length < 4) continue;
         const cand = tryParseFlexibleJson(sp.text);
-        if (cand) consider(cand, sp.start, sp.end, src);
+        if (!cand) continue;
+        if (looksLikeAiEntry(cand) && !Array.isArray(cand)) {
+          collectedEntries.push(cand);
+        } else {
+          consider(cand, sp.start, sp.end, src);
+        }
+      }
+      if (collectedEntries.length > 0) {
+        consider({
+          summary: extractSummaryFromRawJson(src),
+          entries: collectedEntries,
+          _partialRecovered: true,
+        }, -1, -1, src);
+      }
+    }
+
+    if (!best || !Array.isArray(best.entries) || best.entries.length <= 1) {
+      const scannedEntries = extractEntryObjectsByKeyScan(src);
+      if (scannedEntries.length > (best?.entries?.length || 0)) {
+        consider({
+          summary: extractSummaryFromRawJson(src),
+          entries: scannedEntries,
+          _partialRecovered: true,
+        }, -1, -1, src);
       }
     }
 
@@ -461,9 +537,9 @@ export function extractAiEditResponse(rawText) {
     }
   }
   if (parsed._partialRecovered) {
-    summaryParts.push('（提示：AI 响应在末尾疑似被截断，已自动恢复前面已完整生成的条目）');
+    summaryParts.push('（提示：AI 响应存在局部格式异常或被截断，已自动恢复全部完整生成的条目）');
   }
-  if (spanStart >= 0 && spanEnd > spanStart && srcText) {
+  if (!parsed._partialRecovered && spanStart >= 0 && spanEnd > spanStart && srcText) {
     const outside = `${srcText.slice(0, spanStart)}\n${srcText.slice(spanEnd)}`.replace(/```(?:json)?|```/ig, '').trim();
     if (outside && !summaryParts.some((p) => p === outside)) {
       summaryParts.push(outside);
@@ -1067,6 +1143,12 @@ export async function runAiRegexEdit({
     enabled: !!it.regex.enabled,
     find_regex: typeof it.regex.find_regex === 'string' ? it.regex.find_regex : '',
     replace_string: typeof it.regex.replace_string === 'string' ? it.regex.replace_string : '',
+    source: it.regex.source || { user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false },
+    destination: it.regex.destination || { display: true, prompt: false },
+    run_on_edit: it.regex.run_on_edit !== undefined ? !!it.regex.run_on_edit : true,
+    min_depth: it.regex.min_depth ?? null,
+    max_depth: it.regex.max_depth ?? null,
+    trim_strings: Array.isArray(it.regex.trim_strings) ? it.regex.trim_strings : [],
   }));
 
   const refPayload = (referenceItems || []).map((it) => {
@@ -1096,9 +1178,12 @@ export async function runAiRegexEdit({
     `你是一个专业的 SillyTavern (酒馆) 正则表达式与前端美化卡片助手。当前作用域：${scopeLabel || '正则管理'}。`,
     '你可以修改待编辑正则（action: "update"），也可以根据用户需求新增正则（action: "add"）。',
     '输出要求（必须严格遵守）：',
-    '1. 必须输出合法 JSON 对象（推荐置于 ```json ... ``` 代码块中），根结构严格为：{"summary": "整体说明（可选）", "entries": [正则对象...]}。',
-    '2. 正则对象格式：{"action": "update"|"add", "uidKey": "修改时填原样uidKey；新增留空", "script_name": "正则名称", "enabled": true, "find_regex": "查找正则表达式", "replace_string": "替换文本/HTML", "note": "说明"}。',
-    '3. 确保 JSON 转义合法：换行转义为 \\n，双引号转义为 \\"，不得有多余尾逗号。',
+    '1. 必须输出合法 JSON 对象（推荐置于 ```json ... ``` 代码块中），根结构严格为：{"summary": "整体说明（可选）", "entries": [正则对象1, 正则对象2, ...]}。即使只有 1 条正则也必须放入 "entries" 数组中。',
+    '2. 需要新增或修改多条正则时，每条正则必须是 "entries" 数组中独立的一个对象，严禁把多条正则合并塞进同一个对象的 find_regex 或 replace_string 中。',
+    '3. 正则对象格式：{"action": "update"|"add", "uidKey": "修改时填原样uidKey；新增留空", "script_name": "正则名称", "enabled": true, "find_regex": "查找正则表达式", "replace_string": "替换文本/HTML", "source": {"user_input": false, "ai_output": true, "slash_command": false, "world_info": false, "reasoning": false}, "destination": {"display": true, "prompt": false}, "run_on_edit": true, "min_depth": null, "max_depth": null, "trim_strings": [], "note": "说明"}。',
+    '4. destination 语义：display=true 表示格式化前端显示（对应酒馆 markdownOnly=true），prompt=true 表示格式化发送给模型的提示词（对应酒馆 promptOnly=true）；两者均为 true 表示同时生效。min_depth / max_depth 为整数或 null（不限制深度）。',
+    '5. 确保 JSON 转义合法：find_regex 中的反斜杠必须双写转义（如 \\\\s、\\\\d、\\\\w、\\\\.），换行转义为 \\n，双引号转义为 \\"，不得有多余尾逗号。',
+    '6. 修改原条目时必须完整保留 uidKey，不要把只读参考条目当作原条目输出为 update。',
   ].join('\n');
 
   const blocks = [`【指令需求】\n${cleanInstruction}`];
@@ -1126,6 +1211,57 @@ export async function runAiRegexEdit({
   try {
     const { entries: list, summary } = extractAiEditResponse(replyText);
     if (!list || list.length === 0) throw new Error('AI 未返回有效的正则结果');
+    const parseNullableDepth = (rawVal, fallback = null) => {
+      if (rawVal === undefined) return fallback;
+      if (rawVal === null || rawVal === '') return null;
+      const n = Number(rawVal);
+      return Number.isFinite(n) ? Math.floor(n) : fallback;
+    };
+    const parseRegexSource = (out, fallback) => {
+      const base = Object.assign({ user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false }, fallback || {});
+      if (out.source && typeof out.source === 'object') {
+        ['user_input', 'ai_output', 'slash_command', 'world_info', 'reasoning'].forEach((k) => {
+          if (typeof out.source[k] === 'boolean') base[k] = out.source[k];
+        });
+        return base;
+      }
+      if (Array.isArray(out.placement)) {
+        const ps = out.placement.map(Number);
+        return {
+          user_input: ps.includes(1),
+          ai_output: ps.includes(2),
+          slash_command: ps.includes(3),
+          world_info: ps.includes(5),
+          reasoning: ps.includes(6),
+        };
+      }
+      return base;
+    };
+    const parseRegexDestination = (out, fallback) => {
+      const base = Object.assign({ display: true, prompt: false }, fallback || {});
+      if (out.destination && typeof out.destination === 'object') {
+        if (typeof out.destination.display === 'boolean') base.display = out.destination.display;
+        if (typeof out.destination.prompt === 'boolean') base.prompt = out.destination.prompt;
+        return base;
+      }
+      const hasMd = typeof out.markdownOnly === 'boolean' || typeof out.markdown_only === 'boolean';
+      const hasPr = typeof out.promptOnly === 'boolean' || typeof out.prompt_only === 'boolean';
+      if (hasMd || hasPr) {
+        const md = typeof out.markdownOnly === 'boolean' ? out.markdownOnly : !!out.markdown_only;
+        const pr = typeof out.promptOnly === 'boolean' ? out.promptOnly : !!out.prompt_only;
+        return {
+          display: !pr,
+          prompt: !md,
+        };
+      }
+      return base;
+    };
+    const parseTrimStrings = (out, fallback = []) => {
+      const raw = out.trim_strings ?? out.trimStrings;
+      if (Array.isArray(raw)) return raw.map((s) => String(s ?? '')).filter((s) => s.length > 0);
+      return Array.isArray(fallback) ? fallback.slice() : [];
+    };
+
     const byUidKey = new Map((selectedItems || []).map((it) => [it.uidKey, it]));
     const results = [];
     list.forEach((out) => {
@@ -1137,6 +1273,9 @@ export async function runAiRegexEdit({
       const rawName = typeof out.script_name === 'string' ? out.script_name : (typeof out.name === 'string' ? out.name : '');
       const rawFind = out.find_regex ?? out.findRegex;
       const rawRep = out.replace_string ?? out.replaceString;
+      const rawMinDepth = out.min_depth !== undefined ? out.min_depth : out.minDepth;
+      const rawMaxDepth = out.max_depth !== undefined ? out.max_depth : out.maxDepth;
+      const rawRunOnEdit = out.run_on_edit !== undefined ? out.run_on_edit : out.runOnEdit;
       if (!match) {
         results.push({
           itemType: 'regex',
@@ -1149,12 +1288,12 @@ export async function runAiRegexEdit({
           newEnabled: typeof out.enabled === 'boolean' ? out.enabled : true,
           newFindRegex: typeof rawFind === 'string' ? rawFind : '',
           newReplaceString: typeof rawRep === 'string' ? rawRep : '',
-          newSource: { user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false },
-          newDestination: { display: true, prompt: false },
-          newRunOnEdit: true,
-          newMinDepth: null,
-          newMaxDepth: null,
-          newTrimStrings: [],
+          newSource: parseRegexSource(out, null),
+          newDestination: parseRegexDestination(out, null),
+          newRunOnEdit: typeof rawRunOnEdit === 'boolean' ? rawRunOnEdit : true,
+          newMinDepth: parseNullableDepth(rawMinDepth, null),
+          newMaxDepth: parseNullableDepth(rawMaxDepth, null),
+          newTrimStrings: parseTrimStrings(out, []),
           note: typeof out.note === 'string' ? out.note : '',
           accepted: true,
         });
@@ -1171,12 +1310,12 @@ export async function runAiRegexEdit({
           newEnabled: typeof out.enabled === 'boolean' ? out.enabled : !!mr.enabled,
           newFindRegex: typeof rawFind === 'string' ? rawFind : (mr.find_regex || ''),
           newReplaceString: typeof rawRep === 'string' ? rawRep : (mr.replace_string || ''),
-          newSource: Object.assign({ user_input: false, ai_output: true, slash_command: false, world_info: false, reasoning: false }, mr.source || {}),
-          newDestination: Object.assign({ display: true, prompt: false }, mr.destination || {}),
-          newRunOnEdit: mr.run_on_edit !== undefined ? !!mr.run_on_edit : true,
-          newMinDepth: mr.min_depth ?? null,
-          newMaxDepth: mr.max_depth ?? null,
-          newTrimStrings: Array.isArray(mr.trim_strings) ? mr.trim_strings.slice() : [],
+          newSource: parseRegexSource(out, mr.source),
+          newDestination: parseRegexDestination(out, mr.destination),
+          newRunOnEdit: typeof rawRunOnEdit === 'boolean' ? rawRunOnEdit : (mr.run_on_edit !== undefined ? !!mr.run_on_edit : true),
+          newMinDepth: parseNullableDepth(rawMinDepth, mr.min_depth ?? null),
+          newMaxDepth: parseNullableDepth(rawMaxDepth, mr.max_depth ?? null),
+          newTrimStrings: parseTrimStrings(out, mr.trim_strings),
           note: typeof out.note === 'string' ? out.note : '',
           accepted: true,
         });
