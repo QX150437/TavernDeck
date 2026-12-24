@@ -618,10 +618,10 @@ export function renderSelectPopup() {
       const isSelf = !isInsert && fromSet.has(idx);
       const label = itemLabel(item);
       return `
-        <button type='button' class='td-select-option ${isSelf ? 'active' : ''}' data-action='select-popup-pick' data-value='${idx}'>
+        <button type='button' class='td-select-option ${isSelf ? 'active' : ''}' data-action='select-popup-pick' data-value='${idx + 1}'>
           <span class='td-select-option-left'>
             <span class='td-idx-badge'>#${idx + 1}</span>
-            <span class='td-select-option-name'>放在「${escapeHtml(label)}」之前</span>
+            <span class='td-select-option-name'>放在「${escapeHtml(label)}」之后</span>
           </span>
           ${isSelf ? "<span class='td-mode-tag single'>已选</span>" : ''}
         </button>`;
@@ -642,8 +642,8 @@ export function renderSelectPopup() {
             <button type='button' class='td-btn primary' data-action='select-popup-pick' data-value='${targetList.length}'>移到最尾部 (末尾)</button>
           </div>
           <div style='display:flex;gap:6px;align-items:center;'>
-            <input type='number' class='td-input' id='td-move-idx-input' min='1' max='${Math.max(1, targetList.length + 1)}' placeholder='输入目标序号 (1-${targetList.length + 1})' style='flex:1;height:34px;font-size:13.5px;' />
-            <button type='button' class='td-btn sm' data-action='move-by-number'>移到此序号前</button>
+            <input type='number' class='td-input' id='td-move-idx-input' min='1' max='${Math.max(1, targetList.length)}' placeholder='输入目标序号 (1-${Math.max(1, targetList.length)})' style='flex:1;height:34px;font-size:13.5px;' />
+            <button type='button' class='td-btn sm' data-action='move-by-number'>移到此序号后</button>
           </div>
           <div class='td-select-list td-scroll' style='max-height:300px;overflow-y:auto;'>
             ${itemsHtml || "<div class='td-group-empty'>主列表暂无条目</div>"}
@@ -1259,7 +1259,7 @@ export const settingsUiModule = {
       && (state.selectPopup?.type === 'movePromptTarget' || state.selectPopup?.type === 'moveWbTarget' || state.selectPopup?.type === 'moveRegexTarget')) {
       const val = Number(selectLayerEl?.querySelector('#td-move-idx-input')?.value);
       if (Number.isNaN(val) || val < 1) { notify('warning', '请输入有效序号（>= 1）'); return true; }
-      applyMoveTargetPick(state.selectPopup, val - 1);
+      applyMoveTargetPick(state.selectPopup, Math.floor(val));
       return true;
     }
     if (action === 'select-popup-pick' && state.selectPopup) {
