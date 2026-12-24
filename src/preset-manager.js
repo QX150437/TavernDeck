@@ -187,6 +187,32 @@ export async function deleteSavedPresetSafe(name) {
     }
   }
 
+  let storeChanged = false;
+  if (state.store.presetBindings && Object.prototype.hasOwnProperty.call(state.store.presetBindings, name)) {
+    delete state.store.presetBindings[name];
+    storeChanged = true;
+  }
+  if (state.store.activeSchemeByPreset && Object.prototype.hasOwnProperty.call(state.store.activeSchemeByPreset, name)) {
+    delete state.store.activeSchemeByPreset[name];
+    storeChanged = true;
+  }
+  const ext = state.store.extensions;
+  if (ext && typeof ext === 'object') {
+    if (ext.aiEditDrafts && Object.prototype.hasOwnProperty.call(ext.aiEditDrafts, `preset::${name}`)) {
+      delete ext.aiEditDrafts[`preset::${name}`];
+      if (Object.keys(ext.aiEditDrafts).length === 0) delete ext.aiEditDrafts;
+      storeChanged = true;
+    }
+    if (ext.ignoredPresetVars && Object.prototype.hasOwnProperty.call(ext.ignoredPresetVars, name)) {
+      delete ext.ignoredPresetVars[name];
+      if (Object.keys(ext.ignoredPresetVars).length === 0) delete ext.ignoredPresetVars;
+      storeChanged = true;
+    }
+  }
+  if (storeChanged) {
+    syncSchemeSourcesFromBindings(state.store);
+    saveStore(state.store);
+  }
   notify('info', `已删除预设「${name}」`);
 }
 

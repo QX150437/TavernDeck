@@ -16,7 +16,7 @@ import {
 import { updatePickerList, updateSnapshotList, syncPreviewStatusUi, renderModal } from './src/ui-views.js';
 import { repositionUI } from './src/ui-drag.js';
 import {
-  mountUI, renderOrb, renderMain, syncExtensionButton, syncTopBarUI, mountExtensionSettingsPanel,
+  mountUI, renderOrb, renderMain, renderLitePanel, syncExtensionButton, syncTopBarUI, mountExtensionSettingsPanel,
 } from './src/ui-app.js';
 
 let booted = false;
@@ -37,7 +37,7 @@ async function syncAndRefresh() {
     syncTopBarUI();
     if (!hasTH('getPreset')) return;
     recordOpStep('酒馆状态同步', initialSynced ? '事件防抖刷新' : '首次启动同步');
-    if (!initialSynced || !state.panelOpen) {
+    if (!initialSynced || (!state.panelOpen && !state.liteOpen)) {
       state.store = loadStore();
     }
     setHostLogCaptureEnabled(state.store?.settings?.captureHostLogs !== false);
@@ -64,6 +64,9 @@ async function syncAndRefresh() {
       if (state.modal?.type === 'picker') updatePickerList();
       if (state.modal?.type === 'snapshots') updateSnapshotList();
       if (state.modal?.type === 'mvuViewer') renderModal();
+    }
+    if (state.liteOpen) {
+      renderLitePanel();
     }
   } catch (e) {
     logWarn('同步数据失败', e);

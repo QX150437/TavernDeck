@@ -17,7 +17,7 @@ import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } fro
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
 import { runAiGenerateAliases, fetchModelsForApiTarget, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { CUSTOM_API_PREFIX, getCustomApiList, getCustomApiById, isApiSecretsLocked } from './api-manager.js';
-import { ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
@@ -1147,7 +1147,7 @@ export const groupsUiModule = {
             getPresetRegexes('in_use', inUseDetail),
           ).lines;
         } catch (err) {}
-        confirmBySetting('saveAndApply', {
+        openConfirm({
           title: '检测到未保存的预设修改',
           message: `当前预设「${prevName}」与原预设文件存在以下变动，切换至「${nextPreset}」前是否保存？`,
           details: diffDetails,

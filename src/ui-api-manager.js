@@ -477,6 +477,10 @@ export const apiManagerUiModule = {
       }
       if (action === 'api-form-fetch-models') {
         syncFormFromDom(sp, selectLayerEl);
+        if (sp.id && !sp.keyTouched && sp.keyStorage !== 'session' && isApiSecretsLocked()) {
+          notify('warning', '后端密钥库已锁定，请先解锁后再拉取模型（或重新填写 API Key）');
+          return true;
+        }
         const keyToUse = sp.keyTouched ? sp.apiKey : (sp.id ? getApiKeyValue(sp.id) : sp.apiKey);
         withBtnLoading(actionEl, async () => {
           const models = await fetchModelsByEndpoint(sp.baseUrl, keyToUse);

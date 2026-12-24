@@ -134,6 +134,7 @@ function syncFavSelectionUi(fav, pc) {
 const favStore = {
   loaded: false,
   loading: false,
+  loadError: '',
   metaTs: -1,
   items: [],
   folders: [],
@@ -176,25 +177,30 @@ function getFavMeta() {
 async function ensureFavoritesLoaded(force = false) {
   const meta = getFavMeta();
   const curMetaTs = Number(meta?.updatedAt) || 0;
-  if (!force && favStore.loaded && favStore.metaTs === curMetaTs) return favStore;
+  if (!force && favStore.loaded && !favStore.loadError && favStore.metaTs === curMetaTs) return favStore;
   if (favLoadPromise && !force) return favLoadPromise;
   favStore.loading = true;
   favLoadPromise = (async () => {
     try {
-      const doc = await readBackendJsonFile(FAV_FILE_NAME, meta?.fileName || '');
+      const doc = await readBackendJsonFile(FAV_FILE_NAME, meta?.fileName || '', { throwOnError: true });
+      if ((!doc || typeof doc !== 'object') && Number(meta?.count) > 0) {
+        favStore.loadError = '未读取到已有收藏夹文件，已阻止空数据覆写';
+        favStore.loaded = false;
+        logWarn(favStore.loadError);
+        return favStore;
+      }
       favStore.items = Array.isArray(doc?.items) ? doc.items : [];
       favStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
       favStore.tagList = Array.isArray(doc?.tagList)
         ? Array.from(new Set(doc.tagList.map((s) => String(s || '').trim()).filter(Boolean)))
         : [];
+      favStore.loadError = '';
       favStore.loaded = true;
       favStore.metaTs = curMetaTs;
     } catch (e) {
       logWarn('读取后端收藏夹文件失败', e);
-      favStore.items = [];
-      favStore.folders = [];
-      favStore.tagList = [];
-      favStore.loaded = true;
+      favStore.loadError = e?.message || String(e);
+      favStore.loaded = false;
     } finally {
       favStore.loading = false;
       favLoadPromise = null;
@@ -205,6 +211,12 @@ async function ensureFavoritesLoaded(force = false) {
 }
 
 function persistFavoritesToBackend() {
+  const meta = getFavMeta();
+  if (favStore.loadError || (!favStore.loaded && Number(meta?.count) > 0)) {
+    const errMsg = favStore.loadError || '收藏夹尚未成功加载';
+    notify('error', `收藏夹读取异常，已阻止覆写保存：${errMsg}`);
+    return Promise.resolve();
+  }
   const snapshot = {
     app: 'TavernDeck',
     updatedAt: Date.now(),
@@ -1609,6 +1621,8 @@ function onDocScrollHideSel() { if (selQuickBarEl?.classList.contains('is-open')
 function onPreviewIframeMessage(ev) {
   const data = ev?.data;
   if (!data || data.source !== 'td-fav-preview') return;
+  const iframe = uiCtx.getPreviewLayer()?.querySelector('iframe.td-regex-render-frame');
+  if (iframe?.contentWindow && ev.source !== iframe.contentWindow) return;
   const pc = state.previewCtx;
   if (!pc || pc.type !== 'favDetail') return;
   if (data.type === 'swipe') {
@@ -3664,6 +3678,9 @@ export const favoritesUiModule = {
         return true;
       }
       if (action === 'fav-detail-fullscreen') {
+        if (previewLayerEl?.querySelector('#td-fav-det-title')) pc.draftTitle = previewLayerEl.querySelector('#td-fav-det-title').value;
+        if (previewLayerEl?.querySelector('#td-fav-det-folder')) pc.draftFolder = previewLayerEl.querySelector('#td-fav-det-folder').value;
+        if (previewLayerEl?.querySelector('#td-fav-det-note')) pc.draftNote = previewLayerEl.querySelector('#td-fav-det-note').value;
         pc.isFullscreen = !pc.isFullscreen;
         if (pc.isFullscreen && !pc.fsMode) pc.fsMode = 'read';
         uiCtx.renderPreviewModal();
@@ -3727,7 +3744,15 @@ export const favoritesUiModule = {
         return true;
       }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
-      if (action === 'fav-detail-mode') { pc.viewMode = actionEl.getAttribute('data-mode') || 'raw'; pc.selectedText = ''; uiCtx.renderPreviewModal(); return true; }
+      if (action === 'fav-detail-mode') {
+        if (previewLayerEl?.querySelector('#td-fav-det-title')) pc.draftTitle = previewLayerEl.querySelector('#td-fav-det-title').value;
+        if (previewLayerEl?.querySelector('#td-fav-det-folder')) pc.draftFolder = previewLayerEl.querySelector('#td-fav-det-folder').value;
+        if (previewLayerEl?.querySelector('#td-fav-det-note')) pc.draftNote = previewLayerEl.querySelector('#td-fav-det-note').value;
+        pc.viewMode = actionEl.getAttribute('data-mode') || 'raw';
+        pc.selectedText = '';
+        uiCtx.renderPreviewModal();
+        return true;
+      }
       if (action === 'fav-body-rule-quick-add') {
         const startTag = (previewLayerEl?.querySelector('#td-fav-body-quick-start')?.value || '').trim();
         const endTag = (previewLayerEl?.querySelector('#td-fav-body-quick-end')?.value || '').trim();

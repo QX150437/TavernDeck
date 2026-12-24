@@ -1638,7 +1638,19 @@ configureStorageDiag({
   getStore: () => state.store,
   saveStore,
   onKeyRestored: (key) => {
-    if (key === SNAPSHOT_PAYLOADS_STORAGE_KEY) invalidateSnapshotPayloadCache(null);
+    if (key === SNAPSHOT_PAYLOADS_STORAGE_KEY) {
+      invalidateSnapshotPayloadCache(null);
+      const map = readAllSnapshotPayloads();
+      let restored = 0;
+      (state.store.snapshots || []).forEach((s) => {
+        if (s && !s.payloadFile && map[s.id] && s.mode !== 'full') {
+          s.mode = 'full';
+          try { s.payloadBytes = getUtf8ByteLength(stringifyWithRegExp(map[s.id])); } catch (e) {}
+          restored++;
+        }
+      });
+      if (restored > 0) saveStore(state.store);
+    }
     if (key === MERGE_DRAFTS_STORAGE_KEY) state.mergeDrafts = loadMergeDrafts();
   },
   onKeyDeleted: (key) => {

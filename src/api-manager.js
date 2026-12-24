@@ -266,19 +266,18 @@ export async function ensureApiSecretsLoaded(force = false) {
 
   secretsLoading = (async () => {
     try {
-      const doc = await readBackendJsonFile(API_SECRETS_FILE, meta?.fileName || '');
+      const doc = await readBackendJsonFile(API_SECRETS_FILE, meta?.fileName || '', { throwOnError: true });
       if (!doc || typeof doc !== 'object') {
+        if (meta?.encrypted || state.store?.extensions?.apiSecurity?.lockEnabled) {
+          logWarn('检测到加密密钥库元数据，但未读取到后端密钥文件，已保留锁定状态防止明文覆写（如需重建请在安全设置中重置密钥）');
+          secretsLoaded = false;
+          return { locked: true, encrypted: true, missing: true };
+        }
         memBackendKeys = {};
         memEncryptedDoc = null;
         memMasterKey = null;
-        if (meta?.encrypted || state.store?.extensions?.apiSecurity?.lockEnabled) {
-          if (state.store?.extensions) {
-            delete state.store.extensions.apiSecretsMeta;
-            saveApiSecurityConfig({ lockEnabled: false, keepUnlockedOnReload: getApiSecurityConfig().keepUnlockedOnReload });
-          }
-        }
         secretsLoaded = true;
-        secretsMetaTs = Number(state.store?.extensions?.apiSecretsMeta?.updatedAt) || 0;
+        secretsMetaTs = curMetaTs;
         return { locked: false, encrypted: false };
       }
       if (doc.encrypted && doc.salt && doc.iv && doc.cipher) {
@@ -321,8 +320,8 @@ export async function ensureApiSecretsLoaded(force = false) {
       return { locked: false, encrypted: false };
     } catch (e) {
       logWarn('读取后端 API 密钥文件失败', e);
-      secretsLoaded = true;
-      return { locked: isApiSecretsLocked(), encrypted: isApiSecretsEncrypted() };
+      secretsLoaded = false;
+      return { locked: isApiSecretsLocked(), encrypted: isApiSecretsEncrypted(), error: e?.message || String(e) };
     } finally {
       secretsLoading = null;
     }
@@ -577,8 +576,20 @@ export async function saveCustomApiItem({
     }
   }
 
+  const prevBackendExists = Object.prototype.hasOwnProperty.call(memBackendKeys, targetId);
+  const prevBackendVal = memBackendKeys[targetId];
+  const prevSessMap = sessDirty ? readSessionKeysMap() : null;
   if (sessDirty) writeSessionKeysMap(sessMap);
-  if (backendDirty) await persistBackendKeys();
+  if (backendDirty) {
+    try {
+      await persistBackendKeys();
+    } catch (err) {
+      if (prevBackendExists) memBackendKeys[targetId] = prevBackendVal;
+      else delete memBackendKeys[targetId];
+      if (prevSessMap) writeSessionKeysMap(prevSessMap);
+      throw err;
+    }
+  }
 
   const now = Date.now();
   const nextEntry = {
@@ -607,9 +618,15 @@ export async function deleteCustomApiItem(id) {
     delete sessMap[clean];
     writeSessionKeysMap(sessMap);
   }
+  let orphanBackendKey = false;
   if (memBackendKeys[clean] && !isApiSecretsLocked()) {
     delete memBackendKeys[clean];
     await persistBackendKeys();
+  } else if (isApiSecretsLocked() && getCustomApiById(clean)?.keyStorage === 'backend') {
+    orphanBackendKey = true;
+  }
+  if (orphanBackendKey) {
+    notify('warning', '已删除配置项；因密钥库处于锁定状态，加密文件中的原 Key 暂未清理，解锁后不会再生效');
   }
   const list = getCustomApiList().filter((x) => x.id !== clean);
   saveCustomApiList(list);

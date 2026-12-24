@@ -3,13 +3,13 @@ import { state } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import {
-  PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS, getPresetSummaryList, getPresetDetail,
+  PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS, getPresetSummaryList, getPresetDetail, getPresetRegexes,
   savePresetDetail, createNewPresetSafe, renameSavedPresetSafe, deleteSavedPresetSafe,
   getRawPresetForExport, sanitizePresetForExport, exportPresetFile, buildNewPromptEntry,
   detectDuplicatePresets, importPresetWithAutoConfirm,
 } from './preset-manager.js';
 import {
-  ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal, focusListRow,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal, focusListRow,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -37,6 +37,8 @@ function syncPresetDetailDirty(m) {
   }
   if (m.dirty) {
     scheduleDetailEditDraftSave('preset', m.presetName, { data: m.data });
+  } else {
+    clearDetailEditDraft('preset', m.presetName);
   }
   return !!m.dirty;
 }
@@ -683,9 +685,14 @@ export const presetsUiModule = {
         try {
           const prevDetail = getPresetDetail(prevName);
           const inUseDetail = getPresetDetail('in_use');
-          diffDetails = describePresetChanges(prevDetail, inUseDetail).lines;
+          diffDetails = describePresetChanges(
+            prevDetail,
+            inUseDetail,
+            getPresetRegexes(prevName, prevDetail),
+            getPresetRegexes('in_use', inUseDetail),
+          ).lines;
         } catch (err) {}
-        confirmBySetting('saveAndApply', {
+        openConfirm({
           title: '检测到未保存的预设修改',
           message: `当前预设「${prevName}」与原预设文件存在以下变动，切换至「${nextPreset}」前是否保存？`,
           details: diffDetails,
@@ -718,7 +725,12 @@ export const presetsUiModule = {
       try {
         const savedDetail = getPresetDetail(name);
         const inUseDetail = getPresetDetail('in_use');
-        diffRes = describePresetChanges(savedDetail, inUseDetail);
+        diffRes = describePresetChanges(
+          savedDetail,
+          inUseDetail,
+          getPresetRegexes(name, savedDetail),
+          getPresetRegexes('in_use', inUseDetail),
+        );
       } catch (err) {}
       confirmBySetting('saveAndApply', {
         title: `保存实时修改确认 · ${name}`,
@@ -1207,7 +1219,7 @@ export const presetsUiModule = {
           await doImport(candName);
           return;
         }
-        confirmBySetting('saveAndApply', {
+        openConfirm({
           title: '检测到重复预设',
           message: `导入「${candName}」时检测到以下可能重复的已有预设，请选择处理方式：`,
           details: dup.matches.map((mt) => `${mt.name}（${mt.reason}）`),

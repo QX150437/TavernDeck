@@ -867,6 +867,7 @@ function handleRootClick(e) {
         ai._cancelled = true;
         ai.loading = false;
         if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+        if (ai.replyTimer) { clearTimeout(ai.replyTimer); ai.replyTimer = null; }
         try { ai._abortController?.abort(); } catch (err) {}
         if (ai._generationId) stopAiGenerationRequest(ai._generationId);
         ai._abortController = null;
@@ -911,13 +912,28 @@ function handleRootClick(e) {
   };
 
   if (e.target === selectLayerEl) {
+    if (state.selectPopup?.type === 'favAnnoEdit') {
+      selectLayerEl.querySelector("[data-action='fav-anno-close']")?.click();
+      return;
+    }
+    if (state.selectPopup?.type === 'favBodyRuleEdit') {
+      selectLayerEl.querySelector("[data-action='fav-bre-close']")?.click();
+      return;
+    }
     if (state.selectPopup?.timer) clearTimeout(state.selectPopup.timer);
+    if (state.selectPopup?.type === 'aiResultContentEdit') {
+      clearActiveEditDraftOnCancel(previewLayerEl, selectLayerEl);
+    }
     state.selectPopup = null;
     renderSelectPopup();
     return;
   }
   if (e.target === modalLayerEl) {
     confirmDiscardDirtyModal(() => {
+      if (state.modal?.returnPreviewCtx?.pendingAvatarUrl) {
+        try { URL.revokeObjectURL(state.modal.returnPreviewCtx.pendingAvatarUrl); } catch (err) {}
+        state.modal.returnPreviewCtx.pendingAvatarUrl = '';
+      }
       state.modal = null;
       renderModal();
     });
@@ -1101,6 +1117,10 @@ function handleRootClick(e) {
   }
   if (action === 'close-modal') {
     confirmDiscardDirtyModal(() => {
+      if (state.modal?.returnPreviewCtx?.pendingAvatarUrl) {
+        try { URL.revokeObjectURL(state.modal.returnPreviewCtx.pendingAvatarUrl); } catch (err) {}
+        state.modal.returnPreviewCtx.pendingAvatarUrl = '';
+      }
       state.modal = null;
       renderModal();
     });
@@ -1291,7 +1311,7 @@ function handleRootKeydown(e) {
       } else if (top === confirmLayerEl) {
         confirmLayerEl.querySelector("[data-action='confirm-cancel']")?.click();
       } else if (top === selectLayerEl) {
-        const closeBtn = selectLayerEl.querySelector("[data-action='close-select-popup']");
+        const closeBtn = selectLayerEl.querySelector("[data-action='fav-anno-close'], [data-action='fav-bre-close'], [data-action='close-select-popup']");
         if (closeBtn) closeBtn.click();
         else { state.selectPopup = null; renderSelectPopup(); }
       } else if (top === previewLayerEl) {
@@ -1397,6 +1417,9 @@ function handleRootKeydown(e) {
     }
     else if (e.target.id === 'td-fav-folder-new-input') {
       selectLayerEl.querySelector("[data-action='fav-fm-add']")?.click();
+    }
+    else if (e.target.id === 'td-api-unlock-pwd') {
+      selectLayerEl.querySelector("[data-action='api-unlock-submit']")?.click();
     }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {

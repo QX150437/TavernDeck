@@ -12,7 +12,7 @@ import {
   CUSTOM_API_PREFIX, getCustomApiList, getCustomApiById,
   isApiSecretsLocked, ensureApiSecretsLoaded, redactSecrets,
 } from './api-manager.js';
-import { ICONS, uiCtx, confirmBySetting } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting } from './ui-common.js';
 import {
   getAllSavedPresetNames, getAllWorldbookNames,
   hydrateSelectedRefData, resolveAllSelectedReferenceItems, ensureAiRefDefaults,
@@ -193,7 +193,7 @@ function presentCompletedAiJob(job) {
     return;
   }
 
-  confirmBySetting('discardDraft', {
+  openConfirm({
     title: 'AI 编辑结果已返回',
     message: `AI 已处理完成并生成 ${ai.results.length} 条结果，当前正在编辑其他未保存内容，是否切换并打开检视界面？`,
     confirmText: '打开检视',
@@ -1626,7 +1626,9 @@ export const aiAssistantUiModule = {
             addedByList[targetList].push(newPrompt);
             added++;
           } else {
-            const target = state.modal.data[r.listName]?.[r.index]; if (!target) return;
+            const list = state.modal.data[r.listName] || [];
+            const target = (r.oldPrompt?.id ? list.find((p) => p && p.id === r.oldPrompt.id) : null) || list[r.index];
+            if (!target) return;
             target.name = r.newName; target.role = r.newRole; target.enabled = r.newEnabled;
             if (typeof target.content === 'string' || r.newContent.length > 0 || !PRESET_SYSTEM_IDS.has(target.id)) target.content = r.newContent;
             updated++;
@@ -1662,7 +1664,11 @@ export const aiAssistantUiModule = {
             addedEntries.push(newEntry);
             added++;
           } else {
-            const target = state.modal.entries?.[r.index]; if (!target) return;
+            const list = state.modal.entries || [];
+            const target = (r.uid !== undefined && r.uid !== null && r.uid !== -1
+              ? list.find((e) => e && Number(e.uid) === Number(r.uid))
+              : null) || list[r.index];
+            if (!target) return;
             target.name = r.newName; target.enabled = r.newEnabled; target.content = r.newContent;
             target.strategy = target.strategy || { type: 'selective', keys: [], keys_secondary: { logic: 'and_any', keys: [] }, scan_depth: 'same_as_global' };
             if (r.newStrategyType) target.strategy.type = r.newStrategyType;

@@ -419,7 +419,7 @@ export const HELP_TOPICS = {
         heading: '三层存储架构',
         items: [
           '1. 酒馆全局变量：存放方案配置、外观设置、快照轻量索引与 MVU 加精记录，会随备份导出同步。',
-          '2. 酒馆后端文件 (users/files/)：存放完整快照载荷、收藏夹、聊天笔记、按天日志存档以及插件 API 密钥（taverndeck_api_secrets.json，可单独查看与清空）。',
+          '2. 酒馆后端文件 (users/files/)：存放完整快照载荷、收藏夹、聊天笔记、按天日志存档以及插件 API 密钥（taverndeck_api_secrets.json，重置与加密请在工具箱「API 管理 → 安全设置」操作）。',
           '3. 浏览器 localStorage：仅存对比缝合草稿与旧版本地遗留快照（若存在旧版快照可点击「迁至后端」释放本地配额）。',
         ],
       },

@@ -14,6 +14,7 @@ import {
   TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS,
   uiCtx, getOrbSize, confirmBySetting,
 } from './ui-common.js';
+import { clearActiveEditDraftOnCancel } from './edit-draft.js';
 
 let cropDrag = null;
 
@@ -1166,6 +1167,9 @@ export const settingsUiModule = {
     if (action === 'open-select-popup') { state.selectPopup = { type: actionEl.getAttribute('data-select-type') }; renderSelectPopup(); return true; }
     if (action === 'close-select-popup') {
       if (state.selectPopup?.timer) clearTimeout(state.selectPopup.timer);
+      if (state.selectPopup?.type === 'aiResultContentEdit') {
+        clearActiveEditDraftOnCancel(uiCtx.getPreviewLayer(), uiCtx.getSelectLayer());
+      }
       state.selectPopup = null;
       renderSelectPopup();
       return true;

@@ -325,15 +325,8 @@ export async function setSnapshotPayload(snapId, payload, opts = {}) {
     const actualName = await callTH('uploadTavernFile', desiredName, utf8ToBase64(jsonStr));
     const fileName = normalizeBackendFileName(actualName) || desiredName;
     const prevNorm = normalizeBackendFileName(opts.prevFileName);
-    if (prevNorm && prevNorm !== fileName && hasTH('deleteTavernFile')) {
-      for (const cand of getBackendFileCandidates(opts.prevFileName)) {
-        try {
-          await callTH('deleteTavernFile', cand);
-          break;
-        } catch (e) {
-          logWarn(`清理旧快照文件「${cand}」失败`, e);
-        }
-      }
+    if (prevNorm && prevNorm !== fileName) {
+      await deleteBackendFileByName(opts.prevFileName, { silent: true });
     }
     const localMap = readAllSnapshotPayloads();
     if (Object.prototype.hasOwnProperty.call(localMap, snapId)) {
@@ -402,7 +395,14 @@ function getLocalDateStr(ts = Date.now()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export async function readBackendLogJson(candidates) {
+function isNotFoundError(err) {
+  const msg = String(err?.message || err || '');
+  return /\b404\b|not\s*found|enoent|no\s+such\s+file/i.test(msg);
+}
+
+export async function readBackendLogJson(candidates, opts = {}) {
+  const throwOnError = !!opts?.throwOnError;
+  let lastErr = null;
   const cands = (candidates || []).map((c) => String(c || '').trim()).filter((v, i, a) => v && a.indexOf(v) === i);
   for (const raw of cands) {
     const ttRef = parseTTStoreRef(raw);
@@ -415,7 +415,9 @@ export async function readBackendLogJson(candidates) {
             const text = await blob.text();
             if (text) return JSON.parse(text);
           }
-        } catch (e) {}
+        } catch (e) {
+          if (!isNotFoundError(e)) lastErr = e;
+        }
       }
       continue;
     }
@@ -427,8 +429,12 @@ export async function readBackendLogJson(candidates) {
           if (res && res.ok) {
             const text = await res.text();
             if (text) return JSON.parse(text);
+          } else if (res && res.status && res.status !== 404) {
+            lastErr = new Error(`读取后端文件失败 (HTTP ${res.status})`);
           }
-        } catch (e) {}
+        } catch (e) {
+          if (!isNotFoundError(e)) lastErr = e;
+        }
       }
     }
     if (base && typeof fetch === 'function') {
@@ -438,11 +444,16 @@ export async function readBackendLogJson(candidates) {
           if (res && res.ok) {
             const text = await res.text();
             if (text) return JSON.parse(text);
+          } else if (res && res.status && res.status !== 404) {
+            lastErr = new Error(`读取后端文件失败 (HTTP ${res.status})`);
           }
-        } catch (e) {}
+        } catch (e) {
+          if (!isNotFoundError(e)) lastErr = e;
+        }
       }
     }
   }
+  if (throwOnError && lastErr) throw lastErr;
   return null;
 }
 
@@ -594,12 +605,18 @@ export function clearAllBackendLogDays() {
 export function enqueueBackendHostLogPersist(entry) {
   if (!entry || (entry.level !== 'WARN' && entry.level !== 'ERR')) return;
   const date = entry.date || getLocalDateStr(entry.ts || Date.now());
-  pendingBackendHostLogs.push(Object.assign({}, entry, { date }));
+  const prev = pendingBackendHostLogs[pendingBackendHostLogs.length - 1];
+  if (prev && prev.date === date && prev.level === entry.level && prev.source === entry.source && prev.message === entry.message) {
+    prev.repeatCount = (prev.repeatCount || 1) + 1;
+    prev.ts = entry.ts || Date.now();
+  } else {
+    pendingBackendHostLogs.push(Object.assign({}, entry, { date }));
+  }
   if (backendHostLogFlushTimer) clearTimeout(backendHostLogFlushTimer);
   backendHostLogFlushTimer = setTimeout(() => {
     backendHostLogFlushTimer = null;
     flushBackendHostLogQueue();
-  }, 500);
+  }, 4000);
 }
 
 export function flushBackendHostLogQueue() {
@@ -733,13 +750,13 @@ export function clearAllBackendHostLogDays() {
   return task;
 }
 
-export async function readBackendJsonFile(defaultName, metaFileName = '') {
+export async function readBackendJsonFile(defaultName, metaFileName = '', opts = {}) {
   const candidates = [];
   if (metaFileName) candidates.push(metaFileName);
   const ttStore = getTTStore();
   if (ttStore && defaultName) candidates.push(makeTTStoreRef('journal', defaultName));
   if (defaultName) candidates.push(defaultName);
-  return readBackendLogJson(candidates);
+  return readBackendLogJson(candidates, opts);
 }
 
 export async function writeBackendJsonFile(defaultName, dataObj, opts = {}) {

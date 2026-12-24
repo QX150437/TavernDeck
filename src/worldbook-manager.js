@@ -196,6 +196,17 @@ export async function renameWorldbookSafe(oldName, newName) {
 export async function deleteWorldbookSafe(name) {
   const ok = await callTH('deleteWorldbook', name);
   if (!ok) throw new Error(`删除世界书「${name}」失败`);
+  let storeChanged = false;
+  if (state.extraLoadedBooks && Object.prototype.hasOwnProperty.call(state.extraLoadedBooks, name)) {
+    delete state.extraLoadedBooks[name];
+  }
+  const ext = state.store.extensions;
+  if (ext && ext.aiEditDrafts && Object.prototype.hasOwnProperty.call(ext.aiEditDrafts, `worldbook::${name}`)) {
+    delete ext.aiEditDrafts[`worldbook::${name}`];
+    if (Object.keys(ext.aiEditDrafts).length === 0) delete ext.aiEditDrafts;
+    storeChanged = true;
+  }
+  if (storeChanged) saveStore(state.store);
   notify('info', `已删除世界书「${name}」`);
 }
 

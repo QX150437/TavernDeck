@@ -1217,34 +1217,39 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
     signal,
   });
 
-  const stripped = String(replyText || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim();
-  let parsed = tryParseFlexibleJson(stripped);
-  if (!parsed) {
-    const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fence) parsed = tryParseFlexibleJson(fence[1]);
-  }
-  if (!parsed) {
-    const spans = scanBalancedJsonSpans(stripped);
-    for (let i = 0; i < spans.length; i++) {
-      const cand = tryParseFlexibleJson(spans[i].text);
-      if (cand && (Array.isArray(cand) || Array.isArray(cand.aliases))) {
-        parsed = cand;
-        break;
+  try {
+    const stripped = String(replyText || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim();
+    let parsed = tryParseFlexibleJson(stripped);
+    if (!parsed) {
+      const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      if (fence) parsed = tryParseFlexibleJson(fence[1]);
+    }
+    if (!parsed) {
+      const spans = scanBalancedJsonSpans(stripped);
+      for (let i = 0; i < spans.length; i++) {
+        const cand = tryParseFlexibleJson(spans[i].text);
+        if (cand && (Array.isArray(cand) || Array.isArray(cand.aliases))) {
+          parsed = cand;
+          break;
+        }
       }
     }
-  }
-  const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.aliases) ? parsed.aliases : (Array.isArray(parsed?.entries) ? parsed.entries : null));
-  if (!arr || arr.length === 0) throw new Error('AI 未返回有效的别名 JSON');
+    const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.aliases) ? parsed.aliases : (Array.isArray(parsed?.entries) ? parsed.entries : null));
+    if (!arr || arr.length === 0) throw new Error('AI 未返回有效的别名 JSON');
 
-  const aliasMap = {};
-  arr.forEach((entry) => {
-    if (!entry || typeof entry !== 'object') return;
-    const idx = Number(entry.idx);
-    const alias = String(entry.alias || '').trim().slice(0, 18);
-    if (!Number.isNaN(idx) && validItems[idx]?.key && alias) {
-      aliasMap[validItems[idx].key] = alias;
-    }
-  });
-  if (Object.keys(aliasMap).length === 0) throw new Error('未能解析出任何有效短别名');
-  return aliasMap;
+    const aliasMap = {};
+    arr.forEach((entry) => {
+      if (!entry || typeof entry !== 'object') return;
+      const idx = Number(entry.idx);
+      const alias = String(entry.alias || '').trim().slice(0, 18);
+      if (!Number.isNaN(idx) && validItems[idx]?.key && alias) {
+        aliasMap[validItems[idx].key] = alias;
+      }
+    });
+    if (Object.keys(aliasMap).length === 0) throw new Error('未能解析出任何有效短别名');
+    return aliasMap;
+  } catch (err) {
+    if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    throw err;
+  }
 }

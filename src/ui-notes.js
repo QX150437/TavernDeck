@@ -22,6 +22,7 @@ function getPreviewFontSize() {
 const noteStore = {
   loaded: false,
   loading: false,
+  loadError: '',
   metaTs: -1,
   items: [],
   folders: [],
@@ -58,25 +59,30 @@ function getNotesMeta() {
 async function ensureNotesLoaded(force = false) {
   const meta = getNotesMeta();
   const curMetaTs = Number(meta?.updatedAt) || 0;
-  if (!force && noteStore.loaded && noteStore.metaTs === curMetaTs) return noteStore;
+  if (!force && noteStore.loaded && !noteStore.loadError && noteStore.metaTs === curMetaTs) return noteStore;
   if (noteLoadPromise && !force) return noteLoadPromise;
   noteStore.loading = true;
   noteLoadPromise = (async () => {
     try {
-      const doc = await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '');
+      const doc = await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '', { throwOnError: true });
+      if ((!doc || typeof doc !== 'object') && Number(meta?.count) > 0) {
+        noteStore.loadError = '未读取到已有笔记文件，已阻止空数据覆写';
+        noteStore.loaded = false;
+        logWarn(noteStore.loadError);
+        return noteStore;
+      }
       noteStore.items = Array.isArray(doc?.items) ? doc.items : [];
       noteStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
       noteStore.categories = Array.isArray(doc?.categories)
         ? doc.categories.filter((x) => typeof x === 'string' && x.trim())
         : DEFAULT_NOTE_TAGS.slice();
+      noteStore.loadError = '';
       noteStore.loaded = true;
       noteStore.metaTs = curMetaTs;
     } catch (e) {
       logWarn('读取后端笔记文件失败', e);
-      noteStore.items = [];
-      noteStore.folders = [];
-      noteStore.categories = DEFAULT_NOTE_TAGS.slice();
-      noteStore.loaded = true;
+      noteStore.loadError = e?.message || String(e);
+      noteStore.loaded = false;
     } finally {
       noteStore.loading = false;
       noteLoadPromise = null;
@@ -87,6 +93,12 @@ async function ensureNotesLoaded(force = false) {
 }
 
 function persistNotesToBackend() {
+  const meta = getNotesMeta();
+  if (noteStore.loadError || (!noteStore.loaded && Number(meta?.count) > 0)) {
+    const errMsg = noteStore.loadError || '笔记尚未成功加载';
+    notify('error', `笔记读取异常，已阻止覆写保存：${errMsg}`);
+    return Promise.resolve();
+  }
   const snapshot = {
     app: 'TavernDeck',
     updatedAt: Date.now(),
@@ -119,13 +131,18 @@ export function appendNoteFromExternal(noteObj) {
   const task = noteWriteChain.then(async () => {
     const meta = getNotesMeta();
     const curMetaTs = Number(meta?.updatedAt) || 0;
-    if (!noteStore.loaded || noteStore.metaTs !== curMetaTs) {
-      const doc = (await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '')) || {};
-      noteStore.items = Array.isArray(doc.items) ? doc.items : [];
-      noteStore.folders = Array.isArray(doc.folders) ? doc.folders : [];
-      noteStore.categories = Array.isArray(doc.categories)
+    if (!noteStore.loaded || noteStore.loadError || noteStore.metaTs !== curMetaTs) {
+      const doc = await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '', { throwOnError: true });
+      if ((!doc || typeof doc !== 'object') && Number(meta?.count) > 0) {
+        noteStore.loadError = '未读取到已有笔记文件，已阻止空数据覆写';
+        throw new Error(noteStore.loadError);
+      }
+      noteStore.items = Array.isArray(doc?.items) ? doc.items : [];
+      noteStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
+      noteStore.categories = Array.isArray(doc?.categories)
         ? doc.categories.filter((x) => typeof x === 'string' && x.trim())
         : DEFAULT_NOTE_TAGS.slice();
+      noteStore.loadError = '';
       noteStore.loaded = true;
       noteStore.metaTs = curMetaTs;
     }
@@ -1161,7 +1178,15 @@ export const notesUiModule = {
         if (valEl) valEl.textContent = `${nextSz}px`;
         return true;
       }
-      if (action === 'note-detail-fullscreen') { pc.isFullscreen = !pc.isFullscreen; uiCtx.renderPreviewModal(); return true; }
+      if (action === 'note-detail-fullscreen') {
+        const pl = uiCtx.getPreviewLayer();
+        if (pl?.querySelector('#td-note-det-title')) pc.draftTitle = pl.querySelector('#td-note-det-title').value;
+        if (pl?.querySelector('#td-note-det-folder')) pc.draftFolder = pl.querySelector('#td-note-det-folder').value;
+        if (pl?.querySelector('#td-note-det-note')) pc.draftNote = pl.querySelector('#td-note-det-note').value;
+        pc.isFullscreen = !pc.isFullscreen;
+        uiCtx.renderPreviewModal();
+        return true;
+      }
       if (action === 'note-detail-step') {
         const dir = Number(actionEl.getAttribute('data-dir')) || 0;
         const navIds = Array.isArray(pc.navIds) ? pc.navIds : [];

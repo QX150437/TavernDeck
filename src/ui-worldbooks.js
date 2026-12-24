@@ -14,7 +14,7 @@ import {
   buildDefaultWorldbookEntry, disableAllRecursionInEntries,
 } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal, focusListRow,
+  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, confirmDiscardDirtyModal, focusListRow,
   editHistory, readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -46,6 +46,8 @@ function syncWbDetailDirty(m) {
   }
   if (m.dirty) {
     scheduleDetailEditDraftSave('worldbook', m.bookName, { entries: m.entries });
+  } else {
+    clearDetailEditDraft('worldbook', m.bookName);
   }
   return !!m.dirty;
 }
@@ -1016,7 +1018,7 @@ export const worldbooksUiModule = {
         await doImport(rawName);
         return;
       }
-      confirmBySetting('saveAndApply', {
+      openConfirm({
         title: '检测到重复世界书',
         message: `导入「${rawName}」时检测到以下同名或相似世界书，请选择处理方式：`,
         details: dup.matches.map((mt) => `${mt.name}（${mt.reason}）`),

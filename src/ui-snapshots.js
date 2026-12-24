@@ -8,7 +8,7 @@ import {
   computeSnapshotDiff, computeDetailedSnapshotDiff, applySnapshot,
   applySelectiveSnapshot, saveSnapshotAsNewTarget, exportSingleSnapshotAsStandardJson,
 } from './snapshot.js';
-import { ICONS, uiCtx, formatByteSize, confirmBySetting, openPrompt, withBtnLoading } from './ui-common.js';
+import { ICONS, uiCtx, formatByteSize, openConfirm, confirmBySetting, openPrompt, withBtnLoading } from './ui-common.js';
 
 export function updateSnapshotList() {
   const modalLayerEl = uiCtx.getModalLayer();
@@ -206,7 +206,7 @@ function promptApplySnapshot(snapId) {
     const exists = allBooks.includes(bookName);
     if (!exists) {
       if (hasFull) {
-        confirmBySetting('saveAndApply', {
+        openConfirm({
           title: `原世界书已不存在 · ${bookName}`,
           message: `世界书「${bookName}」当前未找到。你可以直接重建该世界书，或另存为新名称：`,
           confirmText: `重建「${bookName}」`,
@@ -223,7 +223,7 @@ function promptApplySnapshot(snapId) {
     const diffs = computeSnapshotDiff(snap);
     const diffTip = `与当前「${bookName}」共有 ${diffs.length} 项开关差异。（恢复前会自动备份当前状态）`;
     if (hasFull) {
-      confirmBySetting('saveAndApply', {
+      openConfirm({
         title: `恢复完整世界书快照 · ${snap.name}`,
         message: `${diffTip}\n请选择恢复方式：`,
         confirmText: '完整覆盖世界书',
@@ -255,7 +255,7 @@ function promptApplySnapshot(snapId) {
   const diffTip = `与当前状态共有 ${diffs.length} 项开关差异。（恢复前会自动生成撤回备份）`;
 
   if (hasFull) {
-    confirmBySetting('saveAndApply', {
+    openConfirm({
       title: `恢复完整预设快照 · ${snap.name}`,
       message: `此快照为完整预设快照（来自「${srcName}」）。${diffTip}${crossWarn}\n请选择恢复方式：`,
       confirmText: isCross ? '仍还原到当前预设' : '完整还原预设',

@@ -25,12 +25,35 @@ import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-edito
 
 let charSearchTimer = null;
 let fmHistTimer = null;
+let fmBrTimer = null;
+let charChatSearchTimer = null;
 
 function scheduleCharRender() {
   if (charSearchTimer) clearTimeout(charSearchTimer);
   charSearchTimer = setTimeout(() => {
     charSearchTimer = null;
     uiCtx.renderModal();
+  }, 120);
+}
+
+function scheduleFmBrRender(focusId) {
+  if (fmBrTimer) clearTimeout(fmBrTimer);
+  fmBrTimer = setTimeout(() => {
+    fmBrTimer = null;
+    if (state.selectPopup?.type !== 'charFmBatchReplace') return;
+    const prevEl = focusId ? uiCtx.getSelectLayer()?.querySelector(`#${focusId}`) : null;
+    const selStart = prevEl && typeof prevEl.selectionStart === 'number' ? prevEl.selectionStart : null;
+    const selEnd = prevEl && typeof prevEl.selectionEnd === 'number' ? prevEl.selectionEnd : null;
+    uiCtx.renderSelectPopup();
+    if (focusId) {
+      const inp = uiCtx.getSelectLayer()?.querySelector(`#${focusId}`);
+      if (inp) {
+        inp.focus();
+        if (selStart !== null && typeof inp.setSelectionRange === 'function') {
+          try { inp.setSelectionRange(selStart, selEnd ?? selStart); } catch (err) {}
+        }
+      }
+    }
   }, 120);
 }
 
@@ -264,7 +287,7 @@ function renderGridItemHtml(c, batchMode, checked) {
 
   return `
     <div class='td-char-tile ${c.isCurrent ? 'is-active' : ''} ${checked ? 'is-selected' : ''}'>
-      <div class='td-char-tile-cover' data-action='${batchMode ? 'char-batch-check-tile' : 'char-open-detail'}' data-avatar='${escapeHtml(c.avatar)}'>
+      <div class='td-char-tile-cover' ${batchMode ? '' : `data-action='char-open-detail' data-avatar='${escapeHtml(c.avatar)}'`}>
         ${coverHtml}
         <div class='td-char-tile-badges'>
           ${c.isCurrent ? "<span class='td-mode-tag ok'>使用中</span>" : ''}
@@ -1564,19 +1587,26 @@ export const charactersUiModule = {
       if (action === 'char-enter-chat') {
         const avatar = actionEl.getAttribute('data-avatar') || '';
         const targetItem = collectCharacters().find((c) => c.avatar === avatar);
-        uiCtx.setPanelOpen(false, true);
-        openCharByAvatar(avatar)
-          .then(() => syncNativeWorldInfoUi(targetItem?.worldbook || ''))
-          .then(() => refreshAllCatalogs())
-          .then(() => {
-            setTimeout(() => {
-              syncNativeWorldInfoUi(targetItem?.worldbook || '')
-                .then(() => refreshAllCatalogs())
-                .catch(() => {});
-            }, 500);
-            notify('success', `已切换角色卡${targetItem?.name ? `「${targetItem.name}」` : ''}`);
-          })
-          .catch((err) => { logError('切换角色卡失败', err); notify('error', err.message || String(err)); });
+        const doEnter = () => {
+          uiCtx.setPanelOpen(false, true);
+          openCharByAvatar(avatar)
+            .then(() => syncNativeWorldInfoUi(targetItem?.worldbook || ''))
+            .then(() => refreshAllCatalogs())
+            .then(() => {
+              setTimeout(() => {
+                syncNativeWorldInfoUi(targetItem?.worldbook || '')
+                  .then(() => refreshAllCatalogs())
+                  .catch(() => {});
+              }, 500);
+              notify('success', `已切换角色卡${targetItem?.name ? `「${targetItem.name}」` : ''}`);
+            })
+            .catch((err) => { logError('切换角色卡失败', err); notify('error', err.message || String(err)); });
+        };
+        if (state.previewCtx?.type === 'charDetail') {
+          charactersUiModule.confirmClosePreview(doEnter);
+        } else {
+          doEnter();
+        }
         return true;
       }
       if (action === 'char-open-wb-bind') {
@@ -2152,18 +2182,17 @@ export const charactersUiModule = {
     }
     if (target.id === 'td-char-chat-search' && state.previewCtx?.type === 'charChats') {
       state.previewCtx.query = target.value;
-      uiCtx.renderPreviewModal();
+      if (charChatSearchTimer) clearTimeout(charChatSearchTimer);
+      charChatSearchTimer = setTimeout(() => {
+        charChatSearchTimer = null;
+        uiCtx.renderPreviewModal();
+      }, 120);
       return true;
     }
     if ((target.id === 'td-cfm-br-find' || target.id === 'td-cfm-br-replace') && state.selectPopup?.type === 'charFmBatchReplace') {
       if (target.id === 'td-cfm-br-find') state.selectPopup.findText = target.value;
       else state.selectPopup.replaceText = target.value;
-      uiCtx.renderSelectPopup();
-      const inp = uiCtx.getSelectLayer()?.querySelector(`#${target.id}`);
-      if (inp) {
-        inp.focus();
-        try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (err) {}
-      }
+      if (!e.isComposing) scheduleFmBrRender(target.id);
       return true;
     }
     if ((target.getAttribute('data-role') === 'char-fm-fs-ta' || target.id?.startsWith('td-cd-fm-')) && state.previewCtx?.type === 'charDetail') {
@@ -2189,6 +2218,19 @@ export const charactersUiModule = {
     if (target.id === 'td-char-sort' && state.modal?.type === 'characterManager') {
       state.modal.sortMode = target.value || 'default';
       uiCtx.renderModal();
+      return true;
+    }
+    if ((target.id === 'td-wbb-primary' || target.id === 'td-wbb-chat') && state.selectPopup?.type === 'charWbBind') {
+      const sp = state.selectPopup;
+      if (target.id === 'td-wbb-primary') {
+        sp.primary = target.value || '';
+        if (sp.primary && Array.isArray(sp.additional)) {
+          sp.additional = sp.additional.filter((b) => b !== sp.primary);
+        }
+        uiCtx.renderSelectPopup();
+      } else {
+        sp.chatWb = target.value || '';
+      }
       return true;
     }
     if ((target.id === 'td-cd-worldbook' || target.id === 'td-cd-chat-wb') && state.previewCtx?.type === 'charDetail') {

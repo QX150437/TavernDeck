@@ -153,13 +153,14 @@ function presentCompletedRegexAiJob(job) {
     && state.modal._loadedKey === snap?._loadedKey;
   const openReviewNow = () => {
     if (!isSameRm && snap) {
+      const scopeInfo = getScopeOptionInfo(snap.scopeType, snap.presetName, getCurrentCharTargetInfo());
       state.modal = {
         type: 'regexManager',
         scopeType: snap.scopeType,
         presetName: snap.presetName,
         query: snap.query || '',
-        regexes: snap.regexes,
-        _loadedKey: snap._loadedKey,
+        regexes: readRegexListSafe(scopeInfo.target),
+        _loadedKey: scopeInfo.draftKey,
       };
     }
     state.previewKey = null;
@@ -988,7 +989,8 @@ export const regexManagerUiModule = {
             }));
             added++;
           } else {
-            const target = m.regexes?.[r.index];
+            const list = m.regexes || [];
+            const target = (r.oldRegex?.id ? list.find((x) => x && x.id === r.oldRegex.id) : null) || list[r.index];
             if (!target) return;
             target.script_name = r.newName;
             target.enabled = !!r.newEnabled;
@@ -1035,7 +1037,8 @@ export const regexManagerUiModule = {
       }
       if (target.id === 'td-rm-ai-search') {
         state.previewCtx.search = target.value;
-        uiCtx.renderPreviewModal();
+        if (rmSearchTimer) clearTimeout(rmSearchTimer);
+        rmSearchTimer = setTimeout(() => { rmSearchTimer = null; uiCtx.renderPreviewModal(); }, 120);
         return true;
       }
       if (target.id === 'td-ai-ref-external-text') {
@@ -1044,7 +1047,8 @@ export const regexManagerUiModule = {
       }
       if (target.id === 'td-ai-ref-search') {
         state.previewCtx.refSearch = target.value;
-        uiCtx.renderPreviewModal();
+        if (rmSearchTimer) clearTimeout(rmSearchTimer);
+        rmSearchTimer = setTimeout(() => { rmSearchTimer = null; uiCtx.renderPreviewModal(); }, 120);
         return true;
       }
     }
