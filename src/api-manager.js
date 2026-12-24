@@ -231,10 +231,16 @@ function saveCustomApiList(list) {
 }
 
 export function isApiSecretsEncrypted() {
+  if (secretsLoaded) {
+    return !!(memEncryptedDoc?.encrypted || state.store?.extensions?.apiSecurity?.lockEnabled);
+  }
   return !!(memEncryptedDoc?.encrypted || state.store?.extensions?.apiSecretsMeta?.encrypted || state.store?.extensions?.apiSecurity?.lockEnabled);
 }
 
 export function isApiSecretsLocked() {
+  if (secretsLoaded) {
+    return !!(memEncryptedDoc?.encrypted && !memMasterKey);
+  }
   if (!memEncryptedDoc?.encrypted) {
     return !!state.store?.extensions?.apiSecretsMeta?.encrypted && !memMasterKey;
   }
@@ -264,8 +270,15 @@ export async function ensureApiSecretsLoaded(force = false) {
       if (!doc || typeof doc !== 'object') {
         memBackendKeys = {};
         memEncryptedDoc = null;
+        memMasterKey = null;
+        if (meta?.encrypted || state.store?.extensions?.apiSecurity?.lockEnabled) {
+          if (state.store?.extensions) {
+            delete state.store.extensions.apiSecretsMeta;
+            saveApiSecurityConfig({ lockEnabled: false, keepUnlockedOnReload: getApiSecurityConfig().keepUnlockedOnReload });
+          }
+        }
         secretsLoaded = true;
-        secretsMetaTs = curMetaTs;
+        secretsMetaTs = Number(state.store?.extensions?.apiSecretsMeta?.updatedAt) || 0;
         return { locked: false, encrypted: false };
       }
       if (doc.encrypted && doc.salt && doc.iv && doc.cipher) {
@@ -525,17 +538,23 @@ export async function saveCustomApiItem({
   let sessDirty = false;
 
   if (keepOldKey && existing) {
-    nextKey = getApiKeyValue(targetId);
     if (storageMode === 'session' && existing.keyStorage !== 'session') {
+      if (isApiSecretsLocked()) {
+        throw new Error('后端密钥库当前已锁定，请先解锁后再将持久密钥转为仅本次会话记住');
+      }
+      nextKey = getApiKeyValue(targetId);
       if (nextKey) { sessMap[targetId] = nextKey; sessDirty = true; }
-      if (memBackendKeys[targetId] && !isApiSecretsLocked()) {
+      if (memBackendKeys[targetId]) {
         delete memBackendKeys[targetId];
         backendDirty = true;
       }
     } else if (storageMode === 'backend' && existing.keyStorage === 'session') {
+      nextKey = getApiKeyValue(targetId);
       if (isApiSecretsLocked()) throw new Error('后端密钥库已锁定，无法将临时密钥转为持久保存');
       if (nextKey) { memBackendKeys[targetId] = nextKey; backendDirty = true; }
       if (sessMap[targetId]) { delete sessMap[targetId]; sessDirty = true; }
+    } else {
+      nextKey = getApiKeyValue(targetId);
     }
   } else {
     nextKey = String(apiKey || '').trim();

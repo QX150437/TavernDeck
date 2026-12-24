@@ -2,7 +2,6 @@ import { callTH, hasTH, notify, genId, findBestMatchingName, computeLineDiff, lo
 import { createAutoBackupSnapshot } from './snapshot.js';
 import { PRESET_SYSTEM_IDS, PRESET_SETTING_FIELDS, getPresetRegexes } from './preset-manager.js';
 
-export { computeLineDiff };
 export const findBestMatchingOldPreset = findBestMatchingName;
 
 function formatPromptPosBrief(p) {

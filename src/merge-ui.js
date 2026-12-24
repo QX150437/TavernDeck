@@ -781,7 +781,7 @@ export function saveMergeCustomResult(previewLayerEl, hooks, explicitSide = null
     } else {
       const tpl = isTargetSource ? (entry.oldPrompt || entry.newPrompt) : (entry.newPrompt || entry.oldPrompt);
       base = JSON.parse(JSON.stringify(
-        ctx.customPrompt || tpl || { id: entry.id, role: 'system', position: { type: 'relative' } },
+        entry.customPrompt || tpl || { id: entry.id, role: 'system', position: { type: 'relative' } },
       ));
       if (isTargetSource && entry.oldPrompt) base.id = entry.oldPrompt.id;
       else if (!isTargetSource && entry.newPrompt) base.id = entry.newPrompt.id;

@@ -1,8 +1,9 @@
 import {
-  escapeHtml, notify, hasTH, callTH, getST, genId,
-  computeLineDiff, copyToClipboard, logWarn, logError,
+  escapeHtml, notify, hasTH, callTH, genId,
+  computeLineDiff, logWarn, logError,
 } from './utils.js';
-import { state, saveStore } from './store.js';
+import { state } from './store.js';
+import { refreshAllCatalogs } from './catalog.js';
 import { buildDefaultPresetRegex, savePresetRegexes } from './preset-manager.js';
 import { runAiRegexEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { redactSecrets } from './api-manager.js';
@@ -17,7 +18,7 @@ import {
   renderCollapsibleAiApiBoxHtml, saveSharedAiApiFieldsFromPreview, syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
 import {
-  getAllSavedPresetNames, ensureAiRefDefaults, hydrateSelectedRefData,
+  getAllSavedPresetNames, ensureAiRefDefaults,
   resolveAllSelectedReferenceItems, renderReferencePickerHtml, handleAiRefClick, handleAiRefChange,
 } from './ui-ai-ref.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
@@ -84,10 +85,20 @@ function readRegexListSafe(target) {
   }
 }
 
+function syncCatalogAfterRegexChange() {
+  refreshAllCatalogs()
+    .then(() => {
+      if (state.panelOpen) uiCtx.renderMain();
+      if (state.liteOpen) uiCtx.renderLitePanel();
+    })
+    .catch(() => {});
+}
+
 async function saveRegexListForScope(scopeType, presetName, list) {
   const cleanList = JSON.parse(JSON.stringify(Array.isArray(list) ? list : []));
   if (scopeType === 'preset') {
     await savePresetRegexes(presetName || state.presetName || 'in_use', cleanList, true);
+    syncCatalogAfterRegexChange();
     return;
   }
   if (!hasTH('updateTavernRegexesWith')) {
@@ -95,11 +106,13 @@ async function saveRegexListForScope(scopeType, presetName, list) {
   }
   if (scopeType === 'global') {
     await callTH('updateTavernRegexesWith', () => JSON.parse(JSON.stringify(cleanList)), { type: 'global' });
+    syncCatalogAfterRegexChange();
     return;
   }
   const ch = getCurrentCharTargetInfo();
   if (!ch.hasChar) throw new Error('当前未打开角色卡');
   await callTH('updateTavernRegexesWith', () => JSON.parse(JSON.stringify(cleanList)), { type: 'character', name: 'current' });
+  syncCatalogAfterRegexChange();
 }
 
 function getRegexAiJobsMap() {
@@ -262,6 +275,7 @@ function renderRegexManagerModal(m, modalLayerEl) {
         <div class='td-modal-title' title='${escapeHtml(scopeInfo.label)}'>${ICONS.code} 正则管理 (${regexes.length})</div>
         <div class='td-modal-head-actions'>
           <button type='button' class='td-icon-btn' data-action='rm-refresh' title='刷新正则列表'>${ICONS.refresh}</button>
+          <button type='button' class='td-icon-btn' data-action='open-help' data-help-key='regexManager' title='功能说明'>${ICONS.help}</button>
           <button type='button' class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
         </div>
       </div>
@@ -523,8 +537,7 @@ export const regexManagerUiModule = {
     const previewLayerEl = uiCtx.getPreviewLayer();
 
     if (action === 'open-regex-manager') {
-      const charInfo = getCurrentCharTargetInfo();
-      const scopeType = actionEl.getAttribute('data-scope') || (charInfo.hasChar ? 'global' : 'global');
+      const scopeType = actionEl.getAttribute('data-scope') || 'global';
       const presetName = actionEl.getAttribute('data-preset') || state.presetName || 'in_use';
       state.modal = { type: 'regexManager', scopeType, presetName, query: '', regexes: null, _loadedKey: '' };
       uiCtx.renderModal();
@@ -1050,11 +1063,6 @@ export const regexManagerUiModule = {
     }
     if (state.previewCtx?.type === 'regexAiEdit') {
       if (handleAiRefChange(target, { syncDraftInputs: syncAiPreviewDraftInputs })) return true;
-      if (target.id === 'td-ai-api-select' || target.id === 'td-ai-model-select' || target.id === 'td-ai-jailbreak-preset') {
-        saveSharedAiApiFieldsFromPreview(uiCtx.getPreviewLayer());
-        uiCtx.renderPreviewModal();
-        return true;
-      }
     }
     return false;
   },

@@ -1,12 +1,12 @@
 import {
-  escapeHtml, notify, genId, hasTH, callTH, getST, computeLineDiff, copyToClipboard, logWarn, logError,
+  escapeHtml, notify, genId, hasTH, callTH, getST, computeLineDiff, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { runAiPersonaEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { redactSecrets } from './api-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, focusListRow, editHistory,
+  ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading, editHistory,
   readPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import {

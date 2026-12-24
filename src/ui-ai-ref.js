@@ -71,7 +71,7 @@ export function getRegexRefItems(ai, sourceKey) {
   return out;
 }
 
-export function buildPresetRefItemsList(presetName, presetData, regexListOverride = null) {
+export function buildPresetRefItemsList(presetName, presetData) {
   const out = [];
   const seen = new Set();
   const displayPreset = presetName === 'in_use'
@@ -182,7 +182,7 @@ export function getPersonaRefItems(ai) {
 export function getPresetRefItems(ai, presetName) {
   if (!presetName) return [];
   if (state.modal?.type === 'presetDetail' && state.modal.presetName === presetName) {
-    return buildPresetRefItemsList(presetName, state.modal.data, state.modal.regexes || []);
+    return buildPresetRefItemsList(presetName, state.modal.data);
   }
   ai.refCache = ai.refCache || { presets: {}, worldbooks: {} };
   if (Array.isArray(ai.refCache.presets[presetName])) return ai.refCache.presets[presetName];

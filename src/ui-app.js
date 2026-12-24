@@ -9,7 +9,7 @@ import {
   setActiveSchemeId, getEntryAlias, normalizeToolsLayout, flushBackendLogQueue, flushBackendHostLogQueue,
 } from './store.js';
 import { refreshAllCatalogs, resolveGroupItemStatus, toggleEntryInGroup, toggleMultiGroupAll } from './catalog.js';
-import { syncTopBarButton } from './native-ui.js';
+import { syncTopBarButton, cleanupNativeUiHooks } from './native-ui.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { stopAiGenerationRequest } from './ai-preset-edit.js';
 import {
@@ -21,7 +21,7 @@ import {
 } from './edit-draft.js';
 import {
   ICONS, ORB_STYLE_OPTIONS, editHistory, setUiContext,
-  getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, openConfirm, confirmBySetting, withBtnLoading,
+  getSuppressClickUntil, setSuppressClickUntil, confirmDiscardDirtyModal, confirmBySetting, withBtnLoading,
   applyPreviewSnapshot, updatePreviewHistoryButtons, pushEditSnapshot, scheduleEditSnapshot,
 } from './ui-common.js';
 import { handleQuickInsertClick } from './ui-snippets.js';
@@ -745,6 +745,10 @@ export function setPanelOpen(open, force = false) {
       })
       .catch((e) => logWarn('同步数据异常', e));
   } else {
+    if (state.previewCtx?.type === 'charDetail' && state.previewCtx.pendingAvatarUrl) {
+      try { URL.revokeObjectURL(state.previewCtx.pendingAvatarUrl); } catch (err) {}
+      state.previewCtx.pendingAvatarUrl = '';
+    }
     if (state.previewCtx?.type === 'mvuAiUpdate') {
       const ai = state.previewCtx;
       ai._cancelled = true;
@@ -896,6 +900,12 @@ function handleRootClick(e) {
         onConfirm: doClose,
       });
       return;
+    }
+    for (let i = 0; i < UI_MODULES.length; i++) {
+      const mod = UI_MODULES[i];
+      if (mod && typeof mod.confirmClosePreview === 'function' && mod.confirmClosePreview(doClose)) {
+        return;
+      }
     }
     doClose();
   };
@@ -1195,6 +1205,11 @@ function handleRootInput(e) {
     }
   }
 
+  const id = e.target.id || '';
+  if (['td-edit-name', 'td-edit-content', 'td-edit-find-regex', 'td-edit-replace-string', 'td-aire-name', 'td-aire-content', 'td-mvu-cmd-text'].includes(id)) {
+    scheduleActiveEditDraftSave(previewLayerEl, selectLayerEl);
+  }
+
   for (let i = 0; i < UI_MODULES.length; i++) {
     const mod = UI_MODULES[i];
     if (mod && typeof mod.handleInput === 'function' && mod.handleInput(e)) {
@@ -1202,10 +1217,6 @@ function handleRootInput(e) {
     }
   }
 
-  const id = e.target.id || '';
-  if (['td-edit-name', 'td-edit-content', 'td-edit-find-regex', 'td-edit-replace-string', 'td-aire-name', 'td-aire-find-regex', 'td-aire-content', 'td-mvu-cmd-text'].includes(id)) {
-    scheduleActiveEditDraftSave(previewLayerEl, selectLayerEl);
-  }
   if (['td-edit-name', 'td-edit-content', 'td-edit-find-regex', 'td-edit-replace-string', 'td-merge-custom-name', 'td-merge-custom-content', 'td-wbm-custom-name', 'td-wbm-custom-keys'].includes(id)) {
     const isLarge = e.inputType === 'insertFromPaste' || e.inputType === 'deleteByCut';
     if (isLarge) pushEditSnapshot(true);
@@ -1252,8 +1263,8 @@ const EDITOR_SAVE_SELECTOR = [
   "[data-action='mvu-save-val']",
   "[data-action='mvu-save-json']",
   "[data-action='mvu-cmd-apply']",
-  "[data-action='save-merge-custom']",
-  "[data-action='wbm-save-merge-custom']",
+  "[data-action='save-merge-custom']:not([data-target-side='source'])",
+  "[data-action='wbm-save-merge-custom']:not([data-target-side='source'])",
   "[data-action='merge-save-entry-edit']",
   "[data-action='pm-save-detail']",
   "[data-action='wbd-save-book']",
@@ -1495,7 +1506,12 @@ export function mountUI() {
 export function cleanupDOM() {
   unbindDragListeners();
   destroySelectionQuickBar();
+  cleanupNativeUiHooks();
   if (editHistory.timer) clearTimeout(editHistory.timer);
+  if (state.previewCtx?.type === 'charDetail' && state.previewCtx.pendingAvatarUrl) {
+    try { URL.revokeObjectURL(state.previewCtx.pendingAvatarUrl); } catch (e) {}
+    state.previewCtx.pendingAvatarUrl = '';
+  }
   if (state.previewCtx?.type === 'mvuAiUpdate') {
     const ai = state.previewCtx;
     ai._cancelled = true;

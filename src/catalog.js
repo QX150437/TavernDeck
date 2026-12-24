@@ -7,6 +7,7 @@ import { state, saveStore, getActiveScheme, getSchemeSources, findGroupPath } fr
 
 let mutationQueue = Promise.resolve();
 let pendingMutationOps = 0;
+let pendingIncludeAllWorldbooks = false;
 
 function collectWorldbooksFromGroups(groups, set) {
   if (!Array.isArray(groups)) return;
@@ -223,7 +224,10 @@ function getNeededExtraBooksFromStore() {
 }
 
 export async function refreshWorldbookCatalog(includeAllBooks = false) {
-  if (state.loadingWorldbooks) return;
+  if (state.loadingWorldbooks) {
+    if (includeAllBooks) pendingIncludeAllWorldbooks = true;
+    return;
+  }
   state.loadingWorldbooks = true;
   try {
     const allBooks = hasTH('getWorldbookNames') ? (callTH('getWorldbookNames') || []) : [];
@@ -314,6 +318,10 @@ export async function refreshWorldbookCatalog(includeAllBooks = false) {
     rebuildCatalogIndex();
   } finally {
     state.loadingWorldbooks = false;
+    if (pendingIncludeAllWorldbooks) {
+      pendingIncludeAllWorldbooks = false;
+      await refreshWorldbookCatalog(true);
+    }
   }
 }
 

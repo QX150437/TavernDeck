@@ -7,7 +7,7 @@ import {
 } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import {
-  ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading,
+  ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading,
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
 import { appendNoteFromExternal } from './ui-notes.js';
@@ -140,6 +140,7 @@ const favStore = {
   tagList: [],
 };
 let favWriteChain = Promise.resolve();
+let favLoadPromise = null;
 let favSearchTimer = null;
 let selQuickBarEl = null;
 let selChangeTimer = null;
@@ -176,27 +177,31 @@ async function ensureFavoritesLoaded(force = false) {
   const meta = getFavMeta();
   const curMetaTs = Number(meta?.updatedAt) || 0;
   if (!force && favStore.loaded && favStore.metaTs === curMetaTs) return favStore;
-  if (favStore.loading) return favStore;
+  if (favLoadPromise && !force) return favLoadPromise;
   favStore.loading = true;
-  try {
-    const doc = await readBackendJsonFile(FAV_FILE_NAME, meta?.fileName || '');
-    favStore.items = Array.isArray(doc?.items) ? doc.items : [];
-    favStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
-    favStore.tagList = Array.isArray(doc?.tagList)
-      ? Array.from(new Set(doc.tagList.map((s) => String(s || '').trim()).filter(Boolean)))
-      : [];
-    favStore.loaded = true;
-    favStore.metaTs = curMetaTs;
-  } catch (e) {
-    logWarn('读取后端收藏夹文件失败', e);
-    favStore.items = [];
-    favStore.folders = [];
-    favStore.tagList = [];
-    favStore.loaded = true;
-  } finally {
-    favStore.loading = false;
-  }
-  return favStore;
+  favLoadPromise = (async () => {
+    try {
+      const doc = await readBackendJsonFile(FAV_FILE_NAME, meta?.fileName || '');
+      favStore.items = Array.isArray(doc?.items) ? doc.items : [];
+      favStore.folders = Array.isArray(doc?.folders) ? doc.folders : [];
+      favStore.tagList = Array.isArray(doc?.tagList)
+        ? Array.from(new Set(doc.tagList.map((s) => String(s || '').trim()).filter(Boolean)))
+        : [];
+      favStore.loaded = true;
+      favStore.metaTs = curMetaTs;
+    } catch (e) {
+      logWarn('读取后端收藏夹文件失败', e);
+      favStore.items = [];
+      favStore.folders = [];
+      favStore.tagList = [];
+      favStore.loaded = true;
+    } finally {
+      favStore.loading = false;
+      favLoadPromise = null;
+    }
+    return favStore;
+  })();
+  return favLoadPromise;
 }
 
 function persistFavoritesToBackend() {
@@ -2363,6 +2368,9 @@ export const favoritesUiModule = {
       if (!fav) return false;
       const folders = favStore.folders;
       if (!Array.isArray(sp.tags)) sp.tags = Array.isArray(fav.tags) ? fav.tags.slice() : [];
+      if (sp.draftTitle === undefined) sp.draftTitle = fav.title || '';
+      if (sp.draftFolder === undefined) sp.draftFolder = fav.folderId || '';
+      if (sp.draftNote === undefined) sp.draftNote = fav.note || '';
       const allTagNames = getAllFavTagsSummary(favStore.items, true).map((x) => x.tag);
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-sm'>
@@ -2373,13 +2381,13 @@ export const favoritesUiModule = {
           <div class='td-modal-body' style='gap:8px;'>
             <div class='td-field'>
               <label class='td-label'>标题（可选）</label>
-              <input class='td-input' id='td-fav-qe-title' type='text' value='${escapeHtml(fav.title || '')}' placeholder='输入收藏标题...' />
+              <input class='td-input' id='td-fav-qe-title' type='text' value='${escapeHtml(sp.draftTitle)}' placeholder='输入收藏标题...' />
             </div>
             <div class='td-field'>
               <label class='td-label'>所属文件夹</label>
               <select class='td-select' id='td-fav-qe-folder' style='flex:none;width:100%;height:36px;'>
-                <option value='' ${!fav.folderId ? 'selected' : ''}>未归类</option>
-                ${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${fav.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
+                <option value='' ${!sp.draftFolder ? 'selected' : ''}>未归类</option>
+                ${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${sp.draftFolder === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
               </select>
             </div>
             <div class='td-field'>
@@ -2394,7 +2402,7 @@ export const favoritesUiModule = {
             </div>
             <div class='td-field'>
               <label class='td-label'>收藏备注 / 批注</label>
-              <textarea class='td-textarea td-scroll' id='td-fav-qe-note' style='min-height:70px;height:82px;font-family:inherit;font-size:13px;'>${escapeHtml(fav.note || '')}</textarea>
+              <textarea class='td-textarea td-scroll' id='td-fav-qe-note' style='min-height:70px;height:82px;font-family:inherit;font-size:13px;'>${escapeHtml(sp.draftNote)}</textarea>
             </div>
           </div>
           <div class='td-modal-foot'>
@@ -2445,6 +2453,9 @@ export const favoritesUiModule = {
       const fName = fav.folderId ? (folders.find((f) => f.id === fav.folderId)?.name || '') : '';
       if (pc._draftFavId !== fav.id) {
         pc._draftFavId = fav.id;
+        pc.draftTitle = fav.title || '';
+        pc.draftFolder = fav.folderId || '';
+        pc.draftNote = fav.note || '';
         pc.draftTags = Array.isArray(fav.tags) ? fav.tags.slice() : [];
       }
       const allFavTagNames = getAllFavTagsSummary(favStore.items, true).map((x) => x.tag);
@@ -2576,8 +2587,8 @@ export const favoritesUiModule = {
                 <summary class='td-attr-diff-head' data-action='fav-detail-toggle-meta'><span>编辑标题、文件夹、标签与备注</span></summary>
                 <div style='padding:8px 10px;display:flex;flex-direction:column;gap:7px;border-top:1px solid var(--td-border);'>
                   <div class='td-form-grid'>
-                    <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-fav-det-title' type='text' value='${escapeHtml(fav.title || '')}' style='height:32px;font-size:12.5px;' /></div>
-                    <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-fav-det-folder' style='height:32px;font-size:12.5px;'><option value='' ${!fav.folderId ? 'selected' : ''}>未归类</option>${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${fav.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
+                    <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-fav-det-title' type='text' value='${escapeHtml(pc.draftTitle ?? fav.title ?? '')}' style='height:32px;font-size:12.5px;' /></div>
+                    <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-fav-det-folder' style='height:32px;font-size:12.5px;'><option value='' ${!(pc.draftFolder ?? fav.folderId) ? 'selected' : ''}>未归类</option>${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${(pc.draftFolder ?? fav.folderId) === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
                   </div>
                   <div class='td-field'><label class='td-label'>标签（可多选）</label>${renderTagCheckboxesHtml({
                     allTags: allFavTagNames,
@@ -2586,7 +2597,7 @@ export const favoritesUiModule = {
                     addInputId: 'td-fav-det-tag-add',
                     addAction: 'fav-det-add-tag',
                   })}</div>
-                  <div class='td-field'><label class='td-label'>收藏备注 / 批注</label><textarea class='td-textarea td-scroll' id='td-fav-det-note' style='min-height:54px;height:62px;font-size:12.5px;font-family:inherit;'>${escapeHtml(fav.note || '')}</textarea></div>
+                  <div class='td-field'><label class='td-label'>收藏备注 / 批注</label><textarea class='td-textarea td-scroll' id='td-fav-det-note' style='min-height:54px;height:62px;font-size:12.5px;font-family:inherit;'>${escapeHtml(pc.draftNote ?? fav.note ?? '')}</textarea></div>
                   <div style='display:flex;justify-content:flex-end;'><button type='button' class='td-btn sm primary' data-action='fav-detail-save-meta'>${ICONS.save} 保存信息</button></div>
                 </div>
               </details>
@@ -2606,7 +2617,8 @@ export const favoritesUiModule = {
 
     if (pc.type === 'favManualAdd') {
       const folders = favStore.folders;
-      const defFid = getActiveFolderId(state.modal);
+      const curFid = pc.draftFolder !== undefined ? pc.draftFolder : getActiveFolderId(state.modal);
+      const curKind = pc.draftKind === 'message' ? 'message' : 'highlight';
       if (!Array.isArray(pc.draftTags)) pc.draftTags = [];
       const allFavTagNames = getAllFavTagsSummary(favStore.items, true).map((x) => x.tag);
       previewLayerEl.classList.add('is-open');
@@ -2615,10 +2627,10 @@ export const favoritesUiModule = {
           <div class='td-modal-head'><div class='td-modal-title'>${ICONS.plus} 手动添加收藏</div><button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div>
           <div class='td-modal-body' style='gap:8px;'>
             <div class='td-form-grid'>
-              <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-fav-add-title' type='text' placeholder='例如：雨夜告白片段' /></div>
-              <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-fav-add-folder' style='flex:none;width:100%;height:36px;'><option value=''>未归类</option>${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${defFid === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
+              <div class='td-field'><label class='td-label'>标题（可选）</label><input class='td-input' id='td-fav-add-title' type='text' value='${escapeHtml(pc.draftTitle || '')}' placeholder='例如：雨夜告白片段' /></div>
+              <div class='td-field'><label class='td-label'>所属文件夹</label><select class='td-select' id='td-fav-add-folder' style='flex:none;width:100%;height:36px;'><option value='' ${!curFid ? 'selected' : ''}>未归类</option>${folders.map((f) => `<option value='${escapeHtml(f.id)}' ${curFid === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}</select></div>
             </div>
-            <div class='td-field'><label class='td-label'>类型</label><select class='td-select' id='td-fav-add-kind' style='flex:none;width:100%;height:36px;'><option value='highlight'>收藏词句 / 金句片段</option><option value='message'>收藏全文（含状态栏/小剧场）</option></select></div>
+            <div class='td-field'><label class='td-label'>类型</label><select class='td-select' id='td-fav-add-kind' style='flex:none;width:100%;height:36px;'><option value='highlight' ${curKind === 'highlight' ? 'selected' : ''}>收藏词句 / 金句片段</option><option value='message' ${curKind === 'message' ? 'selected' : ''}>收藏全文（含状态栏/小剧场）</option></select></div>
             <div class='td-field'><label class='td-label'>标签（可多选）</label>${renderTagCheckboxesHtml({
               allTags: allFavTagNames,
               selectedTags: pc.draftTags,
@@ -2626,8 +2638,8 @@ export const favoritesUiModule = {
               addInputId: 'td-fav-add-tag-add',
               addAction: 'fav-add-add-tag',
             })}</div>
-            <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:150px;'><label class='td-label'>收藏正文</label><textarea class='td-textarea td-scroll' id='td-fav-add-content' style='flex:1;min-height:150px;font-family:inherit;' placeholder='粘贴想收藏的词句或完整消息回复...'></textarea></div>
-            <div class='td-field'><label class='td-label'>备注（可选）</label><input class='td-input' id='td-fav-add-note' type='text' placeholder='写下喜欢的原因...' /></div>
+            <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:150px;'><label class='td-label'>收藏正文</label><textarea class='td-textarea td-scroll' id='td-fav-add-content' style='flex:1;min-height:150px;font-family:inherit;' placeholder='粘贴想收藏的词句或完整消息回复...'>${escapeHtml(pc.draftContent || '')}</textarea></div>
+            <div class='td-field'><label class='td-label'>备注（可选）</label><input class='td-input' id='td-fav-add-note' type='text' value='${escapeHtml(pc.draftNote || '')}' placeholder='写下喜欢的原因...' /></div>
           </div>
           <div class='td-modal-foot'><button type='button' class='td-btn' data-action='close-preview'>取消</button><button type='button' class='td-btn primary' data-action='fav-manual-save'>${ICONS.save} 保存收藏</button></div>
         </div>`;
@@ -2993,6 +3005,9 @@ export const favoritesUiModule = {
         return true;
       }
       if (action === 'fav-qe-add-tag') {
+        sp.draftTitle = selectLayerEl?.querySelector('#td-fav-qe-title')?.value ?? sp.draftTitle;
+        sp.draftFolder = selectLayerEl?.querySelector('#td-fav-qe-folder')?.value ?? sp.draftFolder;
+        sp.draftNote = selectLayerEl?.querySelector('#td-fav-qe-note')?.value ?? sp.draftNote;
         const inp = selectLayerEl?.querySelector('#td-fav-qe-tag-add');
         const names = parseTagsInput(inp?.value || '');
         if (names.length === 0) return true;
@@ -3820,6 +3835,9 @@ export const favoritesUiModule = {
         return true;
       }
       if (action === 'fav-det-add-tag') {
+        pc.draftTitle = previewLayerEl?.querySelector('#td-fav-det-title')?.value ?? pc.draftTitle;
+        pc.draftFolder = previewLayerEl?.querySelector('#td-fav-det-folder')?.value ?? pc.draftFolder;
+        pc.draftNote = previewLayerEl?.querySelector('#td-fav-det-note')?.value ?? pc.draftNote;
         const inp = previewLayerEl?.querySelector('#td-fav-det-tag-add');
         const names = parseTagsInput(inp?.value || '');
         if (names.length === 0) return true;
@@ -3837,6 +3855,9 @@ export const favoritesUiModule = {
         fav.folderId = previewLayerEl?.querySelector('#td-fav-det-folder')?.value || '';
         fav.tags = finalTags;
         fav.note = (previewLayerEl?.querySelector('#td-fav-det-note')?.value || '').trim();
+        pc.draftTitle = fav.title;
+        pc.draftFolder = fav.folderId;
+        pc.draftNote = fav.note;
         pc.draftTags = finalTags.slice();
         persistFavoritesToBackend(); uiCtx.renderModal(); notify('success', '已保存收藏信息');
         return true;
@@ -3856,6 +3877,11 @@ export const favoritesUiModule = {
         return true;
       }
       if (action === 'fav-add-add-tag') {
+        pc.draftTitle = previewLayerEl?.querySelector('#td-fav-add-title')?.value ?? pc.draftTitle;
+        pc.draftFolder = previewLayerEl?.querySelector('#td-fav-add-folder')?.value ?? pc.draftFolder;
+        pc.draftKind = previewLayerEl?.querySelector('#td-fav-add-kind')?.value ?? pc.draftKind;
+        pc.draftContent = previewLayerEl?.querySelector('#td-fav-add-content')?.value ?? pc.draftContent;
+        pc.draftNote = previewLayerEl?.querySelector('#td-fav-add-note')?.value ?? pc.draftNote;
         const inp = previewLayerEl?.querySelector('#td-fav-add-tag-add');
         const names = parseTagsInput(inp?.value || '');
         if (names.length === 0) return true;

@@ -83,7 +83,6 @@ export function saveDetailEditDraft(kind, name, payload) {
       ? { entries: serializeRegExpDeep(payload.entries || []) }
       : {
           data: JSON.parse(JSON.stringify(payload.data || {})),
-          regexes: JSON.parse(JSON.stringify(payload.regexes || [])),
         };
     doc.details[dKey] = {
       draftKey: dKey,

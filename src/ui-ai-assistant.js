@@ -698,13 +698,6 @@ function renderAiEditSetupHtml({ title, ai, items, itemLabelFn }) {
     </div>`;
 }
 
-export function setAiRunBtnLoading(previewLayerEl, loading, selector = "[data-action='ai-run']", idleText = '发送给 AI 编辑') {
-  const btn = previewLayerEl?.querySelector(selector);
-  if (!btn) return;
-  btn.disabled = !!loading;
-  btn.textContent = loading ? 'AI 处理中，请稍候...' : idleText;
-}
-
 function formatAiNotesText(pc) {
   if (!pc) return '';
   const blocks = [];

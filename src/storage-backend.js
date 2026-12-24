@@ -396,10 +396,6 @@ export function isBackendStorageAvailable() {
   return (hasTH('uploadTavernFile') && hasTH('getTavernFile') && hasTH('deleteTavernFile')) || !!getTTStore();
 }
 
-export function getPendingBackendLogCount() {
-  return pendingBackendLogs.length + pendingBackendHostLogs.length;
-}
-
 function getLocalDateStr(ts = Date.now()) {
   const d = new Date(ts);
   const pad = (n) => (n < 10 ? `0${n}` : String(n));
@@ -774,7 +770,7 @@ export async function writeBackendJsonFile(defaultName, dataObj, opts = {}) {
     return { fileName, bytes, storage: 'file' };
   }
 
-  return { fileName: '', bytes, storage: 'memory' };
+  throw new Error('当前环境不支持酒馆后端文件写入接口，无法持久化保存');
 }
 
 export async function deleteBackendJsonFile(defaultName, metaFileName = '') {

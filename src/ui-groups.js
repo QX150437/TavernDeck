@@ -1,6 +1,6 @@
 import {
   TYPE_LABELS, escapeHtml, makeItemKey, cloneItemRef,
-  hasTH, callTH, notify, copyToClipboard, computeLineDiff, logError,
+  notify, copyToClipboard, computeLineDiff, logError,
 } from './utils.js';
 import {
   state, saveStore, ensureSchemesPool, getBoundSchemeIds, getVisibleSchemes,
@@ -17,7 +17,7 @@ import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } fro
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
 import { runAiGenerateAliases, fetchModelsForApiTarget, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { CUSTOM_API_PREFIX, getCustomApiList, getCustomApiById, isApiSecretsLocked } from './api-manager.js';
-import { ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
+import { ICONS, uiCtx, confirmBySetting, openPrompt, withBtnLoading, readPreviewSnapshot } from './ui-common.js';
 import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
@@ -626,6 +626,10 @@ export const groupsUiModule = {
         const scheme = getActiveScheme();
         const existingJob = state.aliasAiJob;
         if (existingJob?.loading) {
+          if (existingJob.schemeId !== scheme.id) {
+            notify('warning', '另一方案的短别名 AI 任务正在运行，请稍候或切回原方案停止');
+            return true;
+          }
           if (Date.now() - (existingJob.startedAt || 0) < 350) return true;
           existingJob.cancelled = true;
           existingJob.loading = false;

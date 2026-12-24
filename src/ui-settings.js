@@ -23,14 +23,16 @@ const CONFIRM_OPT_META = {
     defaultOn: true,
     items: [
       '主面板：删除方案、删除分组（含清空分组选项）',
-      '预设管理：删除预设、预设条目、预设正则',
+      '预设管理：删除预设、预设条目',
+      '正则管理：删除全局/预设/角色卡正则',
       '世界书管理：删除世界书、世界书条目',
       '双栏对比缝合：删除单条或批量移除条目',
       '角色卡管理：删除角色卡（单删/批删）、历史对话、开场白、标签（单删/批删）',
       'User 人设管理：删除人设、人设参考模板',
-      '收藏夹：删除收藏（单删/批删）、标签（单删/批删）、文件夹（单删/批删）、高亮与批注（单删/批删）',
+      '收藏夹：删除收藏（单删/批删）、标签（单删/批删）、文件夹（单删/批删）、高亮与批注（单删/批删）、正文提取规则',
       '聊天笔记：删除笔记（单删/批删）、标签（单删/批删）、文件夹（单删/批删）',
-      '快照中心 / 存储管理：删除快照、后端日志文件（单天）',
+      'API 管理：删除 API 配置、重置全部 API 密钥',
+      '快照中心 / 存储管理：删除快照、批量删除存储项、后端日志文件（单天）',
       'AI 编辑 / 编辑器：删除 AI 指令模板、快捷插入模板、单条 localStorage 记录',
     ],
   },
@@ -39,10 +41,9 @@ const CONFIRM_OPT_META = {
     defaultOn: true,
     items: [
       '设置：重置全部方案数据',
-      '存储管理：清空收藏夹 / 聊天笔记',
+      '短别名管理：清空当前方案短别名',
       '存储管理：清空全部后端日志（总控台 / 酒馆扩展）',
-      '存储管理：清空全部 MVU 加精记录 / 清除单个聊天 MVU 加精记录',
-      '存储管理：清空 AI 指令模板 / 快捷插入模板',
+      '存储管理：清空 MVU 加精记录 / AI 指令模板 / 快捷插入模板 / AI 编辑草稿 / 变量检测忽略记录',
       '存储管理：清理自动备份快照 / 孤儿载荷',
       '本地存储管理：一键清理建议项、清空回收站、彻底删除回收站批次',
     ],
@@ -51,13 +52,12 @@ const CONFIRM_OPT_META = {
     title: '丢弃草稿与关闭未保存（高风险）',
     defaultOn: true,
     items: [
-      '预设 / 世界书详情：关闭有未保存修改的编辑窗',
+      '预设 / 世界书 / 角色卡详情：关闭有未保存修改的编辑窗',
       '预设 / 世界书对比缝合：关闭未保存的缝合窗、丢弃缝合草稿',
-      'AI 智能编辑 / 人设 AI / MVU AI：关闭未写回的检视窗口、结果返回时切换未保存编辑',
+      'AI 智能编辑 / 正则 AI / 人设 AI / MVU AI：关闭未写回的检视窗口、结果返回时切换未保存编辑',
       '角色卡编辑：带未保存修改跳转世界书管理',
-      '存储管理：清除单个或全部缝合草稿、清除 AI 编辑草稿（单个/全部）',
       '单条目编辑器草稿横幅：丢弃未保存草稿',
-      '设置 / 存储管理：清除自定义悬浮球图标并恢复默认',
+      '设置：清除自定义悬浮球图标并恢复默认',
     ],
   },
   saveAndApply: {
@@ -86,9 +86,7 @@ const CONFIRM_OPT_META = {
     title: '清空日志、缓存与忽略记录（中风险）',
     defaultOn: false,
     items: [
-      '运行日志 / 存储管理：清空总控台或酒馆/扩展日志显示缓冲',
-      '存储管理：移除或清空临时加载的未绑定世界书索引',
-      '存储管理：清除单个或全部预设的变量检测忽略记录',
+      '运行日志：清空总控台或酒馆/扩展日志显示缓冲',
       '变量初始化检测：全部取消忽略',
     ],
   },
@@ -313,7 +311,6 @@ function applyMoveTargetPick(sp, rawIdx) {
   if (sp.type === 'moveWbTarget' && m.type === 'worldbookDetail') {
     if (moveWorldbookEntriesBatchBeforeIndex(m.entries, sp.fromIndices, beforeIdx)) {
       m.dirty = true;
-      if (m.selectedIdx instanceof Set) m.selectedIdx.clear();
       notify('success', '已调整世界书条目顺序');
     } else {
       notify('info', '条目位置未发生变化');
@@ -329,7 +326,6 @@ function applyMoveTargetPick(sp, rawIdx) {
     const cnt = insertFromUnusedAt(m.data, sp.fromIndices, beforeIdx);
     if (cnt > 0) {
       m.dirty = true;
-      if (m.selectedIdx instanceof Set) m.selectedIdx.clear();
       notify('success', `已将 ${cnt} 个条目加入主列表`);
     }
   } else {

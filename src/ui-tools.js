@@ -1,5 +1,5 @@
 import {
-  APP_NAME, escapeHtml, notify, copyToClipboard, downloadTextFile,
+  APP_NAME, escapeHtml, formatTime, notify, copyToClipboard, downloadTextFile,
   downloadJsonFile, logWarn, logError,
 } from './utils.js';
 import {
@@ -19,7 +19,6 @@ import {
   flushBackendLogQueue, getBackendLogDayDetail, deleteBackendLogDay, clearAllBackendLogDays,
   flushBackendHostLogQueue, getBackendHostLogDayDetail, deleteBackendHostLogDay, clearAllBackendHostLogDays,
 } from './store.js';
-import { formatTime } from './utils.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
 import {
   getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport,
@@ -103,7 +102,7 @@ export const toolsUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
     if (sp.type === 'storageItemManager') {
       const mgrType = sp.mgrType || '';
-      const d = getStorageDiagnostics(getDevLogs('ALL').length);
+      const d = getStorageDiagnostics();
       const gv = d.globalVar;
       const bk = d.backend;
       if (!(sp.selectedIds instanceof Set)) sp.selectedIds = new Set();
@@ -214,8 +213,7 @@ export const toolsUiModule = {
 
   renderModal(m, modalLayerEl) {
     if (m.type === 'storageManager') {
-      const devLogCount = getDevLogs('ALL').length;
-      const d = getStorageDiagnostics(devLogCount);
+      const d = getStorageDiagnostics();
       const ls = d.localStorage;
       const bk = d.backend;
       const gv = d.globalVar;

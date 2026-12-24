@@ -184,7 +184,7 @@ export const presetsUiModule = {
 
   renderModal(m, modalLayerEl) {
     if (m.type === 'presetManager') {
-      const info = getPresetSummaryList();
+      const info = m._summaryCache || (m._summaryCache = getPresetSummaryList());
       const q = (m.query || '').trim().toLowerCase();
       const filtered = info.list.filter((p) => !q || p.name.toLowerCase().includes(q));
       const rowsHtml = filtered.map((p) => `
@@ -670,7 +670,12 @@ export const presetsUiModule = {
       if (!nextPreset) return true;
       const doSwitch = () => withBtnLoading(actionEl, () => {
         uiCtx.performSwitchPreset(nextPreset);
-        return new Promise((r) => setTimeout(r, 180)).then(() => { if (state.modal?.type === 'presetManager') uiCtx.renderModal(); });
+        return new Promise((r) => setTimeout(r, 180)).then(() => {
+          if (state.modal?.type === 'presetManager') {
+            state.modal._summaryCache = null;
+            uiCtx.renderModal();
+          }
+        });
       }, '加载中...');
       const prevName = state.presetName;
       if (prevName && prevName !== nextPreset && hasUnsavedPresetChanges(prevName)) {
@@ -690,7 +695,12 @@ export const presetsUiModule = {
           onConfirm: () => {
             withBtnLoading(actionEl, () => saveInUseToPreset(prevName).then(() => {
               uiCtx.performSwitchPreset(nextPreset);
-              return new Promise((r) => setTimeout(r, 180)).then(() => { if (state.modal?.type === 'presetManager') uiCtx.renderModal(); });
+              return new Promise((r) => setTimeout(r, 180)).then(() => {
+                if (state.modal?.type === 'presetManager') {
+                  state.modal._summaryCache = null;
+                  uiCtx.renderModal();
+                }
+              });
             }).catch((err) => {
               logError('保存预设修改失败', err);
               notify('error', `保存失败: ${err.message || err}`);
@@ -722,7 +732,10 @@ export const presetsUiModule = {
           .then(() => refreshAllCatalogs())
           .then(() => {
             uiCtx.renderMain();
-            if (state.modal?.type === 'presetManager') uiCtx.renderModal();
+            if (state.modal?.type === 'presetManager') {
+              state.modal._summaryCache = null;
+              uiCtx.renderModal();
+            }
           })
           .catch((err) => { logError('保存实时修改回预设失败', err); notify('error', err.message || String(err)); }),
       });
@@ -741,7 +754,11 @@ export const presetsUiModule = {
         onConfirm: (rawName) => {
           const name = (rawName || '').trim();
           if (!name) return;
-          createNewPresetSafe(name, 'in_use').then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('另存预设失败', err); notify('error', err.message || String(err)); });
+          createNewPresetSafe(name, 'in_use').then(() => refreshAllCatalogs()).then(() => {
+            if (state.modal?.type === 'presetManager') state.modal._summaryCache = null;
+            uiCtx.renderMain();
+            uiCtx.renderModal();
+          }).catch((err) => { logError('另存预设失败', err); notify('error', err.message || String(err)); });
         },
       });
       return true;
@@ -756,7 +773,11 @@ export const presetsUiModule = {
         onConfirm: (rawName) => {
           const name = (rawName || '').trim();
           if (!name) return;
-          withBtnLoading(actionEl, () => createNewPresetSafe(name, src).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('复制预设失败', err); notify('error', err.message || String(err)); }));
+          withBtnLoading(actionEl, () => createNewPresetSafe(name, src).then(() => refreshAllCatalogs()).then(() => {
+            if (state.modal?.type === 'presetManager') state.modal._summaryCache = null;
+            uiCtx.renderMain();
+            uiCtx.renderModal();
+          }).catch((err) => { logError('复制预设失败', err); notify('error', err.message || String(err)); }));
         },
       });
       return true;
@@ -771,7 +792,11 @@ export const presetsUiModule = {
         onConfirm: (rawName) => {
           const newName = (rawName || '').trim();
           if (!newName || newName === oldName) return;
-          withBtnLoading(actionEl, () => renameSavedPresetSafe(oldName, newName).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('重命名预设失败', err); notify('error', err.message || String(err)); }));
+          withBtnLoading(actionEl, () => renameSavedPresetSafe(oldName, newName).then(() => refreshAllCatalogs()).then(() => {
+            if (state.modal?.type === 'presetManager') state.modal._summaryCache = null;
+            uiCtx.renderMain();
+            uiCtx.renderModal();
+          }).catch((err) => { logError('重命名预设失败', err); notify('error', err.message || String(err)); }));
         },
       });
       return true;
@@ -825,7 +850,11 @@ export const presetsUiModule = {
       const name = actionEl.getAttribute('data-name');
       confirmBySetting('deleteData', {
         title: '删除预设确认', message: `确定要永久删除预设「${name}」吗？`, confirmText: '确认删除',
-        onConfirm: () => deleteSavedPresetSafe(name).then(() => refreshAllCatalogs()).then(() => { uiCtx.renderMain(); uiCtx.renderModal(); }).catch((err) => { logError('删除预设失败', err); notify('error', err.message || String(err)); }),
+        onConfirm: () => deleteSavedPresetSafe(name).then(() => refreshAllCatalogs()).then(() => {
+          if (state.modal?.type === 'presetManager') state.modal._summaryCache = null;
+          uiCtx.renderMain();
+          uiCtx.renderModal();
+        }).catch((err) => { logError('删除预设失败', err); notify('error', err.message || String(err)); }),
       });
       return true;
     }
@@ -1167,7 +1196,10 @@ export const presetsUiModule = {
           await importPresetWithAutoConfirm(finalName, rawText, parsed);
           await refreshAllCatalogs();
           uiCtx.renderMain();
-          if (state.modal?.type === 'presetManager') uiCtx.renderModal();
+          if (state.modal?.type === 'presetManager') {
+            state.modal._summaryCache = null;
+            uiCtx.renderModal();
+          }
           notify('success', `已导入预设「${finalName}」（正则与脚本已默认自动导入）`);
         };
         const dup = detectDuplicatePresets(candName, parsed);

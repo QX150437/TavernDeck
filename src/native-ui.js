@@ -410,11 +410,14 @@ export function scheduleChatScrollToBottom() {
   const { scrollEl } = getChatScrollContainer();
   if (!scrollEl) return;
   attachUserScrollAbort(scrollEl);
-  [40, 160, 380, 720].forEach((delay) => {
+  const delays = [40, 160, 380, 720];
+  delays.forEach((delay, idx) => {
     const t = setTimeout(() => {
-      if (!state.store?.settings?.autoScrollToBottomOnChatOpen) return;
-      if (pendingNewReply && Date.now() < pendingNewReply.expiresAt) return;
-      scrollChatToBottomImmediate();
+      if (state.store?.settings?.autoScrollToBottomOnChatOpen
+        && !(pendingNewReply && Date.now() < pendingNewReply.expiresAt)) {
+        scrollChatToBottomImmediate();
+      }
+      if (idx === delays.length - 1) clearScheduledChatScrolls();
     }, delay);
     chatScrollTimers.push(t);
   });
@@ -478,13 +481,34 @@ function runScrollToNewMessageTop(messageId) {
   if (!scrollEl) return;
   attachUserScrollAbort(scrollEl);
 
-  [90, 260, 520].forEach((delay, idx) => {
+  const delays = [90, 260, 520];
+  delays.forEach((delay, idx) => {
     const t = setTimeout(() => {
-      if (!state.store?.settings?.autoScrollToNewMessageTop) return;
-      scrollMessageTopToViewport(messageId, idx === 0);
+      if (state.store?.settings?.autoScrollToNewMessageTop) {
+        scrollMessageTopToViewport(messageId, idx === 0);
+      }
+      if (idx === delays.length - 1) clearScheduledChatScrolls();
     }, delay);
     chatScrollTimers.push(t);
   });
+}
+
+export function cleanupNativeUiHooks() {
+  clearScheduledChatScrolls();
+  pendingNewReply = null;
+  try {
+    document.querySelectorAll(`.${FOLD_CLASS}`).forEach(restoreElement);
+    document.getElementById(BAR_ID)?.remove();
+    document.getElementById(BOTTOM_BAR_ID)?.remove();
+  } catch (e) {}
+  try {
+    const t = (typeof toastr !== 'undefined' ? toastr : null)
+      || (typeof window !== 'undefined' ? window.toastr : null);
+    if (t && t.__tdHooked && t.__tdOrig) {
+      Object.assign(t, t.__tdOrig);
+      t.__tdHooked = false;
+    }
+  } catch (e) {}
 }
 
 export function onTavernChatChanged() {

@@ -21,16 +21,25 @@ import {
 
 let booted = false;
 let initialSynced = false;
+let syncing = false;
+let syncQueued = false;
 
 async function syncAndRefresh() {
-  syncNotifyRuntimeConfig(state.store?.settings);
-  syncNativeToastHook();
-  syncNativePresetCollapse();
-  syncTopBarUI();
-  if (!hasTH('getPreset')) return;
-  recordOpStep('酒馆状态同步', initialSynced ? '事件防抖刷新' : '首次启动同步');
+  if (syncing) {
+    syncQueued = true;
+    return;
+  }
+  syncing = true;
   try {
-    state.store = loadStore();
+    syncNotifyRuntimeConfig(state.store?.settings);
+    syncNativeToastHook();
+    syncNativePresetCollapse();
+    syncTopBarUI();
+    if (!hasTH('getPreset')) return;
+    recordOpStep('酒馆状态同步', initialSynced ? '事件防抖刷新' : '首次启动同步');
+    if (!initialSynced || !state.panelOpen) {
+      state.store = loadStore();
+    }
     setHostLogCaptureEnabled(state.store?.settings?.captureHostLogs !== false);
     flushBackendLogQueue();
     flushBackendHostLogQueue();
@@ -43,6 +52,8 @@ async function syncAndRefresh() {
         scheduleChatScrollToBottom();
       }
     }
+    if (state.modal?.type === 'presetManager') state.modal._summaryCache = null;
+    if (state.modal?.type === 'characterManager') state.modal._charsCache = null;
     renderOrb();
     syncExtensionButton();
     syncTopBarUI();
@@ -56,6 +67,12 @@ async function syncAndRefresh() {
     }
   } catch (e) {
     logWarn('同步数据失败', e);
+  } finally {
+    syncing = false;
+    if (syncQueued) {
+      syncQueued = false;
+      syncAndRefresh();
+    }
   }
 }
 

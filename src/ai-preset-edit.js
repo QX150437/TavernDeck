@@ -476,10 +476,6 @@ export function extractAiEditResponse(rawText) {
   };
 }
 
-export function extractJsonFromAiReply(rawText) {
-  return extractAiEditResponse(rawText).entries;
-}
-
 export async function runAiPresetEdit({ selectedItems = [], referenceItems = [], externalRefText = '', instruction, apiCfg, generationId, signal }) {
   const hasTargets = Array.isArray(selectedItems) && selectedItems.length > 0;
   const hasRefs = Array.isArray(referenceItems) && referenceItems.length > 0;
@@ -1195,10 +1191,11 @@ export async function runAiRegexEdit({
 }
 
 export async function runAiGenerateAliases({ items = [], apiCfg, generationId, signal }) {
-  const cleanItems = (Array.isArray(items) ? items : [])
-    .filter((it) => it && it.key && it.name)
-    .map((it, idx) => ({ idx, name: String(it.name).trim() }));
-  if (cleanItems.length === 0) throw new Error('当前方案没有可生成别名的条目');
+  const validItems = (Array.isArray(items) ? items : [])
+    .filter((it) => it && it.key && String(it.name || '').trim())
+    .map((it, idx) => ({ idx, key: it.key, name: String(it.name).trim() }));
+  if (validItems.length === 0) throw new Error('当前方案没有可生成别名的条目');
+  const cleanItems = validItems.map(({ idx, name }) => ({ idx, name }));
 
   const systemPrompt = [
     '你是一个界面文案精简助手。请将下列酒馆条目名称精简为适合窄浮窗展示的中文短别名。',
@@ -1244,8 +1241,8 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
     if (!entry || typeof entry !== 'object') return;
     const idx = Number(entry.idx);
     const alias = String(entry.alias || '').trim().slice(0, 18);
-    if (!Number.isNaN(idx) && items[idx]?.key && alias) {
-      aliasMap[items[idx].key] = alias;
+    if (!Number.isNaN(idx) && validItems[idx]?.key && alias) {
+      aliasMap[validItems[idx].key] = alias;
     }
   });
   if (Object.keys(aliasMap).length === 0) throw new Error('未能解析出任何有效短别名');

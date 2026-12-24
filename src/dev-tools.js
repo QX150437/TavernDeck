@@ -196,10 +196,6 @@ export function recordOpStep(stepLabel, detail = '') {
   if (opStepBuffer.length > MAX_STEPS) opStepBuffer.length = MAX_STEPS;
 }
 
-export function getRecentOpSteps(limit = 6) {
-  return opStepBuffer.slice(0, limit);
-}
-
 export function pushDevLog(level, message, extra = {}) {
   const now = new Date();
   const date = getNowDateStr(now);
@@ -242,20 +238,6 @@ export function getDevLogs(levelFilter = 'ALL') {
 
 export function clearDevLogs() {
   logBuffer.length = 0;
-}
-
-export function getDevLogsStorageInfo() {
-  let bytes = 0;
-  try {
-    const str = JSON.stringify(logBuffer) + JSON.stringify(opStepBuffer);
-    bytes = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).length : str.length;
-  } catch (e) {}
-  return {
-    count: logBuffer.length,
-    maxCount: MAX_LOGS,
-    opStepCount: opStepBuffer.length,
-    bytes,
-  };
 }
 
 export function formatSingleLogReport(l) {

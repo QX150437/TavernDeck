@@ -1,6 +1,11 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-24)
+  - 全面修复核心 Bug：补齐收藏夹/笔记快照导出与导入载荷（`favoritesData` / `notesData`）；修复角色卡批量操作提示 `undefined`、收藏夹/笔记新增标签清空当前表单输入、AI 结果编辑自动草稿失效、AI 短别名索引错位、正则管理切换 API 不清模型与修改不同步主面板、覆盖收藏/笔记快照提示文案错报、短别名跨方案误取消、`Ctrl+S` 在双栏缝合误写 A 侧、`merge-ui.js` 读取 `customPrompt` 笔误及锁定态切换 API 密钥丢失问题。
+  - 修复多项潜在隐患：收藏夹/笔记并发加载复用 Promise 防覆写；后端文件存储不可用时明确报错而非静默丢数据；修复 API 加密文件缺失死锁；`index.js` 同步防并发重入与保护面板内状态；世界书加载中点击「加载其余世界书」自动排队补刷；角色卡详情接入未保存脏检查与临时头像 ObjectURL 释放；双栏世界书保存后同步更新差异基准；卸载时恢复原生折叠区与 `toastr` 并及时清理自动滚动键盘监听；为预设列表与角色卡列表增加搜索缓存。
+  - 彻底清理死代码与孤儿样式：移除各模块无用导入/导出与不可达分支、清理 `style.css` 遗留无效类、修正 `ui-settings.js` / `ui-help.js` 过时文案并同步更新 `AI_GUIDE.md` 模块索引表。
+
+- **本次提交** (2026-12-24)
   - 全面清理死代码与不可达分支：移除 `ui-tools.js` 旧版内联 `storage-*` 分支、11 个无效折叠状态字段及 `storageItemManager` 无入口的 5 个子分支（`backendSnaps` / `favorites` / `notes` / `apiSecrets` / `orbImage`）。
   - 彻底移除预设详情页内的正则编辑残留（`ui-presets.js`、`ui-ai-assistant.js`、`ai-preset-edit.js`、`edit-draft.js`、`ui-settings.js`、`ui-app.js`），AI 编辑预设仅处理提示词，正则统一走「正则管理」。
   - 清理 `ui-presets.js` 与 `ui-worldbooks.js` 中无入口的旧批量模式分支，移除 `ai-preset-edit.js` 废弃的 `profile:` / `proxy:` API 通道及零散未调用导出/导入（`slimFullSnapshot`、`slimAllUnpinnedFullSnapshots`、`clearAllMergeDrafts`、`createOrBindChatWorldbookSafe`、`td-merge-settings-cb`），并同步更新 `AI_GUIDE.md`。

@@ -49,6 +49,8 @@ export async function buildDualWorldbookSession(sourceName, baseName) {
     kind: 'worldbook',
     sourceName,
     baseName,
+    origSourceEntries: cloneWorldbookEntries(sArr),
+    origBaseEntries: cloneWorldbookEntries(bArr),
     origSourceSig: sigWbList(sArr),
     origBaseSig: sigWbList(bArr),
     origMap,
@@ -472,8 +474,10 @@ export async function saveDualWbSide(session, side, targetMode, customTargetName
 
   if (isBase) {
     session.origBaseSig = sigWbList(finalEntries);
+    session.origBaseEntries = cloneWorldbookEntries(finalEntries);
   } else {
     session.origSourceSig = sigWbList(finalEntries);
+    session.origSourceEntries = cloneWorldbookEntries(finalEntries);
   }
   recomputeWbSessionDirty(session);
   return saveTarget;

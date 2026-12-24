@@ -2,7 +2,6 @@ import {
   STORAGE_KEY, SCHEMA_VERSION,
   getTTStore, hasTH, callTH, notify, genId, makeItemKey, cloneItemRef, logWarn, logError,
 } from './utils.js';
-import { getDevLogsStorageInfo } from './dev-tools.js';
 import {
   SNAPSHOT_PAYLOADS_STORAGE_KEY,
   configureStorageBackend,
@@ -19,11 +18,9 @@ import {
   hasSnapshotPayload,
   getSnapshotPayload,
   setSnapshotPayload,
-  deleteBackendFileByName,
   deleteSnapshotPayload,
   getSnapshotPayloadSizeBytes,
   isBackendStorageAvailable,
-  getPendingBackendLogCount,
   enqueueBackendLogPersist,
   flushBackendLogQueue,
   getBackendLogDayDetail,
@@ -929,6 +926,8 @@ async function hydrateSnapshotsForExport(snaps) {
       if (heavy.fullPresetData) copy.fullPresetData = serializeRegExpDeep(heavy.fullPresetData);
       if (heavy.fullWorldbookData) copy.fullWorldbookData = serializeRegExpDeep(heavy.fullWorldbookData);
       if (heavy.fullChatData) copy.fullChatData = heavy.fullChatData;
+      if (heavy.favoritesData) copy.favoritesData = heavy.favoritesData;
+      if (heavy.notesData) copy.notesData = heavy.notesData;
     }
     delete copy.payloadFile;
     return copy;
@@ -1036,17 +1035,21 @@ export async function importStoreData(data, opts) {
       copy.pinned = !!copy.pinned;
       copy.auto = !!copy.auto;
       delete copy.payloadFile;
-      if (copy.fullPresetData || copy.fullWorldbookData || copy.fullChatData) {
+      if (copy.fullPresetData || copy.fullWorldbookData || copy.fullChatData || copy.favoritesData || copy.notesData) {
         const heavy = {};
         if (copy.fullPresetData) heavy.fullPresetData = copy.fullPresetData;
         if (copy.fullWorldbookData) heavy.fullWorldbookData = reviveRegExpDeep(copy.fullWorldbookData);
         if (copy.fullChatData) heavy.fullChatData = copy.fullChatData;
+        if (copy.favoritesData) heavy.favoritesData = copy.favoritesData;
+        if (copy.notesData) heavy.notesData = copy.notesData;
         const saved = await setSnapshotPayload(copy.id, heavy);
         copy.payloadBytes = saved.bytes;
         if (saved.fileName) copy.payloadFile = saved.fileName;
         delete copy.fullPresetData;
         delete copy.fullWorldbookData;
         delete copy.fullChatData;
+        delete copy.favoritesData;
+        delete copy.notesData;
       }
       return copy;
     };
@@ -1073,7 +1076,7 @@ export async function importStoreData(data, opts) {
   saveStore(state.store);
 }
 
-export function getStorageDiagnostics(devLogCount = 0) {
+export function getStorageDiagnostics() {
   const storeObj = state.store || createDefaultStore();
   const globalJson = JSON.stringify(storeObj);
   const globalTotalBytes = getUtf8ByteLength(globalJson);
@@ -1278,8 +1281,6 @@ export function getStorageDiagnostics(devLogCount = 0) {
     }
   } catch (e) {}
 
-  const devLogStats = getDevLogsStorageInfo();
-  const extraLoadedBooks = Object.keys(state.extraLoadedBooks || {});
   const autoUnpinnedCount = snapList.filter((s) => s && s.auto && !s.pinned).length;
   const fullUnpinnedCount = snapList.filter((s) => s && s.mode === 'full' && !s.pinned && (!!s.payloadFile || !!payloadMap[s.id])).length;
 
@@ -1385,14 +1386,6 @@ export function getStorageDiagnostics(devLogCount = 0) {
         title: `${drafts.worldbook.sourceName || drafts.worldbook.oldName} ⇄ ${drafts.worldbook.baseName || drafts.worldbook.newName}`,
         bytes: wbDraftBytes,
       } : null,
-    },
-    memory: {
-      devLogCount: devLogCount || devLogStats.count,
-      devLogBytes: devLogStats.bytes,
-      opStepCount: devLogStats.opStepCount,
-      pendingBackendLogCount: getPendingBackendLogCount(),
-      extraLoadedBooksCount: extraLoadedBooks.length,
-      extraLoadedBooks,
     },
     quickCounts: {
       autoUnpinnedCount,
@@ -1519,30 +1512,6 @@ export function clearAllIgnoredPresetVars() {
   const count = Object.keys(map).length;
   delete state.store.extensions.ignoredPresetVars;
   saveStore(state.store);
-  return count;
-}
-
-export async function clearAllFavorites() {
-  const ext = state.store?.extensions;
-  const meta = ext?.favoritesMeta || null;
-  const count = Number(meta?.count) || 0;
-  await deleteBackendJsonFile('taverndeck_favorites.json', meta?.fileName || '');
-  if (ext) {
-    delete ext.favoritesMeta;
-    saveStore(state.store);
-  }
-  return count;
-}
-
-export async function clearAllNotes() {
-  const ext = state.store?.extensions;
-  const meta = ext?.notesMeta || null;
-  const count = Number(meta?.count) || 0;
-  await deleteBackendJsonFile('taverndeck_notes.json', meta?.fileName || '');
-  if (ext) {
-    delete ext.notesMeta;
-    saveStore(state.store);
-  }
   return count;
 }
 
