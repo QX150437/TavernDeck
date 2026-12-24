@@ -317,9 +317,9 @@ export async function ensureApiSecretsLoaded(force = false) {
   return secretsLoading;
 }
 
-async function persistBackendKeys() {
+async function persistBackendKeys(forceEncMode = undefined) {
   const keysCopy = Object.assign({}, memBackendKeys);
-  const encMode = isApiSecretsEncrypted();
+  const encMode = forceEncMode !== undefined ? !!forceEncMode : isApiSecretsEncrypted();
   if (encMode && !memMasterKey) {
     throw new Error('密钥库已锁定，请先输入主密码解锁后再保存');
   }
@@ -456,7 +456,7 @@ export async function disableApiMasterPassword(password) {
   memMasterKey = null;
   saveApiSecurityConfig({ lockEnabled: false, keepUnlockedOnReload: prevSecCfg.keepUnlockedOnReload });
   try {
-    await persistBackendKeys();
+    await persistBackendKeys(false);
   } catch (err) {
     memMasterKey = prevMasterKey;
     memEncryptedDoc = prevEncryptedDoc;

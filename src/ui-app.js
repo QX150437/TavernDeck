@@ -839,6 +839,13 @@ function handleRootClick(e) {
           }
         }
       }
+      if (state.previewCtx?.type === 'regexAiEdit') {
+        if (!state.previewCtx.loading && state.previewCtx.draftKey && state.regexAiJobs instanceof Map) {
+          if (state.previewCtx.step === 'review' || (Array.isArray(state.previewCtx.results) && state.previewCtx.results.length > 0)) {
+            state.regexAiJobs.delete(state.previewCtx.draftKey);
+          }
+        }
+      }
       if (state.previewCtx?.returnPreviewCtx) {
         state.previewCtx = state.previewCtx.returnPreviewCtx;
         renderPreservingFocus(previewLayerEl, renderPreviewModal);
@@ -1232,10 +1239,18 @@ const EDITOR_SAVE_SELECTOR = [
   "[data-action='pm-save-prompt']",
   "[data-action='pm-save-regex-content']",
   "[data-action='pm-save-regex']",
+  "[data-action='rm-save-content']",
+  "[data-action='rm-save-attrs']",
   "[data-action='wb-save-content']",
   "[data-action='wb-save-entry']",
+  "[data-action='char-save-detail']",
   "[data-action='per-save-content']",
   "[data-action='per-save-attrs']",
+  "[data-action='fav-manual-save']",
+  "[data-action='fav-qe-save']",
+  "[data-action='note-qe-save']",
+  "[data-action='note-detail-save-meta']",
+  "[data-action='api-form-save']",
   "[data-action='mvu-save-val']",
   "[data-action='mvu-save-json']",
   "[data-action='mvu-cmd-apply']",
@@ -1502,7 +1517,7 @@ export function cleanupDOM() {
     if (job.generationId) stopAiGenerationRequest(job.generationId);
     state.aliasAiJob = null;
   }
-  [state.aiEditJobs, state.personaAiJobs].forEach((jobsMap) => {
+  [state.aiEditJobs, state.personaAiJobs, state.regexAiJobs].forEach((jobsMap) => {
     if (!(jobsMap instanceof Map)) return;
     jobsMap.forEach((job) => {
       if (!job) return;

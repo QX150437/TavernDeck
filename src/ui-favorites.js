@@ -10,9 +10,9 @@ import {
   ICONS, uiCtx, openConfirm, confirmBySetting, openPrompt, withBtnLoading,
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
+import { appendNoteFromExternal } from './ui-notes.js';
 
 const FAV_FILE_NAME = 'taverndeck_favorites.json';
-const NOTE_FILE_NAME = 'taverndeck_notes.json';
 const EXTRA_BLOCK_RE = /<(think|thinking|thought|UpdateVariable|status|status_bar|statusbar|state|mini_theater|theater|剧场|小剧场|状态栏|details)\b[^>]*>[\s\S]*?<\/\1>/gi;
 
 const HL_COLORS = [
@@ -227,30 +227,8 @@ function persistFavoritesToBackend() {
   return favWriteChain;
 }
 
-async function appendNoteToBackend(noteObj) {
-  const ext = state.store.extensions = state.store.extensions || {};
-  const meta = ext.notesMeta || null;
-  const doc = (await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '')) || {};
-  const items = Array.isArray(doc.items) ? doc.items : [];
-  const folders = Array.isArray(doc.folders) ? doc.folders : [];
-  const categories = Array.isArray(doc.categories) ? doc.categories : null;
-  items.unshift(noteObj);
-  const nextDoc = {
-    app: 'TavernDeck',
-    updatedAt: Date.now(),
-    folders,
-    ...(categories ? { categories } : {}),
-    items,
-  };
-  const res = await writeBackendJsonFile(NOTE_FILE_NAME, nextDoc, { prevFileName: meta?.fileName || '' });
-  ext.notesMeta = {
-    fileName: res.fileName || NOTE_FILE_NAME,
-    count: items.length,
-    folderCount: folders.length,
-    bytes: res.bytes,
-    updatedAt: nextDoc.updatedAt,
-  };
-  saveStore(state.store, { silent: true });
+function appendNoteToBackend(noteObj) {
+  return appendNoteFromExternal(noteObj);
 }
 
 function extractCleanBody(raw) {
@@ -2717,7 +2695,7 @@ export const favoritesUiModule = {
 
     if (action === 'open-favorites') {
       const meta = getCurrentChatMeta();
-      state.modal = { type: 'favorites', scope: meta.chatId ? 'chat' : 'all', folderFilter: 'all', kindFilter: 'all', tagFilter: '', query: '', folderMgrOpen: false };
+      state.modal = { type: 'favorites', scope: meta.chatId ? 'chat' : 'all', folderFilter: 'all', kindFilter: 'all', tagFilter: '', query: '' };
       uiCtx.renderModal();
       ensureFavoritesLoaded().then(() => { if (state.modal?.type === 'favorites') uiCtx.renderModal(); });
       return true;
@@ -3659,8 +3637,6 @@ export const favoritesUiModule = {
         saveStore(state.store);
         const valEl = previewLayerEl?.querySelector("[data-role='fav-font-val']");
         if (valEl) valEl.textContent = `${nextSz}px`;
-        const rawTa = previewLayerEl?.querySelector("[data-role='fav-raw-ta']");
-        if (rawTa) rawTa.style.fontSize = `${nextSz}px`;
         postToPreviewIframe({ type: 'setFontSize', fontSize: nextSz });
         return true;
       }

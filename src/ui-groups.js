@@ -697,7 +697,7 @@ export const groupsUiModule = {
             job.generationId = '';
             if (state.aliasAiJob === job) state.aliasAiJob = null;
             const curSp = state.selectPopup;
-            if (curSp?.type === 'entryAliasManager') {
+            if (curSp?.type === 'entryAliasManager' && getActiveScheme().id === job.schemeId) {
               curSp.aiLoading = false;
               uiCtx.renderSelectPopup();
             }

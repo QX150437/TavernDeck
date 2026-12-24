@@ -174,18 +174,6 @@ function buildInitMacroListText(varSpecs) {
   return lines.join('\n');
 }
 
-function buildReadMacroListText(varSpecs) {
-  const lines = [];
-  const seen = new Set();
-  (varSpecs || []).forEach((v) => {
-    const key = `${v.isGlobal ? 'g' : 'l'}::${v.name}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    lines.push(v.isGlobal ? `{{getglobalvar::${v.name}}}` : `{{getvar::${v.name}}}`);
-  });
-  return lines.join('\n');
-}
-
 export function analyzePresetVariables(presetData, preferredInitSpec, ignoredState = null) {
   const ignoredVars = ignoredState?.vars instanceof Set ? ignoredState.vars : new Set();
   const ignoredEntries = ignoredState?.entries instanceof Set ? ignoredState.entries : new Set();
@@ -414,32 +402,6 @@ export function analyzePresetVariables(presetData, preferredInitSpec, ignoredSta
     });
   });
 
-  const parsedMap = new Map(parsedEntries.map((pe) => [pe.spec, pe]));
-  const readCandidateTargets = [];
-  const readScored = [];
-  ['prompts', 'prompts_unused'].forEach((listName) => {
-    const list = Array.isArray(presetData?.[listName]) ? presetData[listName] : [];
-    list.forEach((p, idx) => {
-      if (!p || typeof p.content !== 'string') return;
-      const spec = `${listName}::${idx}`;
-      const pe = parsedMap.get(spec);
-      const readCnt = pe ? pe.readKeys.size : 0;
-      const isInitOnly = spec === effectiveInitSpec && readCnt === 0 ? 1 : 0;
-      readScored.push({ spec, listName, idx, p, readCnt, isInitOnly });
-    });
-  });
-  readScored.sort((a, b) => (b.readCnt - a.readCnt)
-    || (a.isInitOnly - b.isInitOnly)
-    || ((a.listName === 'prompts' ? 0 : 1) - (b.listName === 'prompts' ? 0 : 1))
-    || ((b.p.enabled ? 1 : 0) - (a.p.enabled ? 1 : 0))
-    || (a.idx - b.idx));
-  readScored.forEach(({ spec, listName, idx, p, readCnt }) => {
-    readCandidateTargets.push({
-      spec,
-      label: `[${listName === 'prompts_unused' ? '未添加' : '主'}#${idx + 1}${p.enabled ? '' : '·关'}] ${p.name || p.id}${readCnt > 0 ? ` (含${readCnt}项读取)` : ''}`,
-    });
-  });
-
   const needInitList = variables.filter(isNeedsAttention);
   const unusedInitList = variables.filter((v) => !v.ignored && v.status === 'unused_init');
   const ignoredVarList = variables.filter((v) => v.ignored);
@@ -464,7 +426,6 @@ export function analyzePresetVariables(presetData, preferredInitSpec, ignoredSta
     variables,
     entries,
     candidateTargets,
-    readCandidateTargets,
     primaryInitSpec,
     effectiveInitSpec,
     stats,
@@ -503,27 +464,6 @@ function initializeVariablesToTarget(presetData, varSpecs, targetSpec) {
     ? `${addedText}\n${existingText.replace(/^\s+/, '')}`
     : addedText;
   return { added: prependLines.length, resolvedSpec: targetSpec, addedText };
-}
-
-function referenceVariablesToTarget(presetData, varSpecs, targetSpec) {
-  if (!Array.isArray(varSpecs) || varSpecs.length === 0) return 0;
-  if (!targetSpec) throw new Error('请选择要引用的目标条目');
-  const [listName, idxStr] = String(targetSpec).split('::');
-  const target = presetData?.[listName]?.[Number(idxStr)];
-  if (!target) throw new Error('未找到目标引用条目，请重新选择');
-
-  const macrosText = buildReadMacroListText(varSpecs);
-  const macrosToAdd = macrosText ? macrosText.split('\n') : [];
-  if (macrosToAdd.length === 0) return 0;
-
-  const existingText = typeof target.content === 'string' ? target.content : '';
-  const appendLines = macrosToAdd.filter((m) => !existingText.includes(m));
-  if (appendLines.length === 0) return 0;
-
-  target.content = existingText.trimEnd()
-    ? `${existingText.replace(/\s+$/, '')}\n${appendLines.join('\n')}`
-    : appendLines.join('\n');
-  return appendLines.length;
 }
 
 function formatLocBadges(locs, label, varInfo) {
@@ -623,9 +563,6 @@ export const presetVarsUiModule = {
     if (!vc.targetSpec || (vc.targetSpec !== '__new__' && !report.candidateTargets.some((t) => t.spec === vc.targetSpec))) {
       vc.targetSpec = report.primaryInitSpec || report.candidateTargets[0]?.spec || '__new__';
     }
-    if (!vc.refTargetSpec || !report.readCandidateTargets.some((t) => t.spec === vc.refTargetSpec)) {
-      vc.refTargetSpec = report.readCandidateTargets[0]?.spec || '';
-    }
 
     const tab = vc.tab || 'vars';
     const filter = vc.filter || 'all';
@@ -679,7 +616,6 @@ export const presetVarsUiModule = {
           ? `<span class='td-mode-tag is-ignored'>已忽略</span>${origBadge}`
           : origBadge;
         const needReg = needsInit(v);
-        const isUnusedInit = !v.ignored && v.status === 'unused_init';
         const initMacro = v.isGlobal ? `{{setglobalvar::${v.name}::}}` : `{{setvar::${v.name}::}}`;
         const readMacro = v.isGlobal ? `{{getglobalvar::${v.name}}}` : `{{getvar::${v.name}}}`;
         const orderWarn = !v.ignored && v.orderIssue

@@ -109,6 +109,49 @@ function persistNotesToBackend() {
   return noteWriteChain;
 }
 
+export function appendNoteFromExternal(noteObj) {
+  if (!noteObj) return Promise.resolve(false);
+  const task = noteWriteChain.then(async () => {
+    const meta = getNotesMeta();
+    const curMetaTs = Number(meta?.updatedAt) || 0;
+    if (!noteStore.loaded || noteStore.metaTs !== curMetaTs) {
+      const doc = (await readBackendJsonFile(NOTE_FILE_NAME, meta?.fileName || '')) || {};
+      noteStore.items = Array.isArray(doc.items) ? doc.items : [];
+      noteStore.folders = Array.isArray(doc.folders) ? doc.folders : [];
+      noteStore.categories = Array.isArray(doc.categories)
+        ? doc.categories.filter((x) => typeof x === 'string' && x.trim())
+        : DEFAULT_NOTE_TAGS.slice();
+      noteStore.loaded = true;
+      noteStore.metaTs = curMetaTs;
+    }
+    noteStore.items.unshift(noteObj);
+    const snapshot = {
+      app: 'TavernDeck',
+      updatedAt: Date.now(),
+      folders: JSON.parse(JSON.stringify(noteStore.folders)),
+      categories: noteStore.categories.slice(),
+      items: JSON.parse(JSON.stringify(noteStore.items)),
+    };
+    const res = await writeBackendJsonFile(NOTE_FILE_NAME, snapshot, { prevFileName: meta?.fileName || '' });
+    state.store.extensions = state.store.extensions || {};
+    state.store.extensions.notesMeta = {
+      fileName: res.fileName || NOTE_FILE_NAME,
+      count: snapshot.items.length,
+      folderCount: snapshot.folders.length,
+      bytes: res.bytes,
+      updatedAt: snapshot.updatedAt,
+    };
+    noteStore.metaTs = snapshot.updatedAt;
+    saveStore(state.store, { silent: true });
+    if (state.panelOpen && state.modal?.type === 'notes') uiCtx.renderModal();
+    return true;
+  });
+  noteWriteChain = task.catch((err) => {
+    logWarn('写入后端笔记文件失败', err);
+  });
+  return task;
+}
+
 function saveNoteCategories(list) {
   noteStore.categories = Array.from(new Set(
     (Array.isArray(list) ? list : []).map((s) => String(s || '').trim()).filter(Boolean),
@@ -712,7 +755,7 @@ export const notesUiModule = {
 
     if (action === 'open-notes') {
       const meta = getCurrentChatMeta();
-      state.modal = { type: 'notes', scope: meta.chatId ? 'chat' : 'all', folderFilter: 'all', tagFilter: 'all', draftTags: [], draftContent: '', query: '', editingId: null, folderMgrOpen: false };
+      state.modal = { type: 'notes', scope: meta.chatId ? 'chat' : 'all', folderFilter: 'all', tagFilter: 'all', draftTags: [], draftContent: '', query: '', editingId: null };
       uiCtx.renderModal();
       ensureNotesLoaded().then(() => { if (state.modal?.type === 'notes') uiCtx.renderModal(); });
       return true;

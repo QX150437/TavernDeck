@@ -936,7 +936,8 @@ export function handleMergeUiClick(e, actionEl, action, previewLayerEl, hooks) {
       ctx.edited = true;
       flushActiveMergeDraft(previewLayerEl, true);
       hooks.renderPreviewModal();
-      notify('success', `已将${attrKey ? '该属性' : '全部属性'}设为${side === 'old' ? '旧版' : '新版'}`);
+      const sideLabel = ctx.isDualV3 ? (side === 'old' ? 'A' : 'B') : (side === 'old' ? '旧版' : '新版');
+      notify('success', `已将${attrKey ? '该属性' : '全部属性'}设为${sideLabel}`);
     }
     return true;
   }

@@ -1,6 +1,12 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-24)
+  - 修复 `api-manager.js` 关闭主密码加密时被 `apiSecretsMeta.encrypted` 拦截导致必然失败回滚的问题。
+  - `regexAiEdit` 升级为 `state.regexAiJobs` 后台任务：关闭页面不中止请求，仅点击「停止生成」才取消；后台完成后自动弹出检视窗口，卸载时统一清理句柄。
+  - 修复收藏夹快捷「记笔记」与 `ui-notes.js` 之间的并发写入竞态（统一走 `appendNoteFromExternal` 串行队列）。
+  - 补齐 `Ctrl+S` 保存快捷键覆盖范围；修复短别名 AI 生成 `.catch()` 未校验 `schemeId` 与双栏缝合属性应用提示文案；清理 `ui-favorites.js`、`ui-notes.js`、`ui-preset-vars.js` 遗留死代码并同步 `AI_GUIDE.md` 索引表。
+
+- **本次提交** (2026-12-24)
   - 清理重构遗留死代码：`ui-tools.js` 移除 `storageManager` 未渲染的冗余 HTML 构建变量；`ui-favorites.js` / `ui-notes.js` 移除空 `folderMgrHtml` 及已失效的内联文件夹/高亮/批注删除分支；`ui-preset-vars.js` 移除未渲染的 `refTargetOpts` / `showRefBar` / `unusedTargetCount` 与 `td-pv-ref-target-sel`。
   - `src/dev-tools.js` 的 `OWN_FILES` 补齐 `store.js`。
   - 同步更新 `AI_GUIDE.md` 模块索引表（`ui-preset-vars.js`、`ui-groups.js`、`ui-presets.js`、`ui-tools.js`），并新增「重构或移除功能时顺手清零残留」协作规范。
