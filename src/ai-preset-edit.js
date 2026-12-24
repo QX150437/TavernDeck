@@ -186,7 +186,10 @@ function sanitizeJsonText(raw) {
     const ch = s[i];
     if (inString) {
       if (escaped) {
-        out += ch;
+        const isValidEscape = ch === '"' || ch === '\\' || ch === '/'
+          || ch === 'b' || ch === 'f' || ch === 'n' || ch === 'r' || ch === 't'
+          || (ch === 'u' && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 1, i + 5)));
+        out += isValidEscape ? ch : `\\${ch}`;
         escaped = false;
         continue;
       }
@@ -1096,9 +1099,11 @@ export async function runAiRegexEdit({
     `你是一个专业的 SillyTavern (酒馆) 正则表达式与前端美化卡片助手。当前作用域：${scopeLabel || '正则管理'}。`,
     '你可以修改待编辑正则（action: "update"），也可以根据用户需求新增正则（action: "add"）。',
     '输出要求（必须严格遵守）：',
-    '1. 必须输出合法 JSON 对象（推荐置于 ```json ... ``` 代码块中），根结构严格为：{"summary": "整体说明（可选）", "entries": [正则对象...]}。',
-    '2. 正则对象格式：{"action": "update"|"add", "uidKey": "修改时填原样uidKey；新增留空", "script_name": "正则名称", "enabled": true, "find_regex": "查找正则表达式", "replace_string": "替换文本/HTML", "note": "说明"}。',
-    '3. 确保 JSON 转义合法：换行转义为 \\n，双引号转义为 \\"，不得有多余尾逗号。',
+    '1. 必须输出合法 JSON 对象（推荐置于 ```json ... ``` 代码块中），根结构严格为：{"summary": "整体说明（可选）", "entries": [正则对象1, 正则对象2, ...]}。即使只有 1 条正则也必须放入 "entries" 数组中。',
+    '2. 需要新增或修改多条正则时，每条正则必须是 "entries" 数组中独立的一个对象，严禁把多条正则合并塞进同一个对象的 find_regex 或 replace_string 中。',
+    '3. 正则对象格式：{"action": "update"|"add", "uidKey": "修改时填原样uidKey；新增留空", "script_name": "正则名称", "enabled": true, "find_regex": "查找正则表达式", "replace_string": "替换文本/HTML", "note": "说明"}。',
+    '4. 确保 JSON 转义合法：find_regex 中的反斜杠必须双写转义（如 \\\\s、\\\\d、\\\\w、\\\\.），换行转义为 \\n，双引号转义为 \\"，不得有多余尾逗号。',
+    '5. 修改原条目时必须完整保留 uidKey，不要把只读参考条目当作原条目输出为 update。',
   ].join('\n');
 
   const blocks = [`【指令需求】\n${cleanInstruction}`];

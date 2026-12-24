@@ -2,7 +2,7 @@ import {
   escapeHtml, notify, hasTH, callTH, genId,
   computeLineDiff, logWarn, logError,
 } from './utils.js';
-import { state } from './store.js';
+import { state, saveStore } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
 import { buildDefaultPresetRegex, savePresetRegexes } from './preset-manager.js';
 import { runAiRegexEdit, stopAiGenerationRequest } from './ai-preset-edit.js';
@@ -18,13 +18,115 @@ import {
   renderCollapsibleAiApiBoxHtml, saveSharedAiApiFieldsFromPreview, syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
 import {
-  getAllSavedPresetNames, ensureAiRefDefaults,
+  getAllSavedPresetNames, ensureAiRefDefaults, hydrateSelectedRefData,
   resolveAllSelectedReferenceItems, renderReferencePickerHtml, handleAiRefClick, handleAiRefChange,
 } from './ui-ai-ref.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
 
 let rmSearchTimer = null;
+let rmAiDraftSaveTimer = null;
+
+function encodeRegexAiSelectedKeys(keySet, regexes) {
+  const out = [];
+  if (!(keySet instanceof Set)) return out;
+  const list = Array.isArray(regexes) ? regexes : [];
+  keySet.forEach((k) => {
+    const idx = Number(k);
+    const r = list[idx];
+    if (!r) return;
+    out.push(r.id ? `id::${r.id}` : `idx::${idx}`);
+  });
+  return out;
+}
+
+function buildRegexAiTokenMap(regexes) {
+  const map = new Map();
+  (Array.isArray(regexes) ? regexes : []).forEach((r, idx) => {
+    const k = String(idx);
+    if (r?.id) map.set(`id::${r.id}`, k);
+    map.set(`idx::${idx}`, k);
+    map.set(k, k);
+  });
+  return map;
+}
+
+function persistRegexAiDraft(ai) {
+  if (rmAiDraftSaveTimer) {
+    clearTimeout(rmAiDraftSaveTimer);
+    rmAiDraftSaveTimer = null;
+  }
+  if (!ai || ai.type !== 'regexAiEdit' || !ai.draftKey) return;
+  const instruction = typeof ai.instruction === 'string' ? ai.instruction : '';
+  const refExternalText = typeof ai.refExternalText === 'string' ? ai.refExternalText : '';
+  const regexes = state.modal?.type === 'regexManager' ? state.modal.regexes : [];
+  const selected = encodeRegexAiSelectedKeys(ai.selectedKeys, regexes);
+  const refSelected = Array.from(ai.refSelectedKeys instanceof Set ? ai.refSelectedKeys : []);
+
+  state.store.extensions = state.store.extensions || {};
+  const drafts = (state.store.extensions.aiEditDrafts = state.store.extensions.aiEditDrafts || {});
+  if (!instruction && !refExternalText && selected.length === 0 && refSelected.length === 0) {
+    delete drafts[ai.draftKey];
+    if (Object.keys(drafts).length === 0) delete state.store.extensions.aiEditDrafts;
+  } else {
+    drafts[ai.draftKey] = {
+      instruction,
+      refExternalText,
+      selected,
+      refSelected,
+      updatedAt: Date.now(),
+    };
+  }
+  saveStore(state.store);
+}
+
+function scheduleSaveRegexAiDraft(ai) {
+  if (rmAiDraftSaveTimer) clearTimeout(rmAiDraftSaveTimer);
+  rmAiDraftSaveTimer = setTimeout(() => {
+    rmAiDraftSaveTimer = null;
+    persistRegexAiDraft(ai);
+  }, 260);
+}
+
+function createRegexAiEditCtx(draftKey, scopeLabel, regexes) {
+  const rawDraft = draftKey ? state.store?.extensions?.aiEditDrafts?.[draftKey] : null;
+  const tokenMap = buildRegexAiTokenMap(regexes);
+  const selectedKeys = new Set();
+  const refSelectedKeys = new Set();
+
+  if (rawDraft && typeof rawDraft === 'object') {
+    (Array.isArray(rawDraft.selected) ? rawDraft.selected : []).forEach((t) => {
+      const resolved = tokenMap.get(t);
+      if (resolved !== undefined) selectedKeys.add(resolved);
+    });
+    (Array.isArray(rawDraft.refSelected) ? rawDraft.refSelected : []).forEach((t) => {
+      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::') || t.startsWith('persona::') || t.startsWith('regex::'))) {
+        refSelectedKeys.add(t);
+      }
+    });
+  }
+
+  const ctx = {
+    type: 'regexAiEdit',
+    draftKey,
+    scopeLabel,
+    step: 'setup',
+    selectedKeys,
+    refSelectedKeys,
+    refSelectedData: new Map(),
+    refCache: { presets: {}, worldbooks: {}, personas: null, regexes: {} },
+    refLoadingBooks: {},
+    refSourceType: 'regex',
+    refSourceName: 'global',
+    refExternalText: typeof rawDraft?.refExternalText === 'string' ? rawDraft.refExternalText : '',
+    instruction: typeof rawDraft?.instruction === 'string' ? rawDraft.instruction : '',
+    search: '',
+    loading: false,
+    results: [],
+  };
+  hydrateSelectedRefData(ctx);
+  return ctx;
+}
 
 function scheduleRmModalRender() {
   if (rmSearchTimer) clearTimeout(rmSearchTimer);
@@ -690,24 +792,7 @@ export const regexManagerUiModule = {
         )) {
           state.previewCtx = existingJob.aiCtx;
         } else {
-          state.previewCtx = {
-            type: 'regexAiEdit',
-            draftKey,
-            scopeLabel: scopeInfo.label,
-            step: 'setup',
-            selectedKeys: new Set(),
-            refSelectedKeys: new Set(),
-            refSelectedData: new Map(),
-            refCache: { presets: {}, worldbooks: {}, personas: null, regexes: {} },
-            refLoadingBooks: {},
-            refSourceType: 'regex',
-            refSourceName: 'global',
-            refExternalText: '',
-            instruction: '',
-            search: '',
-            loading: false,
-            results: [],
-          };
+          state.previewCtx = createRegexAiEditCtx(draftKey, scopeInfo.label, m.regexes);
         }
         uiCtx.renderPreviewModal();
         return true;
@@ -793,7 +878,7 @@ export const regexManagerUiModule = {
       if (handleAiRefClick(e, actionEl, action, {
         previewLayerEl,
         syncDraftInputs: syncAiPreviewDraftInputs,
-        persistDraft: () => {},
+        persistDraft: persistRegexAiDraft,
       })) {
         return true;
       }
@@ -809,6 +894,7 @@ export const regexManagerUiModule = {
             ai.refExternalText = '';
             ai.instruction = '';
             ai.selectedKeys.clear();
+            persistRegexAiDraft(ai);
             uiCtx.renderPreviewModal();
           },
         });
@@ -820,7 +906,11 @@ export const regexManagerUiModule = {
           message: '确定要清空当前指令吗？',
           confirmText: '确认清空',
           confirmClass: 'warn',
-          onConfirm: () => { ai.instruction = ''; uiCtx.renderPreviewModal(); },
+          onConfirm: () => {
+            ai.instruction = '';
+            persistRegexAiDraft(ai);
+            uiCtx.renderPreviewModal();
+          },
         });
         return true;
       }
@@ -834,7 +924,10 @@ export const regexManagerUiModule = {
             added++;
           }
         });
-        if (added > 0) uiCtx.renderPreviewModal();
+        if (added > 0) {
+          persistRegexAiDraft(ai);
+          uiCtx.renderPreviewModal();
+        }
         return true;
       }
       if (action === 'rm-ai-clear-selected') {
@@ -843,7 +936,11 @@ export const regexManagerUiModule = {
           message: '确定要清空已勾选的待编辑正则吗？',
           confirmText: '确认清空',
           confirmClass: 'warn',
-          onConfirm: () => { ai.selectedKeys.clear(); uiCtx.renderPreviewModal(); },
+          onConfirm: () => {
+            ai.selectedKeys.clear();
+            persistRegexAiDraft(ai);
+            uiCtx.renderPreviewModal();
+          },
         });
         return true;
       }
@@ -851,6 +948,7 @@ export const regexManagerUiModule = {
         const k = String(actionEl.getAttribute('data-idx'));
         if (ai.selectedKeys.has(k)) ai.selectedKeys.delete(k);
         else ai.selectedKeys.add(k);
+        persistRegexAiDraft(ai);
         const lbl = previewLayerEl?.querySelector("[data-role='rm-ai-sel-label']");
         if (lbl) lbl.textContent = `待编辑正则 (已选 ${ai.selectedKeys.size})`;
         const clrBtn = previewLayerEl?.querySelector("[data-action='rm-ai-clear-selected']");
@@ -867,6 +965,7 @@ export const regexManagerUiModule = {
         const cfg = saveSharedAiApiFieldsFromPreview(previewLayerEl);
         syncAiPreviewDraftInputs(previewLayerEl);
         ai.instruction = previewLayerEl?.querySelector('#td-rm-ai-instruction')?.value ?? ai.instruction;
+        persistRegexAiDraft(ai);
 
         const selectedItems = (m.regexes || [])
           .map((regex, index) => ({ index, uidKey: `regex::${index}`, regex }))
@@ -1047,6 +1146,7 @@ export const regexManagerUiModule = {
         state.previewCtx.instruction = target.value;
         const clrBtn = uiCtx.getPreviewLayer()?.querySelector("[data-action='rm-ai-clear-instruction']");
         if (clrBtn) clrBtn.disabled = !target.value;
+        scheduleSaveRegexAiDraft(state.previewCtx);
         return true;
       }
       if (target.id === 'td-rm-ai-search') {
@@ -1057,6 +1157,7 @@ export const regexManagerUiModule = {
       }
       if (target.id === 'td-ai-ref-external-text') {
         state.previewCtx.refExternalText = target.value;
+        scheduleSaveRegexAiDraft(state.previewCtx);
         return true;
       }
       if (target.id === 'td-ai-ref-search') {
