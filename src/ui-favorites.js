@@ -1628,6 +1628,8 @@ function onPreviewIframeMessage(ev) {
   if (!data || data.source !== 'td-fav-preview') return;
   const pc = state.previewCtx;
   if (!pc || pc.type !== 'favDetail') return;
+  const iframe = uiCtx.getPreviewLayer()?.querySelector('iframe.td-regex-render-frame');
+  if (!iframe || ev.source !== iframe.contentWindow) return;
   if (data.type === 'swipe') {
     stepFavDetail(Number(data.dir) > 0 ? 1 : -1);
     return;

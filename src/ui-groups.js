@@ -624,6 +624,7 @@ export const groupsUiModule = {
           if (sp._generationId) stopAiGenerationRequest(sp._generationId);
           sp._abortController = null;
           sp._generationId = '';
+          if (state.aliasAiJob === sp) state.aliasAiJob = null;
           uiCtx.renderSelectPopup();
           notify('info', '已取消 AI 短别名生成');
           return true;
@@ -637,9 +638,11 @@ export const groupsUiModule = {
         sp.startedAt = Date.now();
         sp._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
         sp._generationId = `td_alias_${Date.now().toString(36)}`;
+        state.aliasAiJob = sp;
         if (sp._timerId) clearInterval(sp._timerId);
         sp._timerId = setInterval(() => {
           if (!sp.aiLoading) { clearInterval(sp._timerId); sp._timerId = null; return; }
+          if (state.selectPopup !== sp) return;
           const btn = uiCtx.getSelectLayer()?.querySelector("[data-action='alias-ai-gen']");
           if (btn) {
             const sec = Math.max(0, Math.floor((Date.now() - (sp.startedAt || Date.now())) / 1000));
@@ -661,7 +664,10 @@ export const groupsUiModule = {
             sp._abortController = null;
             sp._generationId = '';
             Object.assign(sp.drafts, aliasMap);
-            if (state.selectPopup === sp) uiCtx.renderSelectPopup();
+            if (state.selectPopup === sp) {
+              if (state.aliasAiJob === sp) state.aliasAiJob = null;
+              uiCtx.renderSelectPopup();
+            }
             notify('success', `已生成 ${Object.keys(aliasMap).length} 个短别名预览，请核对后点击「保存别名」`);
           })
           .catch((err) => {
@@ -669,6 +675,7 @@ export const groupsUiModule = {
             sp.aiLoading = false;
             sp._abortController = null;
             sp._generationId = '';
+            if (state.aliasAiJob === sp) state.aliasAiJob = null;
             if (sp._cancelled || err?.isAiAborted) {
               if (state.selectPopup === sp) uiCtx.renderSelectPopup();
               return;
@@ -689,6 +696,7 @@ export const groupsUiModule = {
           onConfirm: () => {
             clearEntryAliasesByKeys(keys);
             sp.drafts = {};
+            if (state.aliasAiJob === sp) state.aliasAiJob = null;
             if (state.liteOpen) uiCtx.renderLitePanel();
             uiCtx.renderMainBodyOnly();
             uiCtx.renderSelectPopup();
@@ -700,6 +708,7 @@ export const groupsUiModule = {
       if (action === 'alias-save-all') {
         syncDraftsFromDom();
         setEntryAliasesBatch(sp.drafts || {});
+        if (state.aliasAiJob === sp) state.aliasAiJob = null;
         state.selectPopup = null;
         uiCtx.renderSelectPopup();
         uiCtx.renderMainBodyOnly();

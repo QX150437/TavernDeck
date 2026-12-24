@@ -25,6 +25,7 @@ import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-edito
 
 let charSearchTimer = null;
 let fmHistTimer = null;
+let fmBrTimer = null;
 
 function scheduleCharRender() {
   if (charSearchTimer) clearTimeout(charSearchTimer);
@@ -162,7 +163,21 @@ function replaceFmText(src, regex, replaceText, useRegex) {
   const re = new RegExp(regex.source, regex.flags);
   const next = text.replace(re, (...args) => {
     count++;
-    return useRegex ? args[0].replace(new RegExp(regex.source, regex.flags.replace('g', '')), replaceText) : replaceText;
+    if (!useRegex) return replaceText;
+    const full = args[0];
+    const hasGroupsObj = typeof args[args.length - 1] === 'object' && args[args.length - 1] !== null;
+    const offset = Number(hasGroupsObj ? args[args.length - 3] : args[args.length - 2]) || 0;
+    const captures = hasGroupsObj ? args.slice(1, -3) : args.slice(1, -2);
+    const groupsObj = hasGroupsObj ? args[args.length - 1] : null;
+    return String(replaceText).replace(/\$([1-9]\d*|&|\$|`|'|<([^>]+)>)/g, (tok, key, gName) => {
+      if (key === '$') return '$';
+      if (key === '&') return full;
+      if (key === '`') return text.slice(0, offset);
+      if (key === "'") return text.slice(offset + full.length);
+      if (gName) return (groupsObj && groupsObj[gName] !== undefined) ? String(groupsObj[gName]) : '';
+      const idx = Number(key) - 1;
+      return (idx >= 0 && idx < captures.length) ? String(captures[idx] ?? '') : tok;
+    });
   });
   return { count, next };
 }
@@ -2108,12 +2123,25 @@ export const charactersUiModule = {
     if ((target.id === 'td-cfm-br-find' || target.id === 'td-cfm-br-replace') && state.selectPopup?.type === 'charFmBatchReplace') {
       if (target.id === 'td-cfm-br-find') state.selectPopup.findText = target.value;
       else state.selectPopup.replaceText = target.value;
-      uiCtx.renderSelectPopup();
-      const inp = uiCtx.getSelectLayer()?.querySelector(`#${target.id}`);
-      if (inp) {
-        inp.focus();
-        try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (err) {}
-      }
+      if (e.isComposing) return true;
+      const focusId = target.id;
+      if (fmBrTimer) clearTimeout(fmBrTimer);
+      fmBrTimer = setTimeout(() => {
+        fmBrTimer = null;
+        if (state.selectPopup?.type !== 'charFmBatchReplace') return;
+        const sl = uiCtx.getSelectLayer();
+        const curEl = sl?.querySelector(`#${focusId}`);
+        const selStart = typeof curEl?.selectionStart === 'number' ? curEl.selectionStart : null;
+        const selEnd = typeof curEl?.selectionEnd === 'number' ? curEl.selectionEnd : null;
+        uiCtx.renderSelectPopup();
+        const inp = sl?.querySelector(`#${focusId}`);
+        if (inp) {
+          inp.focus({ preventScroll: true });
+          if (selStart !== null && typeof inp.setSelectionRange === 'function') {
+            try { inp.setSelectionRange(selStart, selEnd ?? selStart); } catch (err) {}
+          }
+        }
+      }, 140);
       return true;
     }
     if ((target.getAttribute('data-role') === 'char-fm-fs-ta' || target.id?.startsWith('td-cd-fm-')) && state.previewCtx?.type === 'charDetail') {
