@@ -1,6 +1,11 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-24)
+  - 清理重构遗留死代码：`ui-tools.js` 移除 `storageManager` 未渲染的冗余 HTML 构建变量；`ui-favorites.js` / `ui-notes.js` 移除空 `folderMgrHtml` 及已失效的内联文件夹/高亮/批注删除分支；`ui-preset-vars.js` 移除未渲染的 `refTargetOpts` / `showRefBar` / `unusedTargetCount` 与 `td-pv-ref-target-sel`。
+  - `src/dev-tools.js` 的 `OWN_FILES` 补齐 `store.js`。
+  - 同步更新 `AI_GUIDE.md` 模块索引表（`ui-preset-vars.js`、`ui-groups.js`、`ui-presets.js`、`ui-tools.js`），并新增「重构或移除功能时顺手清零残留」协作规范。
+
+- **本次提交** (2026-12-24)
   - 修复 `api-manager.js` 密钥写入链失败后永久卡死问题，并为主密码启用/修改/关闭补充后端写入失败回滚。
   - 修复 `storage-backend.js` 酒馆/扩展日志删除队列混用竞态，并为全部按天日志删除/清空队列补充 `.catch()` 防断链保护。
   - 修复正则 AI 编辑报错弹窗「查看报错 / 清除」失效、缺少密钥脱敏及关闭未写回检视结果漏确认的问题。

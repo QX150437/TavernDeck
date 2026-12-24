@@ -244,107 +244,11 @@ export const toolsUiModule = {
       const ls = d.localStorage;
       const bk = d.backend;
       const gv = d.globalVar;
-      const mem = d.memory;
       const qc = d.quickCounts;
       const originPct = Math.min(100, Math.round((ls.originTotalBytes / ls.quotaEstimateBytes) * 100));
       const tdLsPct = Math.min(100, Math.round((ls.tdTotalBytes / ls.quotaEstimateBytes) * 100));
-
-      const backendRowsHtml = bk.items.length === 0
-        ? "<div class='td-group-empty'>暂无酒馆后端快照文件</div>"
-        : bk.items.map((it) => `
-            <div class='td-storage-row'>
-              <div style='min-width:0;flex:1;'>
-                <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
-                  <span style='font-weight:700;font-size:12.5px;word-break:break-word;'>${escapeHtml(it.name)}</span>
-                  <span class='td-src-badge'>${it.kind === 'worldbook' ? '世界书' : '预设'}</span>
-                  ${it.auto ? "<span class='td-mode-tag single'>自动</span>" : ''}
-                  ${it.pinned ? "<span class='td-mode-tag ok'>置顶</span>" : ''}
-                </div>
-                <div style='font-size:11px;color:var(--td-text-muted);margin-top:2px;word-break:break-all;'>${escapeHtml(it.fileName)}${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}</div>
-              </div>
-              <div style='display:flex;gap:4px;flex-shrink:0;'>
-                <button type='button' class='td-btn sm danger' data-action='storage-del-snap' data-snap-id='${escapeHtml(it.id)}' data-orphan='0' title='删除后端文件与快照记录'>删除</button>
-              </div>
-            </div>`).join('');
-
-      const backendLogRowsHtml = bk.logItems.length === 0
-        ? "<div class='td-group-empty'>暂无警告/错误日志存档</div>"
-        : bk.logItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-head-row'>
-                  <span class='td-storage-title'>${escapeHtml(it.date)}</span>
-                  ${it.errCount > 0 ? `<span class='td-mode-tag del'>错误 ${it.errCount}</span>` : ''}
-                  ${it.warnCount > 0 ? `<span class='td-mode-tag single'>警告 ${it.warnCount}</span>` : ''}
-                  <span class='td-src-badge'>共 ${it.count} 条${it.bytes > 0 ? ` · ${formatByteSize(it.bytes)}` : ''}</span>
-                </div>
-                <div class='td-storage-sub'>${escapeHtml(it.fileName)}</div>
-              </div>
-              <div class='td-storage-actions'>
-                <button type='button' class='td-btn sm primary' data-action='storage-view-log-day' data-kind='td' data-date='${escapeHtml(it.date)}'>查看</button>
-                <button type='button' class='td-btn sm danger' data-action='storage-del-log-day' data-kind='td' data-date='${escapeHtml(it.date)}'>删除</button>
-              </div>
-            </div>`).join('');
-
       const hostLogItems = Array.isArray(bk.hostLogItems) ? bk.hostLogItems : [];
       const logRemindHtml = getBackendLogCleanupReminderHtml('storage');
-
-      const mvuRowsHtml = gv.mvuItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无 MVU 加精记录</div>"
-        : gv.mvuItems.map((it) => `
-            <div class='td-storage-row'>
-              <span style='flex:1;min-width:0;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(it.chatKey)}'>${escapeHtml(it.chatKey)} (${it.count} 项 · ${formatByteSize(it.bytes)})</span>
-              <button type='button' class='td-btn sm danger' data-action='storage-clear-mvu-chat' data-chat-key='${escapeHtml(it.chatKey)}'>清除</button>
-            </div>`).join('');
-
-      const aiDraftRowsHtml = gv.aiDraftItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无 AI 编辑指令草稿</div>"
-        : gv.aiDraftItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-title'>${escapeHtml(it.label)}</div>
-                <div class='td-storage-sub'>指令 ${it.instructionLen} 字 · 待编辑 ${it.selectedCount} 项 · 参考 ${it.refCount} 项 · ${formatByteSize(it.bytes)}</div>
-              </div>
-              <button type='button' class='td-btn sm danger' data-action='storage-clear-ai-draft' data-draft-key='${escapeHtml(it.draftKey)}'>清除</button>
-            </div>`).join('');
-
-      const aiTplRowsHtml = gv.aiTplsItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无 AI 指令模板</div>"
-        : gv.aiTplsItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-title'>${escapeHtml(it.name)}</div>
-                <div class='td-storage-sub'>${escapeHtml(it.contentPreview || '（空内容）')} · ${formatByteSize(it.bytes)}</div>
-              </div>
-              <button type='button' class='td-btn sm danger' data-action='storage-del-ai-tpl' data-tpl-id='${escapeHtml(it.id)}'>删除</button>
-            </div>`).join('');
-
-      const quickTplRowsHtml = gv.quickTplsItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无快捷插入自定义模板</div>"
-        : gv.quickTplsItems.map((it) => `
-            <div class='td-storage-row'>
-              <div class='td-storage-info'>
-                <div class='td-storage-title'>${escapeHtml(it.name)}</div>
-                <div class='td-storage-sub'>${escapeHtml(it.contentPreview || '（空内容）')} · ${formatByteSize(it.bytes)}</div>
-              </div>
-              <button type='button' class='td-btn sm danger' data-action='storage-del-quick-tpl' data-tpl-id='${escapeHtml(it.id)}'>删除</button>
-            </div>`).join('');
-
-      const ignoredVarRowsHtml = gv.ignoredVarItems.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无变量检测忽略记录</div>"
-        : gv.ignoredVarItems.map((it) => `
-            <div class='td-storage-row'>
-              <span style='flex:1;min-width:0;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(it.presetKey)}'>${escapeHtml(it.presetKey)} (${it.varCount} 变量 / ${it.entryCount} 条目 · ${formatByteSize(it.bytes)})</span>
-              <button type='button' class='td-btn sm danger' data-action='storage-clear-ignored-var' data-preset-key='${escapeHtml(it.presetKey)}'>清除</button>
-            </div>`).join('');
-
-      const extraBookRowsHtml = mem.extraLoadedBooks.length === 0
-        ? "<div style='font-size:11.5px;color:var(--td-text-dim);padding:4px 2px;'>暂无已临时加载的未绑定世界书</div>"
-        : mem.extraLoadedBooks.map((bookName) => `
-            <div class='td-storage-row'>
-              <span style='flex:1;min-width:0;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(bookName)}'>${escapeHtml(bookName)}</span>
-              <button type='button' class='td-btn sm danger' data-action='storage-del-extra-book' data-book-name='${escapeHtml(bookName)}'>移除</button>
-            </div>`).join('');
 
       modalLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>

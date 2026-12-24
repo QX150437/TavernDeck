@@ -289,8 +289,6 @@ function renderNotesModal(m, modalLayerEl) {
       <button type='button' class='td-chip sm td-bar-fixed-btn' data-action='note-open-folder-mgr'>${ICONS.folderPlus} 管理文件夹</button>
     </div>`;
 
-  const folderMgrHtml = '';
-
   const noteTagSummary = getAllNoteTagsSummary(scopedNotes);
   const allNoteTagNames = noteTagSummary.map((x) => x.tag);
 
@@ -369,7 +367,6 @@ function renderNotesModal(m, modalLayerEl) {
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
         ${folderChipsHtml}
-        ${folderMgrHtml}
         <div class='td-jrn-quick-box'>
           <div style='display:flex;gap:6px;align-items:flex-end;'>
             <textarea class='td-textarea td-scroll' id='td-note-quick-input' style='flex:1;min-height:50px;height:56px;padding:7px 9px;font-size:13px;font-family:inherit;' placeholder='随手记下角色生日、喜好、约定...（Ctrl+Enter 快捷保存）'>${escapeHtml(m.draftContent || '')}</textarea>
@@ -1191,55 +1188,6 @@ export const notesUiModule = {
     if (action === 'note-open-export') { state.selectPopup = { type: 'noteExport', scope: 'visible' }; uiCtx.renderSelectPopup(); return true; }
     if (action === 'note-set-folder') { m.folderFilter = actionEl.getAttribute('data-folder') || 'all'; uiCtx.renderModal(); return true; }
     if (action === 'note-open-folder-mgr') { state.selectPopup = { type: 'noteFolderManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
-    if (action === 'note-folder-add') {
-      const inp = modalLayerEl?.querySelector('#td-note-folder-new-input');
-      const name = (inp?.value || '').trim();
-      if (!name) { notify('warning', '请输入文件夹名称'); inp?.focus(); return true; }
-      if (noteStore.folders.some((f) => f.name === name)) { notify('info', `文件夹「${name}」已存在`); return true; }
-      noteStore.folders.push({ id: genId(), name, createdAt: Date.now() });
-      persistNotesToBackend();
-      uiCtx.renderModal();
-      modalLayerEl?.querySelector('#td-note-folder-new-input')?.focus();
-      notify('success', `已创建文件夹「${name}」`);
-      return true;
-    }
-    if (action === 'note-folder-rename') {
-      const fid = actionEl.getAttribute('data-id') || '';
-      const folder = noteStore.folders.find((f) => f.id === fid);
-      if (!folder) return true;
-      openPrompt({
-        title: `重命名文件夹 · ${folder.name}`, placeholder: '请输入新文件夹名称', defaultValue: folder.name, confirmText: '保存',
-        onConfirm: (rawName) => {
-          const nextName = String(rawName || '').trim();
-          if (!nextName || nextName === folder.name) return;
-          folder.name = nextName;
-          persistNotesToBackend();
-          uiCtx.renderModal();
-          notify('success', `已重命名为「${nextName}」`);
-        },
-      });
-      return true;
-    }
-    if (action === 'note-folder-del') {
-      const fid = actionEl.getAttribute('data-id') || '';
-      const folder = noteStore.folders.find((f) => f.id === fid);
-      if (!folder) return true;
-      const usedCnt = noteStore.items.filter((n) => n && n.folderId === fid).length;
-      confirmBySetting('deleteData', {
-        title: '删除文件夹确认',
-        message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条笔记将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
-        confirmText: '确认删除',
-        onConfirm: () => {
-          noteStore.folders = noteStore.folders.filter((f) => f.id !== fid);
-          if (usedCnt > 0) noteStore.items.forEach((n) => { if (n && n.folderId === fid) n.folderId = ''; });
-          if (m.folderFilter === fid) m.folderFilter = 'all';
-          persistNotesToBackend();
-          uiCtx.renderModal();
-          notify('info', `已删除文件夹「${folder.name}」`);
-        },
-      });
-      return true;
-    }
     if (action === 'note-toggle-batch') {
       m.batchMode = !m.batchMode;
       if (!m.batchMode) m.selectedIds = new Set();

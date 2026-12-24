@@ -1861,8 +1861,6 @@ function renderFavoritesModal(m, modalLayerEl) {
       <button type='button' class='td-chip sm td-bar-fixed-btn' data-action='fav-open-folder-mgr'>${ICONS.folderPlus} 管理文件夹</button>
     </div>`;
 
-  const folderMgrHtml = '';
-
   const rowsHtml = favStore.loading
     ? `<div class='td-group-empty'>正在从酒馆后端读取收藏夹...</div>`
     : filtered.map((it) => {
@@ -1919,7 +1917,6 @@ function renderFavoritesModal(m, modalLayerEl) {
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
         ${folderChipsHtml}
-        ${folderMgrHtml}
         ${meta.inChat ? `
           <div class='td-dual-btn-row'>
             <button type='button' class='td-btn sm primary' data-action='fav-save-latest'>${ICONS.bookmark} 收藏最新全文</button>
@@ -3543,58 +3540,6 @@ export const favoritesUiModule = {
       if (action === 'fav-open-export') { state.selectPopup = { type: 'favExport', scope: 'visible' }; uiCtx.renderSelectPopup(); return true; }
       if (action === 'fav-set-folder') { m.folderFilter = actionEl.getAttribute('data-folder') || 'all'; uiCtx.renderModal(); return true; }
       if (action === 'fav-open-folder-mgr') { state.selectPopup = { type: 'favFolderManager', batchMode: false, selected: new Set() }; uiCtx.renderSelectPopup(); return true; }
-      if (action === 'fav-folder-add') {
-        const inp = modalLayerEl?.querySelector('#td-fav-folder-new-input');
-        const name = (inp?.value || '').trim();
-        if (!name) { notify('warning', '请输入文件夹名称'); inp?.focus(); return true; }
-        if (favStore.folders.some((f) => f.name === name)) { notify('info', `文件夹「${name}」已存在`); return true; }
-        favStore.folders.push({ id: genId(), name, createdAt: Date.now() });
-        persistFavoritesToBackend();
-        uiCtx.renderModal();
-        modalLayerEl?.querySelector('#td-fav-folder-new-input')?.focus();
-        notify('success', `已创建文件夹「${name}」`);
-        return true;
-      }
-      if (action === 'fav-folder-rename') {
-        const fid = actionEl.getAttribute('data-id') || '';
-        const folder = favStore.folders.find((f) => f.id === fid);
-        if (!folder) return true;
-        openPrompt({
-          title: `重命名文件夹 · ${folder.name}`,
-          placeholder: '请输入新文件夹名称',
-          defaultValue: folder.name,
-          confirmText: '保存',
-          onConfirm: (rawName) => {
-            const nextName = String(rawName || '').trim();
-            if (!nextName || nextName === folder.name) return;
-            folder.name = nextName;
-            persistFavoritesToBackend();
-            uiCtx.renderModal();
-            notify('success', `已重命名为「${nextName}」`);
-          },
-        });
-        return true;
-      }
-      if (action === 'fav-folder-del') {
-        const fid = actionEl.getAttribute('data-id') || '';
-        const folder = favStore.folders.find((f) => f.id === fid);
-        if (!folder) return true;
-        const usedCnt = favStore.items.filter((x) => x && x.folderId === fid).length;
-        confirmBySetting('deleteData', {
-          title: '删除文件夹确认',
-          message: usedCnt > 0 ? `确定要删除文件夹「${folder.name}」吗？其中的 ${usedCnt} 条收藏将移回「未归类」，内容不会丢失。` : `确定要删除文件夹「${folder.name}」吗？`,
-          confirmText: '确认删除',
-          onConfirm: () => {
-            favStore.folders = favStore.folders.filter((f) => f.id !== fid);
-            if (usedCnt > 0) favStore.items.forEach((x) => { if (x && x.folderId === fid) x.folderId = ''; });
-            if (m.folderFilter === fid) m.folderFilter = 'all';
-            persistFavoritesToBackend();
-            uiCtx.renderModal();
-            notify('info', `已删除文件夹「${folder.name}」`);
-          },
-        });
-        return true;
-      }
       if (action === 'fav-toggle-batch') {
         m.batchMode = !m.batchMode;
         if (!m.batchMode) m.selectedIds = new Set();
@@ -3790,23 +3735,6 @@ export const favoritesUiModule = {
         }
         return true;
       }
-      if (action === 'fav-anno-del') {
-        const aid = actionEl.getAttribute('data-anno-id');
-        confirmBySetting('deleteData', {
-          title: '删除批注确认',
-          message: '确定要移除这条划线批注吗？',
-          confirmText: '确认删除',
-          onConfirm: () => {
-            const list = getNormalizedAnnotations(fav).filter((a) => a.id !== aid);
-            fav.annotations = list;
-            persistFavoritesToBackend();
-            postToPreviewIframe({ type: 'setAnnotations', annotations: list });
-            syncFavSelectionUi(fav, pc);
-            notify('info', '已移除批注');
-          },
-        });
-        return true;
-      }
       if (action === 'fav-detail-step') { stepFavDetail(Number(actionEl.getAttribute('data-dir')) || 0); return true; }
       if (action === 'fav-detail-mode') { pc.viewMode = actionEl.getAttribute('data-mode') || 'raw'; pc.selectedText = ''; uiCtx.renderPreviewModal(); return true; }
       if (action === 'fav-body-rule-quick-add') {
@@ -3901,29 +3829,6 @@ export const favoritesUiModule = {
         const list = getNormalizedHighlights(fav);
         const txt = list[Number(actionEl.getAttribute('data-idx'))]?.text || '';
         if (txt) copyToClipboard(txt).then(() => notify('success', '已复制高亮词句')).catch(() => notify('error', '复制失败'));
-        return true;
-      }
-      if (action === 'fav-del-highlight') {
-        const idx = Number(actionEl.getAttribute('data-idx'));
-        const list = getNormalizedHighlights(fav);
-        if (idx >= 0 && idx < list.length) {
-          confirmBySetting('deleteData', {
-            title: '删除高亮确认',
-            message: '确定要移除这条文本高亮吗？',
-            confirmText: '确认删除',
-            onConfirm: () => {
-              const cur = getNormalizedHighlights(fav);
-              if (idx >= 0 && idx < cur.length) {
-                cur.splice(idx, 1);
-                fav.highlights = cur;
-                persistFavoritesToBackend();
-                postToPreviewIframe({ type: 'setHighlights', highlights: cur });
-                syncFavSelectionUi(fav, pc);
-                notify('info', '已移除高亮');
-              }
-            },
-          });
-        }
         return true;
       }
       if (action === 'fav-detail-toggle-meta') { pc.editMetaOpen = !pc.editMetaOpen; return true; }

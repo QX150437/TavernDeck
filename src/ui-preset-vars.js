@@ -636,10 +636,6 @@ export const presetVarsUiModule = {
       `<option value='__new__' ${vc.targetSpec === '__new__' ? 'selected' : ''}>+ 新建「变量初始化 (Variable Init)」到主列表顶部</option>`,
     ].join('');
 
-    const refTargetOpts = report.readCandidateTargets.length > 0
-      ? report.readCandidateTargets.map((t) => `<option value='${escapeHtml(t.spec)}' ${t.spec === vc.refTargetSpec ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')
-      : "<option value=''>（暂无可选文本条目）</option>";
-
     const needsInit = (v) => v.status === 'uninit_def' || v.status === 'uninit_ref' || v.status === 'inactive_init';
 
     let listHtml = '';
@@ -753,10 +749,6 @@ export const presetVarsUiModule = {
           : "<div class='td-group-empty'>未检测到匹配的变量宏</div>");
     }
 
-    const showRefBar = filter === 'unused';
-    const unusedTargetCount = report.stats.unusedInitList.filter((v) => !q || v.name.toLowerCase().includes(q)
-      || [...v.inits, ...v.assigns, ...v.reads].some((l) => l.name.toLowerCase().includes(q))).length;
-
     const cntNeedInit = tab === 'entries' ? report.stats.entryNeedInit : report.stats.needInit;
     const cntUnref = tab === 'entries' ? report.stats.entryUnref : report.stats.unusedInit;
     const cntIgnored = tab === 'entries'
@@ -804,8 +796,6 @@ export const presetVarsUiModule = {
               <span style='font-size:11.5px;color:var(--td-text-muted);'>已忽略 ${ignoredState.vars.size} 个变量 · ${ignoredState.entries.size} 个条目</span>
               <button type='button' class='td-btn sm warn' data-action='pv-clear-ignored'>全部取消忽略</button>
             </div>` : ''}
-
-
 
           <div class='td-picker-list td-scroll'>${listHtml}</div>
         </div>
@@ -1035,10 +1025,6 @@ export const presetVarsUiModule = {
     if (e.target?.id === 'td-pv-target-sel') {
       state.previewCtx.targetSpec = e.target.value;
       uiCtx.renderPreviewModal();
-      return true;
-    }
-    if (e.target?.id === 'td-pv-ref-target-sel') {
-      state.previewCtx.refTargetSpec = e.target.value;
       return true;
     }
     return false;
