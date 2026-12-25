@@ -733,6 +733,7 @@ export const settingsUiModule = {
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
     const isBrowserFs = !!getBrowserFullscreenEl();
     const apiMonOn = s.enableApiMonitorBubble !== false;
+    const apiMonRingOn = s.enableApiMonitorRing !== false;
     const apiMonSlow = Number(s.apiMonitorSlowSec) || 45;
     const apiMonStall = Number(s.apiMonitorStallSec) || 30;
     const confirmOpts = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, s.confirmOptions || {});
@@ -986,6 +987,13 @@ export const settingsUiModule = {
                 </div>
                 <button type='button' class='td-switch ${apiMonOn ? 'on' : ''}' data-action='toggle-api-monitor-bubble'></button>
               </div>
+              <div class='td-setting-row' data-role='apimon-ring-row' style='display:${apiMonOn ? 'flex' : 'none'};'>
+                <div>
+                  <div class='td-setting-title'>悬浮球状态指示环</div>
+                  <div class='td-setting-desc'>请求进行时在悬浮球外圈显示呼吸光环（等待=蓝 / 流式=绿 / 预警=琥珀 / 报错=红）</div>
+                </div>
+                <button type='button' class='td-switch ${apiMonRingOn ? 'on' : ''}' data-action='toggle-api-monitor-ring'></button>
+              </div>
               <div class='td-size-box' data-role='apimon-cfg-box' style='display:${apiMonOn ? 'flex' : 'none'};'>
                 <div class='td-size-box-head'>
                   <span class='td-setting-title'>预警阈值设置 (秒)</span>
@@ -1149,12 +1157,24 @@ export const settingsUiModule = {
       actionEl.classList.toggle('on', nextVal);
       const box = modalLayerEl?.querySelector("[data-role='apimon-cfg-box']");
       if (box) box.style.display = nextVal ? 'flex' : 'none';
+      const ringRow = modalLayerEl?.querySelector("[data-role='apimon-ring-row']");
+      if (ringRow) ringRow.style.display = nextVal ? 'flex' : 'none';
+      uiCtx.syncOrbStatusRing?.();
       const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
       if (badge) {
         badge.textContent = nextVal ? `${Number(state.store.settings.apiMonitorSlowSec) || 45}s / ${Number(state.store.settings.apiMonitorStallSec) || 30}s` : '已关闭';
         badge.className = `td-mode-tag ${nextVal ? 'ok' : 'is-ignored'}`;
       }
       notify('info', nextVal ? '已开启悬浮球 API 监控气泡' : '已关闭悬浮球 API 监控气泡');
+      return true;
+    }
+    if (action === 'toggle-api-monitor-ring') {
+      const nextVal = !(state.store.settings.enableApiMonitorRing !== false);
+      state.store.settings.enableApiMonitorRing = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      uiCtx.syncOrbStatusRing?.();
+      notify('info', nextVal ? '已开启悬浮球状态指示环' : '已关闭悬浮球状态指示环');
       return true;
     }
     if (action === 'apply-api-monitor-thresholds') {

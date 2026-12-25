@@ -52,7 +52,7 @@ import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
 import { mvuUiModule } from './ui-mvu.js';
 import { apiManagerUiModule } from './ui-api-manager.js';
 import {
-  apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble,
+  apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing,
 } from './ui-api-monitor.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
 import { toolsUiModule } from './ui-tools.js';
@@ -1498,6 +1498,7 @@ export function mountUI() {
     positionLitePanel,
     positionOrbBubble,
     triggerTestApiBubble,
+    syncOrbStatusRing,
     applyOrbVisualState,
     renderOrb,
     renderMain,

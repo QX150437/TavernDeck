@@ -348,6 +348,7 @@ export function createDefaultStore() {
         model: '',
       },
       enableApiMonitorBubble: true,
+      enableApiMonitorRing: true,
       apiMonitorSlowSec: 45,
       apiMonitorStallSec: 30,
       captureHostLogs: true,
@@ -465,6 +466,7 @@ export function loadStore() {
       (raw.settings && raw.settings.collapsedEntryItems) || {},
     );
     settings.enableApiMonitorBubble = raw.settings?.enableApiMonitorBubble !== false;
+    settings.enableApiMonitorRing = raw.settings?.enableApiMonitorRing !== false;
     const rawSlowSec = Number(raw.settings?.apiMonitorSlowSec);
     settings.apiMonitorSlowSec = (!Number.isNaN(rawSlowSec) && rawSlowSec >= 10 && rawSlowSec <= 300) ? Math.round(rawSlowSec) : 45;
     const rawStallSec = Number(raw.settings?.apiMonitorStallSec);

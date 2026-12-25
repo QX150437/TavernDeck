@@ -192,11 +192,11 @@ function formatNowTime(ts = Date.now()) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function syncOrbStatusRing() {
+export function syncOrbStatusRing() {
   const orbEl = uiCtx.getOrbEl?.();
   if (!orbEl) return;
   orbEl.classList.remove('is-api-waiting', 'is-api-streaming', 'is-api-warn', 'is-api-error');
-  if (!isMonitorEnabled()) return;
+  if (!isMonitorEnabled() || state.store?.settings?.enableApiMonitorRing === false) return;
 
   if (currentBubble?.level === 'error' && bubbleEl?.classList.contains('is-open')) {
     orbEl.classList.add('is-api-error');
