@@ -6,7 +6,7 @@ import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile, deleteBackendJsonFile,
 } from './store.js';
 import { CUSTOM_API_PREFIX, getCustomApiById, sendCustomApiRequest } from './api-manager.js';
-import { estimateTokens, recordAiCall } from './ai-usage-store.js';
+import { estimateTokens, resolveChannelInfo, getChannelQuotaWarningText, recordAiCall } from './ai-usage-store.js';
 import { extractJailbreakPrompts, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { syncNativePresetCollapse } from './native-ui.js';
 import {
@@ -568,7 +568,17 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
   const jbPrompts = extractJailbreakPrompts(apiCfg.jailbreakPreset);
   const apiVal = String(apiCfg.proxyPreset || '').trim();
   const overrideModel = String(apiCfg.model || '').trim();
-  const customApi = apiVal.startsWith(CUSTOM_API_PREFIX) ? getCustomApiById(apiVal.slice(CUSTOM_API_PREFIX.length)) : null;
+  const customId = apiVal.startsWith(CUSTOM_API_PREFIX) ? apiVal.slice(CUSTOM_API_PREFIX.length) : '';
+  const customApi = customId ? getCustomApiById(customId) : null;
+  const stSrc = !customApi ? String(getST()?.chatCompletionSettings?.chat_completion_source || '').trim().toLowerCase() : '';
+  const ch = resolveChannelInfo({
+    apiId: customId,
+    url: customApi ? customApi.baseUrl : '',
+    bodyMeta: !customApi ? { source: stSrc || 'tavern' } : null,
+    isMainChat: !customApi,
+  });
+  const quotaWarn = getChannelQuotaWarningText(ch.channelKey, customApi ? customApi.name : ch.label);
+  if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   const startedAt = Date.now();
   const promptTokens = estimateTokens(`${systemPrompt}\n${(messages || []).map((m) => m.content || '').join('\n')}`);
   let reply = '';
@@ -609,7 +619,8 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
   recordAiCall({
     source: 'companion',
     targetName: getCompanionConfig().nickname,
-    apiName: customApi ? customApi.name : '跟随酒馆',
+    channelKey: ch.channelKey,
+    apiName: customApi ? customApi.name : ch.label,
     model: overrideModel || customApi?.model || '',
     durationMs: Date.now() - startedAt,
     status: 'ok',

@@ -2,12 +2,14 @@ import { genId, logWarn } from './utils.js';
 import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile, deleteBackendJsonFile,
 } from './store.js';
-import { redactSecrets } from './api-manager.js';
+import { CUSTOM_API_PREFIX, getCustomApiList, redactSecrets } from './api-manager.js';
 
 const AI_HISTORY_FILE = 'taverndeck_ai_history.json';
 const AI_HISTORY_LS_KEY = 'TavernDeck_aiUsageHistory_v1';
+const MAX_USAGE_DAYS = 35;
 
 let historyCache = null;
+let usageByDayCache = null;
 let historyLoaded = false;
 let historyLoading = null;
 let writeChain = Promise.resolve();
@@ -29,8 +31,81 @@ export function estimateTokens(text) {
   return Math.max(1, Math.round(cjk * 0.9 + ascii * 0.28));
 }
 
-export function getAiQuotaConfig() {
-  const raw = state.store?.settings?.aiQuota || {};
+export function normalizeChannelEndpoint(rawUrl) {
+  const raw = String(rawUrl || '').trim();
+  if (!raw) return '';
+  try {
+    const u = new URL(raw, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+    const path = u.pathname
+      .replace(/\/+$/, '')
+      .replace(/\/(?:chat\/completions|completions|messages|models)$/i, '')
+      .replace(/\/v\d+(?:beta)?$/i, '')
+      .replace(/\/openai$/i, '')
+      .replace(/\/+$/, '');
+    return `${u.host.toLowerCase()}${path.toLowerCase()}`;
+  } catch (e) {
+    return raw.toLowerCase().replace(/^https?:\/\//, '').split('?')[0].replace(/\/+$/, '');
+  }
+}
+
+export function resolveChannelInfo({ apiId = '', url = '', bodyMeta = null, isMainChat = false } = {}) {
+  const customList = getCustomApiList();
+  if (apiId) {
+    const hit = customList.find((x) => x.id === apiId);
+    if (hit) {
+      return { channelKey: `${CUSTOM_API_PREFIX}${hit.id}`, label: hit.name, apiId: hit.id, isCustom: true };
+    }
+  }
+
+  const candUrls = [bodyMeta?.reverse_proxy, bodyMeta?.custom_url, url].filter(Boolean);
+  for (let i = 0; i < candUrls.length; i++) {
+    const normCand = normalizeChannelEndpoint(candUrls[i]);
+    if (!normCand) continue;
+    const hit = customList.find((api) => {
+      const normApi = normalizeChannelEndpoint(api.baseUrl);
+      if (!normApi) return false;
+      return normCand === normApi || normCand.startsWith(`${normApi}/`) || normApi.startsWith(`${normCand}/`);
+    });
+    if (hit) {
+      return { channelKey: `${CUSTOM_API_PREFIX}${hit.id}`, label: hit.name, apiId: hit.id, isCustom: true };
+    }
+  }
+
+  if (isMainChat) {
+    const src = String(bodyMeta?.source || '').trim().toLowerCase() || 'tavern';
+    const labelMap = {
+      openai: '酒馆(OpenAI)',
+      claude: '酒馆(Claude)',
+      makersuite: '酒馆(Gemini)',
+      vertexai: '酒馆(Vertex)',
+      openrouter: '酒馆(OpenRouter)',
+      deepseek: '酒馆(DeepSeek)',
+      custom: '酒馆(自定义)',
+      tavern: '酒馆当前连接',
+    };
+    return {
+      channelKey: `host:${src}`,
+      label: labelMap[src] || `酒馆(${src})`,
+      apiId: '',
+      isCustom: false,
+    };
+  }
+
+  const fallbackUrl = candUrls[0] || '';
+  if (fallbackUrl) {
+    try {
+      const u = new URL(fallbackUrl, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+      const host = u.host.toLowerCase();
+      return { channelKey: `ext:${host}`, label: `外部(${host})`, apiId: '', isCustom: false };
+    } catch (e) {}
+  }
+  return { channelKey: 'host:tavern', label: '酒馆当前连接', apiId: '', isCustom: false };
+}
+
+export function getChannelQuotaConfig(channelKey) {
+  const key = String(channelKey || '').trim();
+  const raw = key ? state.store?.settings?.apiChannelQuotas?.[key] : null;
+  if (!raw || typeof raw !== 'object') return { dailyCallLimit: 0, dailyTokenLimit: 0 };
   const callLim = Number(raw.dailyCallLimit);
   const tokLim = Number(raw.dailyTokenLimit);
   return {
@@ -39,49 +114,97 @@ export function getAiQuotaConfig() {
   };
 }
 
-export function saveAiQuotaConfig(patch) {
-  const cur = getAiQuotaConfig();
-  state.store.settings.aiQuota = {
+export function saveChannelQuotaConfig(channelKey, patch) {
+  const key = String(channelKey || '').trim();
+  if (!key) return { dailyCallLimit: 0, dailyTokenLimit: 0 };
+  const cur = getChannelQuotaConfig(key);
+  const next = {
     dailyCallLimit: patch?.dailyCallLimit !== undefined ? Math.max(0, Math.round(Number(patch.dailyCallLimit) || 0)) : cur.dailyCallLimit,
     dailyTokenLimit: patch?.dailyTokenLimit !== undefined ? Math.max(0, Math.round(Number(patch.dailyTokenLimit) || 0)) : cur.dailyTokenLimit,
   };
+  const map = (state.store.settings.apiChannelQuotas = state.store.settings.apiChannelQuotas || {});
+  if (next.dailyCallLimit === 0 && next.dailyTokenLimit === 0) {
+    delete map[key];
+  } else {
+    map[key] = next;
+  }
   saveStore(state.store);
-  return state.store.settings.aiQuota;
+  return next;
 }
 
-export function getTodayQuotaStats() {
+export function getChannelTodayStats(channelKey) {
+  const key = String(channelKey || '').trim();
   const today = getTodayDateStr();
-  if (Array.isArray(historyCache)) {
-    let calls = 0;
-    let tokens = 0;
-    for (let i = 0; i < historyCache.length; i++) {
-      const r = historyCache[i];
-      if (!r || r.date !== today) continue;
-      calls++;
-      tokens += Number(r.totalTokens) || 0;
-    }
-    return { date: today, calls, tokens };
-  }
-  const meta = state.store?.extensions?.aiHistoryMeta;
-  if (meta && meta.todayDate === today) {
-    return {
-      date: today,
-      calls: Number(meta.todayCalls) || 0,
-      tokens: Number(meta.todayTokens) || 0,
-    };
-  }
-  return { date: today, calls: 0, tokens: 0 };
+  const empty = { date: today, channelKey: key, label: '', calls: 0, tokens: 0, errors: 0, pluginCalls: 0, hostCalls: 0, extCalls: 0, lastAt: 0 };
+  if (!key) return empty;
+  const bucket = usageByDayCache?.[today]?.[key]
+    || state.store?.extensions?.aiHistoryMeta?.todayByChannel?.[key];
+  if (!bucket || typeof bucket !== 'object') return empty;
+  return Object.assign({}, empty, bucket, { date: today, channelKey: key });
 }
 
-export function getAiQuotaWarningText() {
-  const q = getAiQuotaConfig();
+export function getAllTodayChannelStats() {
+  const today = getTodayDateStr();
+  const byKey = new Map();
+  const sourceMap = (usageByDayCache && usageByDayCache[today])
+    ? usageByDayCache[today]
+    : (state.store?.extensions?.aiHistoryMeta?.todayDate === today
+      ? (state.store.extensions.aiHistoryMeta.todayByChannel || {})
+      : {});
+
+  getCustomApiList().forEach((api) => {
+    const ck = `${CUSTOM_API_PREFIX}${api.id}`;
+    byKey.set(ck, {
+      channelKey: ck,
+      label: api.name,
+      isCustom: true,
+      calls: 0,
+      tokens: 0,
+      errors: 0,
+      pluginCalls: 0,
+      hostCalls: 0,
+      extCalls: 0,
+      lastAt: 0,
+      quota: getChannelQuotaConfig(ck),
+    });
+  });
+
+  Object.keys(sourceMap).forEach((ck) => {
+    const raw = sourceMap[ck] || {};
+    const prev = byKey.get(ck);
+    const merged = {
+      channelKey: ck,
+      label: prev?.label || raw.label || ck,
+      isCustom: !!prev?.isCustom || ck.startsWith(CUSTOM_API_PREFIX),
+      calls: Number(raw.calls) || 0,
+      tokens: Number(raw.tokens) || 0,
+      errors: Number(raw.errors) || 0,
+      pluginCalls: Number(raw.pluginCalls) || 0,
+      hostCalls: Number(raw.hostCalls) || 0,
+      extCalls: Number(raw.extCalls) || 0,
+      lastAt: Number(raw.lastAt) || 0,
+      quota: getChannelQuotaConfig(ck),
+    };
+    byKey.set(ck, merged);
+  });
+
+  return Array.from(byKey.values()).sort((a, b) => {
+    if (b.calls !== a.calls) return b.calls - a.calls;
+    if (a.isCustom !== b.isCustom) return a.isCustom ? -1 : 1;
+    return a.label.localeCompare(b.label);
+  });
+}
+
+export function getChannelQuotaWarningText(channelKey, labelFallback = '') {
+  const q = getChannelQuotaConfig(channelKey);
   if (!q.dailyCallLimit && !q.dailyTokenLimit) return '';
-  const stats = getTodayQuotaStats();
+  const stats = getChannelTodayStats(channelKey);
+  const name = labelFallback || stats.label || channelKey;
   if (q.dailyCallLimit > 0 && stats.calls >= q.dailyCallLimit) {
-    return `今日插件 AI 调用已达上限 (${stats.calls}/${q.dailyCallLimit} 次)`;
+    return `渠道「${name}」今日调用已达上限 (${stats.calls}/${q.dailyCallLimit} 次)`;
   }
   if (q.dailyTokenLimit > 0 && stats.tokens >= q.dailyTokenLimit) {
-    return `今日插件 AI Token 已达软上限 (${stats.tokens}/${q.dailyTokenLimit})`;
+    return `渠道「${name}」今日 Token 已达软上限 (${stats.tokens}/${q.dailyTokenLimit})`;
   }
   return '';
 }
@@ -96,6 +219,7 @@ function normalizeRecord(raw) {
     source: String(raw.source || 'preset'),
     targetName: String(raw.targetName || ''),
     scopeType: String(raw.scopeType || ''),
+    channelKey: String(raw.channelKey || ''),
     apiName: String(raw.apiName || '跟随酒馆'),
     model: String(raw.model || ''),
     durationMs: Math.max(0, Math.round(Number(raw.durationMs) || 0)),
@@ -112,16 +236,26 @@ function normalizeRecord(raw) {
   };
 }
 
-function syncHistoryMeta(list) {
+function pruneUsageDays(usageMap) {
+  const keys = Object.keys(usageMap || {}).sort();
+  if (keys.length <= MAX_USAGE_DAYS) return usageMap;
+  const keep = keys.slice(-MAX_USAGE_DAYS);
+  const next = {};
+  keep.forEach((k) => { next[k] = usageMap[k]; });
+  return next;
+}
+
+function syncHistoryMeta(list, usageMap) {
   const today = getTodayDateStr();
+  const todayByChannel = usageMap && usageMap[today] && typeof usageMap[today] === 'object'
+    ? JSON.parse(JSON.stringify(usageMap[today]))
+    : {};
   let todayCalls = 0;
   let todayTokens = 0;
-  for (let i = 0; i < list.length; i++) {
-    if (list[i].date === today) {
-      todayCalls++;
-      todayTokens += Number(list[i].totalTokens) || 0;
-    }
-  }
+  Object.values(todayByChannel).forEach((b) => {
+    todayCalls += Number(b?.calls) || 0;
+    todayTokens += Number(b?.tokens) || 0;
+  });
   const ext = (state.store.extensions = state.store.extensions || {});
   const prev = ext.aiHistoryMeta || {};
   ext.aiHistoryMeta = {
@@ -131,8 +265,36 @@ function syncHistoryMeta(list) {
     todayDate: today,
     todayCalls,
     todayTokens,
+    todayByChannel,
     updatedAt: Date.now(),
   };
+}
+
+function incrementUsageBucket({ channelKey, label, originKind = 'plugin', status = 'ok', totalTokens = 0, ts = Date.now() }) {
+  if (!channelKey) return;
+  const date = getTodayDateStr(ts);
+  if (!usageByDayCache || typeof usageByDayCache !== 'object') usageByDayCache = {};
+  if (!usageByDayCache[date] || typeof usageByDayCache[date] !== 'object') usageByDayCache[date] = {};
+  const b = usageByDayCache[date][channelKey] || {
+    label: label || channelKey,
+    calls: 0,
+    tokens: 0,
+    errors: 0,
+    pluginCalls: 0,
+    hostCalls: 0,
+    extCalls: 0,
+    lastAt: 0,
+  };
+  if (label) b.label = label;
+  b.calls = (Number(b.calls) || 0) + 1;
+  b.tokens = (Number(b.tokens) || 0) + Math.max(0, Math.round(Number(totalTokens) || 0));
+  if (status === 'error') b.errors = (Number(b.errors) || 0) + 1;
+  if (originKind === 'host') b.hostCalls = (Number(b.hostCalls) || 0) + 1;
+  else if (originKind === 'ext') b.extCalls = (Number(b.extCalls) || 0) + 1;
+  else b.pluginCalls = (Number(b.pluginCalls) || 0) + 1;
+  b.lastAt = ts;
+  usageByDayCache[date][channelKey] = b;
+  usageByDayCache = pruneUsageDays(usageByDayCache);
 }
 
 export async function ensureAiHistoryLoaded(force = false) {
@@ -156,11 +318,15 @@ export async function ensureAiHistoryLoaded(force = false) {
       }
       const arr = Array.isArray(doc?.records) ? doc.records : (Array.isArray(doc) ? doc : []);
       historyCache = arr.map(normalizeRecord).filter(Boolean).sort((a, b) => b.ts - a.ts);
+      usageByDayCache = (doc && doc.usageByDay && typeof doc.usageByDay === 'object' && !Array.isArray(doc.usageByDay))
+        ? pruneUsageDays(doc.usageByDay)
+        : {};
       historyLoaded = true;
       return historyCache;
     } catch (e) {
       logWarn('读取插件 AI 调用记录失败', e);
       historyCache = Array.isArray(historyCache) ? historyCache : [];
+      usageByDayCache = usageByDayCache && typeof usageByDayCache === 'object' ? usageByDayCache : {};
       historyLoaded = true;
       return historyCache;
     } finally {
@@ -174,16 +340,18 @@ export function getAiHistoryListSync() {
   return Array.isArray(historyCache) ? historyCache : [];
 }
 
-async function persistHistoryList(list) {
+async function persistHistoryState(list) {
   historyCache = list;
+  usageByDayCache = usageByDayCache && typeof usageByDayCache === 'object' ? pruneUsageDays(usageByDayCache) : {};
   historyLoaded = true;
-  syncHistoryMeta(list);
+  syncHistoryMeta(list, usageByDayCache);
 
   const payload = {
     app: 'TavernDeck',
     type: 'ai_usage_history',
-    version: 1,
+    version: 2,
     records: list,
+    usageByDay: usageByDayCache,
     updatedAt: Date.now(),
   };
 
@@ -215,10 +383,20 @@ async function persistHistoryList(list) {
   return task;
 }
 
+export function recordChannelUsage({ channelKey, label, originKind = 'host', status = 'ok', totalTokens = 0, ts = Date.now() }) {
+  if (!channelKey) return;
+  ensureAiHistoryLoaded(false).then((list) => {
+    incrementUsageBucket({ channelKey, label, originKind, status, totalTokens, ts });
+    return persistHistoryState(list);
+  }).catch(() => {});
+}
+
 export function recordAiCall(entry) {
   const ts = Date.now();
   const promptTokens = Number(entry?.promptTokens) || 0;
   const completionTokens = Number(entry?.completionTokens) || 0;
+  const totalTokens = Number(entry?.totalTokens) || (promptTokens + completionTokens);
+  const channelKey = String(entry?.channelKey || '').trim() || (entry?.apiId ? `${CUSTOM_API_PREFIX}${entry.apiId}` : 'host:tavern');
   const rec = normalizeRecord({
     id: `ai_${genId()}`,
     ts,
@@ -226,13 +404,14 @@ export function recordAiCall(entry) {
     source: entry?.source || 'preset',
     targetName: entry?.targetName || '',
     scopeType: entry?.scopeType || '',
+    channelKey,
     apiName: entry?.apiName || '跟随酒馆',
     model: entry?.model || '',
     durationMs: entry?.durationMs || 0,
     status: entry?.status || 'ok',
     promptTokens,
     completionTokens,
-    totalTokens: Number(entry?.totalTokens) || (promptTokens + completionTokens),
+    totalTokens,
     resultCount: Number(entry?.resultCount) || 0,
     summary: entry?.summary || '',
     errorText: entry?.errorText || '',
@@ -243,8 +422,16 @@ export function recordAiCall(entry) {
   if (!rec) return;
 
   ensureAiHistoryLoaded(false).then((list) => {
+    incrementUsageBucket({
+      channelKey,
+      label: entry?.apiName || '跟随酒馆',
+      originKind: 'plugin',
+      status: rec.status,
+      totalTokens,
+      ts,
+    });
     const next = [rec, ...list];
-    return persistHistoryList(next);
+    return persistHistoryState(next);
   }).catch(() => {});
 }
 
@@ -252,7 +439,7 @@ export async function deleteAiHistoryItem(id) {
   const list = await ensureAiHistoryLoaded(false);
   const next = list.filter((x) => x.id !== id);
   if (next.length === list.length) return false;
-  await persistHistoryList(next);
+  await persistHistoryState(next);
   return true;
 }
 
@@ -260,7 +447,7 @@ export async function clearAiHistoryErrors() {
   const list = await ensureAiHistoryLoaded(false);
   const next = list.filter((x) => x.status === 'ok');
   const removed = list.length - next.length;
-  if (removed > 0) await persistHistoryList(next);
+  if (removed > 0) await persistHistoryState(next);
   return removed;
 }
 
@@ -271,6 +458,7 @@ export async function clearAllAiHistory() {
     try { localStorage.removeItem(AI_HISTORY_LS_KEY); } catch (e) {}
   }
   historyCache = [];
+  usageByDayCache = {};
   historyLoaded = true;
   if (state.store?.extensions?.aiHistoryMeta) {
     delete state.store.extensions.aiHistoryMeta;

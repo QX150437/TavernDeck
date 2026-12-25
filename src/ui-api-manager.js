@@ -21,8 +21,10 @@ import {
   fetchModelsByEndpoint,
 } from './api-manager.js';
 import {
-  ensureAiHistoryLoaded, getAiHistoryListSync, getAiQuotaConfig, saveAiQuotaConfig,
-  getTodayQuotaStats, deleteAiHistoryItem, clearAiHistoryErrors, clearAllAiHistory,
+  ensureAiHistoryLoaded, getAiHistoryListSync,
+  getChannelQuotaConfig, saveChannelQuotaConfig,
+  getChannelTodayStats, getAllTodayChannelStats,
+  deleteAiHistoryItem, clearAiHistoryErrors, clearAllAiHistory,
 } from './ai-usage-store.js';
 import { getPresetDetail } from './preset-manager.js';
 import { cloneWorldbookEntry } from './utils.js';
@@ -44,9 +46,14 @@ function formatRecTime(ts) {
   return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function formatCompactTokens(n) {
+  const num = Number(n) || 0;
+  if (num >= 10000) return `${(num / 1000).toFixed(1)}k`;
+  return String(num);
+}
+
 function renderApiRecordsTabHtml(m) {
-  const quota = getAiQuotaConfig();
-  const stats = getTodayQuotaStats();
+  const channelStats = getAllTodayChannelStats();
   const all = getAiHistoryListSync();
   const srcFilter = m.recSource || 'all';
   const statusFilter = m.recStatus || 'all';
@@ -96,23 +103,39 @@ function renderApiRecordsTabHtml(m) {
           </div>`;
       }).join('');
 
+  const channelSummaryHtml = channelStats.length === 0
+    ? "<div style='font-size:11.5px;color:var(--td-text-muted);'>今日暂无渠道调用记录</div>"
+    : channelStats.map((ch) => {
+        const qCfg = ch.quota || { dailyCallLimit: 0, dailyTokenLimit: 0 };
+        const overCall = qCfg.dailyCallLimit > 0 && ch.calls >= qCfg.dailyCallLimit;
+        const overTok = qCfg.dailyTokenLimit > 0 && ch.tokens >= qCfg.dailyTokenLimit;
+        const isOver = overCall || overTok;
+        const parts = [];
+        if (ch.pluginCalls > 0) parts.push(`插件 ${ch.pluginCalls}`);
+        if (ch.hostCalls > 0) parts.push(`酒馆 ${ch.hostCalls}`);
+        if (ch.extCalls > 0) parts.push(`外部 ${ch.extCalls}`);
+        return `
+          <div style='display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:8px;background:var(--td-bg-solid);border:1px solid ${isOver ? 'rgba(239,68,68,0.5)' : 'var(--td-border)'};'>
+            <div style='min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;'>
+              <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+                <span style='font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(ch.label)}</span>
+                ${isOver ? "<span class='td-mode-tag del'>已超额</span>" : ''}
+              </div>
+              <div style='font-size:11px;color:var(--td-text-muted);'>
+                ${ch.calls}${qCfg.dailyCallLimit > 0 ? `/${qCfg.dailyCallLimit}` : ''} 次 · ~${formatCompactTokens(ch.tokens)}${qCfg.dailyTokenLimit > 0 ? `/${formatCompactTokens(qCfg.dailyTokenLimit)}` : ''} tok${parts.length ? ` (${parts.join(' · ')})` : ''}
+              </div>
+            </div>
+            <button type='button' class='td-btn xs' data-action='api-channel-quota-edit' data-key='${escapeHtml(ch.channelKey)}' data-label='${escapeHtml(ch.label)}'>设额度</button>
+          </div>`;
+      }).join('');
+
   return `
     <div class='td-storage-card' style='padding:8px 10px;gap:6px;flex-shrink:0;'>
       <div class='td-storage-card-head' style='font-size:12.5px;flex-wrap:wrap;gap:6px;'>
-        <span>今日插件用量：<strong>${stats.calls}</strong>${quota.dailyCallLimit > 0 ? ` / ${quota.dailyCallLimit}` : ''} 次 · ~<strong>${stats.tokens}</strong>${quota.dailyTokenLimit > 0 ? ` / ${quota.dailyTokenLimit}` : ''} tok</span>
-        <span class='td-src-badge'>共保留 ${all.length} 条</span>
+        <span>今日各渠道用量（含插件 / 酒馆 / 外部）</span>
+        <span class='td-src-badge'>共保留 ${all.length} 条插件记录</span>
       </div>
-      <div class='td-size-inputs'>
-        <div class='td-size-input-col'>
-          <span class='td-label' style='font-size:11px;'>每日次数上限 (0不限)</span>
-          <input class='td-input' id='td-api-quota-calls' type='number' min='0' value='${quota.dailyCallLimit}' style='height:32px;font-size:12.5px;' />
-        </div>
-        <div class='td-size-input-col'>
-          <span class='td-label' style='font-size:11px;'>每日 Token 软上限 (0不限)</span>
-          <input class='td-input' id='td-api-quota-tokens' type='number' min='0' value='${quota.dailyTokenLimit}' style='height:32px;font-size:12.5px;' />
-        </div>
-        <button type='button' class='td-btn sm primary' data-action='api-quota-save' style='height:32px;align-self:flex-end;'>保存额度</button>
-      </div>
+      <div class='td-scroll' style='display:flex;flex-direction:column;gap:5px;max-height:142px;overflow-y:auto;'>${channelSummaryHtml}</div>
     </div>
     <div class='td-compact-bar'>
       <input class='td-input' id='td-api-rec-search' type='text' placeholder='搜索目标/模型/错误...' value='${escapeHtml(m.recQuery || '')}' style='flex:1;min-width:110px;height:30px;font-size:12px;' />
@@ -152,11 +175,16 @@ function renderApiManagerModal(modalLayerEl) {
         const val = `${CUSTOM_API_PREFIX}${api.id}`;
         const isActive = curTarget === val;
         const isSession = api.keyStorage === 'session';
+        const chStats = getChannelTodayStats(val);
+        const chQuota = getChannelQuotaConfig(val);
+        const isOver = (chQuota.dailyCallLimit > 0 && chStats.calls >= chQuota.dailyCallLimit)
+          || (chQuota.dailyTokenLimit > 0 && chStats.tokens >= chQuota.dailyTokenLimit);
         return `
           <div class='td-mgr-row ${isActive ? 'is-active' : ''}'>
             <div class='td-mgr-row-head is-wrap-head'>
               <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;'>
                 ${isActive ? "<span class='td-mode-tag ok'>当前默认</span>" : ''}
+                ${isOver ? "<span class='td-mode-tag del'>已超额</span>" : ''}
                 <span class='td-mode-tag ${isSession ? 'single' : 'multi'}'>${isSession ? '临时会话' : '独立文件'}</span>
                 <span class='td-mgr-row-title is-wrap'>${escapeHtml(api.name)}</span>
               </div>
@@ -165,6 +193,7 @@ function renderApiManagerModal(modalLayerEl) {
             <div class='td-mgr-row-sub' style='flex-wrap:wrap;gap:6px;'>
               <span style='word-break:break-all;'>${escapeHtml(api.baseUrl)}</span>
               ${api.model ? `<span>· 模型: ${escapeHtml(api.model)}</span>` : '<span>· 未设默认模型</span>'}
+              <span>· 今日 ${chStats.calls}${chQuota.dailyCallLimit > 0 ? `/${chQuota.dailyCallLimit}` : ''} 次 / ~${formatCompactTokens(chStats.tokens)}${chQuota.dailyTokenLimit > 0 ? `/${formatCompactTokens(chQuota.dailyTokenLimit)}` : ''} tok</span>
             </div>
             <div class='td-mgr-row-actions'>
               <button type='button' class='td-btn sm ${isActive ? 'warn' : 'primary'}' data-action='api-set-default' data-id='${escapeHtml(api.id)}'>${isActive ? '切回酒馆' : '设为默认'}</button>
@@ -263,6 +292,16 @@ function renderApiEditPopup(sp, selectLayerEl) {
             <option value='backend' ${sp.keyStorage !== 'session' ? 'selected' : ''}>持久保存（独立后端文件，与主配置分离）</option>
             <option value='session' ${sp.keyStorage === 'session' ? 'selected' : ''}>仅本次会话记住（关闭标签页/浏览器自动销毁）</option>
           </select>
+        </div>
+        <div class='td-form-grid'>
+          <div class='td-field'>
+            <label class='td-label'>每日次数上限 (0不限)</label>
+            <input class='td-input' id='td-api-limit-calls' type='number' min='0' value='${Number(sp.dailyCallLimit) || 0}' />
+          </div>
+          <div class='td-field'>
+            <label class='td-label'>每日 Token 软上限 (0不限)</label>
+            <input class='td-input' id='td-api-limit-tokens' type='number' min='0' value='${Number(sp.dailyTokenLimit) || 0}' />
+          </div>
         </div>
       </div>
       <div class='td-modal-foot'>
@@ -376,6 +415,8 @@ function syncFormFromDom(sp, selectLayerEl) {
   }
   if (q('#td-api-model')) sp.model = q('#td-api-model').value;
   if (q('#td-api-storage')) sp.keyStorage = q('#td-api-storage').value === 'session' ? 'session' : 'backend';
+  if (q('#td-api-limit-calls')) sp.dailyCallLimit = Math.max(0, Math.round(Number(q('#td-api-limit-calls').value) || 0));
+  if (q('#td-api-limit-tokens')) sp.dailyTokenLimit = Math.max(0, Math.round(Number(q('#td-api-limit-tokens').value) || 0));
 }
 
 export const apiManagerUiModule = {
@@ -388,6 +429,36 @@ export const apiManagerUiModule = {
   },
 
   renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'apiChannelQuota') {
+      const qCfg = getChannelQuotaConfig(sp.channelKey);
+      const st = getChannelTodayStats(sp.channelKey);
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-sm'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>渠道额度 · ${escapeHtml(sp.label || sp.channelKey)}</div>
+            <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+          </div>
+          <div class='td-modal-body' style='gap:9px;'>
+            <div class='td-setting-desc'>今日已统计：<strong>${st.calls}</strong> 次 · ~<strong>${st.tokens}</strong> tok（含插件 ${st.pluginCalls} / 酒馆 ${st.hostCalls} / 外部 ${st.extCalls}）</div>
+            <div class='td-form-grid'>
+              <div class='td-field'>
+                <label class='td-label'>每日次数上限 (0不限)</label>
+                <input class='td-input' id='td-chq-calls' type='number' min='0' value='${qCfg.dailyCallLimit}' />
+              </div>
+              <div class='td-field'>
+                <label class='td-label'>每日 Token 软上限 (0不限)</label>
+                <input class='td-input' id='td-chq-tokens' type='number' min='0' value='${qCfg.dailyTokenLimit}' />
+              </div>
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+            <button type='button' class='td-btn primary' data-action='api-channel-quota-save'>${ICONS.save} 保存额度</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
     if (sp.type === 'apiRecDetail' && sp.record) {
       const r = sp.record;
       selectLayerEl.innerHTML = `
@@ -456,13 +527,23 @@ export const apiManagerUiModule = {
       uiCtx.renderModal();
       return true;
     }
-    if (action === 'api-quota-save' && state.modal?.type === 'apiManager') {
-      const mEl = uiCtx.getModalLayer();
-      const calls = Number(mEl?.querySelector('#td-api-quota-calls')?.value) || 0;
-      const tokens = Number(mEl?.querySelector('#td-api-quota-tokens')?.value) || 0;
-      saveAiQuotaConfig({ dailyCallLimit: calls, dailyTokenLimit: tokens });
-      uiCtx.renderModal();
-      notify('success', '已保存每日插件 AI 额度设置');
+    if (action === 'api-channel-quota-edit') {
+      const channelKey = actionEl.getAttribute('data-key') || '';
+      const label = actionEl.getAttribute('data-label') || channelKey;
+      if (!channelKey) return true;
+      state.selectPopup = { type: 'apiChannelQuota', channelKey, label };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'api-channel-quota-save' && state.selectPopup?.type === 'apiChannelQuota') {
+      const sp = state.selectPopup;
+      const calls = Number(selectLayerEl?.querySelector('#td-chq-calls')?.value) || 0;
+      const tokens = Number(selectLayerEl?.querySelector('#td-chq-tokens')?.value) || 0;
+      saveChannelQuotaConfig(sp.channelKey, { dailyCallLimit: calls, dailyTokenLimit: tokens });
+      state.selectPopup = null;
+      uiCtx.renderSelectPopup();
+      if (state.modal?.type === 'apiManager') uiCtx.renderModal();
+      notify('success', `已保存渠道「${sp.label}」的独立额度`);
       return true;
     }
     if (action === 'api-rec-filter' && state.modal?.type === 'apiManager') {
@@ -713,6 +794,8 @@ export const apiManagerUiModule = {
           keyTouched: false,
           showKey: false,
           keyStorage: isApiSecretsLocked() ? 'session' : 'backend',
+          dailyCallLimit: 0,
+          dailyTokenLimit: 0,
           fetchedModels: [],
         };
         uiCtx.renderSelectPopup();
@@ -722,6 +805,7 @@ export const apiManagerUiModule = {
         const id = actionEl.getAttribute('data-id') || '';
         const api = getCustomApiById(id);
         if (!api) return true;
+        const qCfg = getChannelQuotaConfig(`${CUSTOM_API_PREFIX}${api.id}`);
         state.selectPopup = {
           type: 'apiEditForm',
           id: api.id,
@@ -733,6 +817,8 @@ export const apiManagerUiModule = {
           keyTouched: false,
           showKey: false,
           keyStorage: api.keyStorage,
+          dailyCallLimit: qCfg.dailyCallLimit,
+          dailyTokenLimit: qCfg.dailyTokenLimit,
           fetchedModels: [],
         };
         uiCtx.renderSelectPopup();
@@ -808,6 +894,10 @@ export const apiManagerUiModule = {
             apiKey: sp.apiKey,
             keyStorage: sp.keyStorage,
             keepOldKey,
+          });
+          saveChannelQuotaConfig(`${CUSTOM_API_PREFIX}${saved.id}`, {
+            dailyCallLimit: sp.dailyCallLimit,
+            dailyTokenLimit: sp.dailyTokenLimit,
           });
           state.selectPopup = null;
           uiCtx.renderSelectPopup();

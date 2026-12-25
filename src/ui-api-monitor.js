@@ -6,6 +6,9 @@ import { redactSecrets } from './api-manager.js';
 import { ICONS, uiCtx, getOrbSize } from './ui-common.js';
 import { getViewportRect, getOrbPosition, wakeOrb, scheduleOrbIdle } from './ui-drag.js';
 import { notifyCompanionEvent } from './ui-companion.js';
+import {
+  resolveChannelInfo, getChannelQuotaWarningText, recordChannelUsage,
+} from './ai-usage-store.js';
 
 const DEFAULT_SLOW_SEC = 45;
 const DEFAULT_STALL_SEC = 30;
@@ -56,6 +59,21 @@ function detectRequestStreamFlag(init) {
   const m = body.match(/"stream"\s*:\s*(true|false)/i);
   if (!m) return null;
   return m[1].toLowerCase() === 'true';
+}
+
+function extractBodyMetaLite(init) {
+  const body = init?.body;
+  if (typeof body !== 'string' || !body) return { source: '', reverse_proxy: '', custom_url: '', estPromptTokens: 0 };
+  const pickStr = (key) => {
+    const m = body.match(new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{1,220})"`));
+    return m ? m[1] : '';
+  };
+  return {
+    source: pickStr('chat_completion_source'),
+    reverse_proxy: pickStr('reverse_proxy'),
+    custom_url: pickStr('custom_url'),
+    estPromptTokens: Math.max(1, Math.round(body.length * 0.3)),
+  };
 }
 
 function detectApiRequestMeta(rawUrl, init) {
@@ -584,6 +602,18 @@ function finishRequest(rec, wasAbort = false) {
   if (!rec.outcome) {
     rec.outcome = rec.errorAlerted ? 'error' : ((rec.slowWarned || rec.stallWarned || rec.contentWarned) ? 'warn' : 'ok');
   }
+  if (!rec.isPluginManaged && !rec.usageRecorded && rec.channelKey) {
+    rec.usageRecorded = true;
+    const compTok = Math.round(((rec.textLen || 0) + (rec.reasoningLen || 0)) * 0.75);
+    recordChannelUsage({
+      channelKey: rec.channelKey,
+      label: rec.channelLabel,
+      originKind: rec.isMainChat ? 'host' : 'ext',
+      status: wasAbort ? 'abort' : (rec.errorAlerted ? 'error' : 'ok'),
+      totalTokens: (rec.estPromptTokens || 0) + compTok,
+      ts: rec.startedAt,
+    });
+  }
   upsertHistoryRecord(rec);
 
   if (currentBubble && currentBubble.reqId === rec.id) {
@@ -920,15 +950,27 @@ export function initApiMonitor() {
 
   window.fetch = function tdMonitoredFetch(input, init) {
     const rawUrl = typeof input === 'string' ? input : (input?.url || '');
-    const meta = isMonitorEnabled() ? detectApiRequestMeta(rawUrl, init) : null;
+    const meta = detectApiRequestMeta(rawUrl, init);
     if (!meta) {
       return origFetch(input, init);
+    }
+    const isPluginManaged = !!(init && init._tdPluginManaged);
+    const bodyMeta = extractBodyMetaLite(init);
+    const chInfo = resolveChannelInfo({ url: rawUrl, bodyMeta, isMainChat: meta.isMainChat });
+    if (!isPluginManaged) {
+      const qWarn = getChannelQuotaWarningText(chInfo.channelKey, chInfo.label);
+      if (qWarn) notify('warning', qWarn);
     }
 
     const rec = {
       id: `apimon_${++reqSeq}_${Date.now().toString(36)}`,
       label: meta.label,
       isMainChat: meta.isMainChat,
+      isPluginManaged,
+      channelKey: chInfo.channelKey,
+      channelLabel: chInfo.label,
+      estPromptTokens: bodyMeta.estPromptTokens || 0,
+      usageRecorded: false,
       expectStream: meta.expectStream,
       urlDisplay: meta.urlDisplay,
       status: 0,
@@ -954,9 +996,11 @@ export function initApiMonitor() {
       aborted: false,
       finished: false,
     };
-    activeRequests.set(rec.id, rec);
-    startWatchdog();
-    syncOrbStatusRing();
+    if (isMonitorEnabled()) {
+      activeRequests.set(rec.id, rec);
+      startWatchdog();
+      syncOrbStatusRing();
+    }
 
     const sig = init?.signal || (input && typeof input === 'object' ? input.signal : null);
     if (sig && typeof sig.addEventListener === 'function') {

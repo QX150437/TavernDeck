@@ -351,10 +351,7 @@ export function createDefaultStore() {
       enableApiMonitorRing: true,
       apiMonitorSlowSec: 45,
       apiMonitorStallSec: 30,
-      aiQuota: {
-        dailyCallLimit: 0,
-        dailyTokenLimit: 0,
-      },
+      apiChannelQuotas: {},
       companionConfig: {
         enabled: true,
         mode: 'local',
@@ -520,11 +517,18 @@ export function loadStore() {
       autoCompressThreshold: (!Number.isNaN(compThr) && compThr >= 8 && compThr <= 60) ? Math.round(compThr) : 16,
       customLines: Array.isArray(rawComp.customLines) ? rawComp.customLines.filter((x) => typeof x === 'string' && x.trim()) : [],
     };
-    const rawQuota = (raw.settings && raw.settings.aiQuota) || {};
-    settings.aiQuota = {
-      dailyCallLimit: Math.max(0, Math.round(Number(rawQuota.dailyCallLimit) || 0)),
-      dailyTokenLimit: Math.max(0, Math.round(Number(rawQuota.dailyTokenLimit) || 0)),
-    };
+    const rawQuotas = (raw.settings && raw.settings.apiChannelQuotas && typeof raw.settings.apiChannelQuotas === 'object' && !Array.isArray(raw.settings.apiChannelQuotas))
+      ? raw.settings.apiChannelQuotas
+      : {};
+    const nextQuotas = {};
+    Object.keys(rawQuotas).forEach((ck) => {
+      const q = rawQuotas[ck];
+      if (!ck || !q || typeof q !== 'object') return;
+      const cLim = Math.max(0, Math.round(Number(q.dailyCallLimit) || 0));
+      const tLim = Math.max(0, Math.round(Number(q.dailyTokenLimit) || 0));
+      if (cLim > 0 || tLim > 0) nextQuotas[ck] = { dailyCallLimit: cLim, dailyTokenLimit: tLim };
+    });
+    settings.apiChannelQuotas = nextQuotas;
     settings.captureHostLogs = raw.settings?.captureHostLogs !== false;
     settings.confirmOptions = Object.assign(
       {},
