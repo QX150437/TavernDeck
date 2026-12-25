@@ -1233,9 +1233,15 @@ export function getStorageDiagnostics() {
   const favMeta = extObj.favoritesMeta && typeof extObj.favoritesMeta === 'object' ? extObj.favoritesMeta : null;
   const noteMeta = extObj.notesMeta && typeof extObj.notesMeta === 'object' ? extObj.notesMeta : null;
   const apiSecretsMeta = extObj.apiSecretsMeta && typeof extObj.apiSecretsMeta === 'object' ? extObj.apiSecretsMeta : null;
+  const companionMeta = extObj.companionMeta && typeof extObj.companionMeta === 'object' ? extObj.companionMeta : null;
+  const aiHistoryMeta = extObj.aiHistoryMeta && typeof extObj.aiHistoryMeta === 'object' ? extObj.aiHistoryMeta : null;
+  const companionMetaBytes = companionMeta ? getUtf8ByteLength(JSON.stringify(companionMeta)) : 0;
+  const aiHistoryMetaBytes = aiHistoryMeta ? getUtf8ByteLength(JSON.stringify(aiHistoryMeta)) : 0;
   const favoritesBytes = Number(favMeta?.bytes) || 0;
   const notesBytes = Number(noteMeta?.bytes) || 0;
   const apiSecretsBytes = Number(apiSecretsMeta?.bytes) || 0;
+  const companionBytes = Number(companionMeta?.bytes) || 0;
+  const aiHistoryBytes = Number(aiHistoryMeta?.bytes) || 0;
 
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
@@ -1378,6 +1384,8 @@ export function getStorageDiagnostics() {
       ignoredVarItems,
       backendLogMetaBytes: backendLogMetaBytes + backendHostLogMetaBytes,
       backendLogMetaCount: Object.keys(backendLogMetaMap).length + Object.keys(backendHostLogMetaMap).length,
+      companionMetaBytes,
+      aiHistoryMetaBytes,
       otherExtBytes,
       otherExtKeys,
     },
@@ -1406,7 +1414,22 @@ export function getStorageDiagnostics() {
         bytes: apiSecretsBytes,
         updatedAt: Number(apiSecretsMeta.updatedAt) || 0,
       } : null,
-      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes,
+      companionMeta: companionMeta ? {
+        fileName: normalizeBackendFileName(companionMeta.fileName) || 'taverndeck_companion_memory.json',
+        msgCount: Number(companionMeta.msgCount) || 0,
+        hasSummary: !!companionMeta.hasSummary,
+        bytes: companionBytes,
+        updatedAt: Number(companionMeta.updatedAt) || 0,
+      } : null,
+      aiHistoryMeta: aiHistoryMeta ? {
+        fileName: normalizeBackendFileName(aiHistoryMeta.fileName) || 'taverndeck_ai_history.json',
+        count: Number(aiHistoryMeta.count) || 0,
+        todayCalls: Number(aiHistoryMeta.todayCalls) || 0,
+        todayTokens: Number(aiHistoryMeta.todayTokens) || 0,
+        bytes: aiHistoryBytes,
+        updatedAt: Number(aiHistoryMeta.updatedAt) || 0,
+      } : null,
+      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes + companionBytes + aiHistoryBytes,
       items: backendItems,
       logItems: Object.values(backendLogMetaMap)
         .filter((it) => it && it.date)
@@ -1462,7 +1485,7 @@ export function getStorageDiagnostics() {
       orphanCount: orphanPayloadIds.length,
       missingPayloadCount: missingPayloadSnaps.length,
     },
-    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes + tdLocalStorageBytes,
+    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes + companionBytes + aiHistoryBytes + tdLocalStorageBytes,
   };
 }
 
