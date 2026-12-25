@@ -443,6 +443,16 @@ export async function deleteAiHistoryItem(id) {
   return true;
 }
 
+export async function deleteAiHistoryItemsBatch(ids) {
+  const idSet = new Set(Array.isArray(ids) ? ids : []);
+  if (idSet.size === 0) return 0;
+  const list = await ensureAiHistoryLoaded(false);
+  const next = list.filter((x) => !idSet.has(x.id));
+  const removed = list.length - next.length;
+  if (removed > 0) await persistHistoryState(next);
+  return removed;
+}
+
 export async function clearAiHistoryErrors() {
   const list = await ensureAiHistoryLoaded(false);
   const next = list.filter((x) => x.status === 'ok');

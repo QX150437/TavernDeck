@@ -187,8 +187,7 @@ export function notifyCompanionEvent(eventType, detail = {}) {
       const msg = cfg.personaId === 'tsundere'
         ? `喂，渠道连续抽风 ${consecutiveApiErrors} 次了，要不要去 API 管理换个备用的？`
         : `刚刚连续遇到 ${consecutiveApiErrors} 次渠道异常了，要不要先切个备用 API 试试？`;
-      recordCompanionProactiveMessage(msg);
-      if (!uiCtx.isApiMonitorBubbleOpen?.()) showCompanionBubble(msg, 8500, false);
+      if (!uiCtx.isApiMonitorBubbleOpen?.()) showCompanionBubble(msg, 8500, false, 'local');
     }
   }
 }
@@ -413,7 +412,7 @@ export function positionCompanionBubble() {
   bubbleEl.style.top = `${Math.round(vp.y + top)}px`;
 }
 
-export function showCompanionBubble(text, autoHideMs = 7000, force = false) {
+export function showCompanionBubble(text, autoHideMs = 7000, force = false, source = 'local') {
   const cfg = getCompanionConfig();
   if (!cfg.enabled && !force) return;
   if (!force && isInCompanionDnd(cfg)) return;
@@ -426,11 +425,13 @@ export function showCompanionBubble(text, autoHideMs = 7000, force = false) {
 
   bubbleText = String(text || '').trim();
   if (!bubbleText) return;
+  const isAiSrc = source === 'ai';
   bubbleVisible = true;
   el.innerHTML = `
     <div class='td-orb-bubble-head'>
       <span class='td-orb-bubble-dot'></span>
       <span class='td-orb-bubble-title'>${escapeHtml(cfg.nickname)}</span>
+      <span class='td-mode-tag ${isAiSrc ? 'ok' : 'multi'}' style='font-size:10px;padding:1px 5px;flex-shrink:0;'>${isAiSrc ? 'AI' : '本地'}</span>
       <button type='button' class='td-orb-bubble-close' data-action='comp-bubble-close' title='关闭'>${ICONS.close}</button>
     </div>
     <div class='td-orb-bubble-msg'>${escapeHtml(bubbleText)}</div>
@@ -457,7 +458,7 @@ export function triggerCompanionOrbInteraction() {
     openCompanionChat();
     return;
   }
-  showCompanionBubble(pickLocalLine('tap'), 8000, true);
+  showCompanionBubble(pickLocalLine('tap'), 8000, true, 'local');
 }
 
 function executeCompanionAction(act) {
@@ -955,8 +956,7 @@ async function runProactiveCheckIn(force = false) {
   if (cfg.mode !== 'ai') {
     const line = pickLocalLine('proactive');
     lastAutoBubbleAt = Date.now();
-    await recordCompanionProactiveMessage(line);
-    showCompanionBubble(line, 8500, force);
+    showCompanionBubble(line, 8500, force, 'local');
     return;
   }
 
@@ -973,17 +973,18 @@ async function runProactiveCheckIn(force = false) {
       `现在是 ${nowStr}。请像真正的桌角伙伴一样，随口主动向用户说一句简短自然的话（不超过 30 字），可以延续刚才的话题、结合时段关心，或轻声分享一个小念头。不要像闹钟报时，只输出那句话。`,
     ].filter(Boolean).join('\n');
     const raw = await runCompanionAiCall(sys, [{ role: 'user', content: '（用户正在安静使用酒馆，请你自然地主动搭一句话）' }], null, '');
-    const line = String(raw || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').replace(/^["'「『]+|["'」』]+$/g, '').trim().slice(0, 90)
-      || pickLocalLine('proactive');
+    const aiLine = String(raw || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').replace(/^["'「『]+|["'」』]+$/g, '').trim().slice(0, 90);
     if (!force && (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.())) return;
     lastAutoBubbleAt = Date.now();
-    await recordCompanionProactiveMessage(line);
-    showCompanionBubble(line, 9500, force);
+    if (aiLine) {
+      await recordCompanionProactiveMessage(aiLine);
+      showCompanionBubble(aiLine, 9500, force, 'ai');
+    } else {
+      showCompanionBubble(pickLocalLine('proactive'), 8500, force, 'local');
+    }
   } catch (e) {
-    const line = pickLocalLine('proactive');
     lastAutoBubbleAt = Date.now();
-    await recordCompanionProactiveMessage(line);
-    showCompanionBubble(line, 8500, force);
+    showCompanionBubble(pickLocalLine('proactive'), 8500, force, 'local');
   } finally {
     proactiveInFlight = false;
   }
@@ -1005,8 +1006,7 @@ export function initCompanion() {
       if (!state.panelOpen && !state.liteOpen && !uiCtx.isApiMonitorBubbleOpen?.()) {
         const line = pickLocalLine(getTimeBucket());
         lastAutoBubbleAt = Date.now();
-        recordCompanionProactiveMessage(line);
-        showCompanionBubble(line, 7500, false);
+        showCompanionBubble(line, 7500, false, 'local');
       }
     }, 3500);
   }
@@ -1020,8 +1020,7 @@ export function initCompanion() {
       if (!state.panelOpen && !state.liteOpen && !uiCtx.isApiMonitorBubbleOpen?.()) {
         const line = pickLocalLine('care');
         lastAutoBubbleAt = Date.now();
-        recordCompanionProactiveMessage(line);
-        showCompanionBubble(line, 8500, false);
+        showCompanionBubble(line, 8500, false, 'local');
       }
     }, intervalMs);
   }
