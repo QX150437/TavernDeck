@@ -8,10 +8,13 @@ import { getViewportRect, getOrbPosition, wakeOrb, scheduleOrbIdle } from './ui-
 
 const DEFAULT_SLOW_SEC = 45;
 const DEFAULT_STALL_SEC = 30;
+const SNOOZE_MS = 60 * 1000;
 const MAX_RAW_PREVIEW = 4000;
+const MAX_HISTORY = 20;
 const WATCHDOG_INTERVAL_MS = 2000;
 
 const activeRequests = new Map();
+const requestHistory = [];
 let origFetch = null;
 let fetchInstalled = false;
 let watchdogTimer = null;
@@ -46,6 +49,14 @@ function sanitizeUrlForDisplay(rawUrl) {
   }
 }
 
+function detectRequestStreamFlag(init) {
+  const body = init?.body;
+  if (typeof body !== 'string' || !body) return null;
+  const m = body.match(/"stream"\s*:\s*(true|false)/i);
+  if (!m) return null;
+  return m[1].toLowerCase() === 'true';
+}
+
 function detectApiRequestMeta(rawUrl, init) {
   const url = String(rawUrl || '');
   const method = String(init?.method || 'GET').toUpperCase();
@@ -67,6 +78,7 @@ function detectApiRequestMeta(rawUrl, init) {
   return {
     label: isMainChat ? '主对话请求' : 'AI 接口请求',
     isMainChat,
+    expectStream: detectRequestStreamFlag(init),
     urlDisplay: sanitizeUrlForDisplay(url),
   };
 }
@@ -111,6 +123,102 @@ function appendRawPreview(rec, chunkText) {
   rec.rawPreview += String(chunkText).slice(0, remain);
 }
 
+function extractPayloadSignals(parsed) {
+  const out = { error: '', textLen: 0, reasoningLen: 0, hasToolCall: false, finishReason: '' };
+  if (!parsed || typeof parsed !== 'object') return out;
+
+  const errMsg = parsed?.error?.message
+    || (typeof parsed?.error === 'string' ? parsed.error : '')
+    || (parsed?.type === 'error' ? (parsed?.error?.message || parsed?.message || '流式接口返回错误事件') : '');
+  if (errMsg) out.error = redactSecrets(String(errMsg)).slice(0, 260);
+
+  const choice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
+  if (choice) {
+    const c = choice.delta?.content ?? choice.message?.content;
+    if (typeof c === 'string') out.textLen += c.length;
+    else if (Array.isArray(c)) {
+      c.forEach((p) => { out.textLen += typeof p === 'string' ? p.length : (typeof p?.text === 'string' ? p.text.length : 0); });
+    } else if (typeof choice.text === 'string') {
+      out.textLen += choice.text.length;
+    }
+    const r = choice.delta?.reasoning_content ?? choice.delta?.reasoning ?? choice.message?.reasoning_content ?? choice.message?.reasoning;
+    if (typeof r === 'string') out.reasoningLen += r.length;
+    if ((Array.isArray(choice.delta?.tool_calls) && choice.delta.tool_calls.length > 0)
+      || (Array.isArray(choice.message?.tool_calls) && choice.message.tool_calls.length > 0)
+      || choice.delta?.function_call || choice.message?.function_call) {
+      out.hasToolCall = true;
+    }
+    if (choice.finish_reason) out.finishReason = String(choice.finish_reason);
+  }
+
+  if (parsed.delta && typeof parsed.delta === 'object') {
+    if (typeof parsed.delta.text === 'string') out.textLen += parsed.delta.text.length;
+    if (typeof parsed.delta.thinking === 'string') out.reasoningLen += parsed.delta.thinking.length;
+    if (parsed.delta.stop_reason) out.finishReason = String(parsed.delta.stop_reason);
+  }
+  if (typeof parsed.stop_reason === 'string' && parsed.stop_reason) {
+    out.finishReason = parsed.stop_reason;
+  }
+
+  const cand = Array.isArray(parsed.candidates) ? parsed.candidates[0] : null;
+  if (cand) {
+    const parts = Array.isArray(cand.content?.parts) ? cand.content.parts : [];
+    parts.forEach((p) => {
+      if (typeof p?.text === 'string') {
+        if (p.thought) out.reasoningLen += p.text.length;
+        else out.textLen += p.text.length;
+      }
+      if (p?.functionCall) out.hasToolCall = true;
+    });
+    if (cand.finishReason) out.finishReason = String(cand.finishReason);
+  }
+  if (parsed.promptFeedback?.blockReason && !out.finishReason) {
+    out.finishReason = String(parsed.promptFeedback.blockReason);
+  }
+  return out;
+}
+
+function classifyFinishReason(reason) {
+  const r = String(reason || '').trim().toLowerCase();
+  if (!r || r === 'stop' || r === 'end_turn' || r === 'tool_calls' || r === 'function_call') return '';
+  if (/content_filter|safety|prohibited|recitation|blocklist|spii|refusal|other_block/.test(r)) return 'filter';
+  if (r === 'length' || r === 'max_tokens') return 'length';
+  return '';
+}
+
+function formatNowTime(ts = Date.now()) {
+  const d = new Date(ts);
+  const pad = (n) => (n < 10 ? `0${n}` : String(n));
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function syncOrbStatusRing() {
+  const orbEl = uiCtx.getOrbEl?.();
+  if (!orbEl) return;
+  orbEl.classList.remove('is-api-waiting', 'is-api-streaming', 'is-api-warn', 'is-api-error');
+  if (!isMonitorEnabled()) return;
+
+  if (currentBubble?.level === 'error' && bubbleEl?.classList.contains('is-open')) {
+    orbEl.classList.add('is-api-error');
+    return;
+  }
+  if (activeRequests.size === 0) return;
+
+  let hasErr = false;
+  let hasWarn = false;
+  let hasStream = false;
+  activeRequests.forEach((rec) => {
+    if (rec.errorAlerted) hasErr = true;
+    else if (rec.slowWarned || rec.stallWarned) hasWarn = true;
+    else if (rec.firstByteAt) hasStream = true;
+  });
+
+  if (hasErr) orbEl.classList.add('is-api-error');
+  else if (hasWarn) orbEl.classList.add('is-api-warn');
+  else if (hasStream) orbEl.classList.add('is-api-streaming');
+  else orbEl.classList.add('is-api-waiting');
+}
+
 function clearBubbleAutoHide() {
   if (bubbleAutoHideTimer) {
     clearTimeout(bubbleAutoHideTimer);
@@ -137,6 +245,7 @@ export function hideOrbBubble() {
     bubbleEl.classList.remove('is-open', 'is-error', 'is-warn', 'is-info', 'is-ok');
     bubbleEl.innerHTML = '';
   }
+  syncOrbStatusRing();
   scheduleOrbIdle();
 }
 
@@ -204,7 +313,9 @@ function renderOrbBubble() {
   el.classList.add(`is-${b.level || 'info'}`);
 
   const canStop = !!b.canStop;
-  const hasDetail = !!b.record;
+  const canSnooze = !!b.canSnooze;
+  const canRetry = !!b.canRetry;
+  const hasDetail = !!b.record || requestHistory.length > 0;
 
   el.innerHTML = `
     <div class='td-orb-bubble-head'>
@@ -214,14 +325,17 @@ function renderOrbBubble() {
     </div>
     <div class='td-orb-bubble-msg' data-role='apimon-msg'>${escapeHtml(b.message || '')}</div>
     ${b.sub ? `<div class='td-orb-bubble-sub' data-role='apimon-sub' title='${escapeHtml(b.sub)}'>${escapeHtml(b.sub)}</div>` : ''}
-    ${(canStop || hasDetail) ? `
+    ${(canStop || canSnooze || canRetry || hasDetail) ? `
       <div class='td-orb-bubble-actions'>
+        ${canSnooze ? `<button type='button' class='td-btn xs' data-action='apimon-snooze'>再等60s</button>` : ''}
         ${canStop ? `<button type='button' class='td-btn xs ${b.level === 'error' ? 'danger' : 'warn'}' data-action='apimon-stop'>停止生成</button>` : ''}
+        ${canRetry ? `<button type='button' class='td-btn xs primary' data-action='apimon-retry'>重试</button>` : ''}
         ${hasDetail ? `<button type='button' class='td-btn xs' data-action='apimon-detail'>详情</button>` : ''}
       </div>` : ''}`;
 
   el.classList.add('is-open');
   wakeOrb();
+  syncOrbStatusRing();
   positionOrbBubble();
   requestAnimationFrame(positionOrbBubble);
 }
@@ -236,6 +350,8 @@ function showOrbBubble(payload, autoHideMs = 0) {
     message: payload.message || '',
     sub: payload.sub || '',
     canStop: !!payload.canStop,
+    canSnooze: !!payload.canSnooze,
+    canRetry: !!payload.canRetry,
     record: payload.record || null,
   };
   if (payload.record) lastAlertRecord = payload.record;
@@ -262,26 +378,48 @@ function updateActiveBubbleText(reqId, message, title = '') {
 }
 
 function snapshotRecord(rec) {
+  const endTs = rec.endedAt || Date.now();
   return {
     id: rec.id,
     label: rec.label,
+    isMainChat: !!rec.isMainChat,
     urlDisplay: rec.urlDisplay,
     status: rec.status || 0,
     isStream: !!rec.isStream,
+    expectStream: rec.expectStream,
     startedAt: rec.startedAt,
-    elapsedSec: Math.max(0, Math.round((Date.now() - rec.startedAt) / 1000)),
+    timeLabel: formatNowTime(rec.startedAt),
+    elapsedSec: Math.max(0, Math.round((endTs - rec.startedAt) / 1000)),
     firstByteSec: rec.firstByteAt ? Math.max(0, Math.round((rec.firstByteAt - rec.startedAt) / 1000)) : null,
-    idleSec: rec.lastChunkAt ? Math.max(0, Math.round((Date.now() - rec.lastChunkAt) / 1000)) : null,
+    idleSec: rec.lastChunkAt ? Math.max(0, Math.round((endTs - rec.lastChunkAt) / 1000)) : null,
+    finishReason: rec.finishReason || '',
+    textLen: rec.textLen || 0,
+    reasoningLen: rec.reasoningLen || 0,
+    outcome: rec.outcome || (rec.errorAlerted ? 'error' : (rec.aborted ? 'abort' : ((rec.slowWarned || rec.stallWarned || rec.contentWarned) ? 'warn' : 'ok'))),
     errorText: redactSecrets(rec.errorText || ''),
     rawPreview: redactSecrets(rec.rawPreview || ''),
     isMock: !!rec.isMock,
   };
 }
 
+function upsertHistoryRecord(rec) {
+  if (!rec || rec.isMock) return;
+  const snap = snapshotRecord(rec);
+  const idx = requestHistory.findIndex((x) => x.id === snap.id);
+  if (idx >= 0) requestHistory[idx] = snap;
+  else {
+    requestHistory.unshift(snap);
+    if (requestHistory.length > MAX_HISTORY) requestHistory.length = MAX_HISTORY;
+  }
+}
+
 function reportRequestError(rec, title, message, sub) {
   if (rec.aborted) return;
   rec.errorAlerted = true;
+  rec.outcome = 'error';
   rec.errorText = sub || message;
+  upsertHistoryRecord(rec);
+  logWarn(`API 监控异常 [${rec.label}] HTTP ${rec.status || 0}: ${redactSecrets(sub || message)}`);
   showOrbBubble({
     reqId: rec.id,
     level: 'error',
@@ -289,8 +427,27 @@ function reportRequestError(rec, title, message, sub) {
     message,
     sub: redactSecrets(sub || ''),
     canStop: activeRequests.has(rec.id),
+    canRetry: !!rec.isMainChat && !activeRequests.has(rec.id),
     record: snapshotRecord(rec),
   }, 0);
+}
+
+function reportRequestWarning(rec, title, message, sub, autoHideMs = 0) {
+  if (rec.aborted || rec.errorAlerted) return;
+  rec.contentWarned = true;
+  if (!rec.outcome || rec.outcome === 'ok') rec.outcome = 'warn';
+  if (!rec.errorText) rec.errorText = sub || message;
+  upsertHistoryRecord(rec);
+  showOrbBubble({
+    reqId: rec.id,
+    level: 'warn',
+    title,
+    message,
+    sub: redactSecrets(sub || ''),
+    canStop: activeRequests.has(rec.id),
+    canRetry: !!rec.isMainChat && !activeRequests.has(rec.id),
+    record: snapshotRecord(rec),
+  }, autoHideMs);
 }
 
 function stopWatchdogIfIdle() {
@@ -303,6 +460,7 @@ function stopWatchdogIfIdle() {
 function runWatchdogTick() {
   if (!isMonitorEnabled() || activeRequests.size === 0) {
     stopWatchdogIfIdle();
+    syncOrbStatusRing();
     return;
   }
   const { slowSec, stallSec } = getThresholds();
@@ -310,22 +468,30 @@ function runWatchdogTick() {
 
   activeRequests.forEach((rec) => {
     if (rec.aborted || rec.errorAlerted) return;
+    if (rec.snoozeUntil && now < rec.snoozeUntil) return;
     const elapsedSec = Math.floor((now - rec.startedAt) / 1000);
+    const effectiveSlowSec = rec.expectStream === false ? slowSec * 2 : slowSec;
+
     if (!rec.firstByteAt) {
-      if (elapsedSec >= slowSec) {
+      if (elapsedSec >= effectiveSlowSec) {
+        const modeTip = rec.expectStream === false ? '（非流式，阈值已放宽2倍）' : '';
+        const msg = `等了 ${elapsedSec}s 还没回音${modeTip}，渠道可能卡住了，要及时止损吗？`;
         if (!rec.slowWarned) {
           rec.slowWarned = true;
+          rec.outcome = 'warn';
+          upsertHistoryRecord(rec);
           showOrbBubble({
             reqId: rec.id,
             level: 'warn',
             title: `${rec.label} · 响应偏慢`,
-            message: `等了 ${elapsedSec}s 还没回音，渠道可能卡住了，要及时止损吗？`,
+            message: msg,
             sub: rec.urlDisplay,
             canStop: true,
+            canSnooze: true,
             record: snapshotRecord(rec),
           }, 0);
         } else {
-          updateActiveBubbleText(rec.id, `等了 ${elapsedSec}s 还没回音，渠道可能卡住了，要及时止损吗？`);
+          updateActiveBubbleText(rec.id, msg);
         }
       }
       return;
@@ -334,23 +500,28 @@ function runWatchdogTick() {
     if (rec.isStream && rec.lastChunkAt) {
       const idleSec = Math.floor((now - rec.lastChunkAt) / 1000);
       if (idleSec >= stallSec) {
+        const msg = `已经停在原地 ${idleSec}s 没新字了，要不要先停下来重试？`;
         if (!rec.stallWarned) {
           rec.stallWarned = true;
+          rec.outcome = 'warn';
+          upsertHistoryRecord(rec);
           showOrbBubble({
             reqId: rec.id,
             level: 'warn',
             title: `${rec.label} · 流式停滞`,
-            message: `已经停在原地 ${idleSec}s 没新字了，要不要先停下来重试？`,
+            message: msg,
             sub: `已等待总时长 ${elapsedSec}s · ${rec.urlDisplay}`,
             canStop: true,
+            canSnooze: true,
             record: snapshotRecord(rec),
           }, 0);
         } else {
-          updateActiveBubbleText(rec.id, `已经停在原地 ${idleSec}s 没新字了，要不要先停下来重试？`);
+          updateActiveBubbleText(rec.id, msg);
         }
       }
     }
   });
+  syncOrbStatusRing();
 }
 
 function startWatchdog() {
@@ -358,22 +529,69 @@ function startWatchdog() {
   watchdogTimer = setInterval(runWatchdogTick, WATCHDOG_INTERVAL_MS);
 }
 
+function checkCompletionSignals(rec) {
+  if (rec.aborted || rec.errorAlerted) return;
+  const kind = classifyFinishReason(rec.finishReason);
+  if (kind === 'filter') {
+    reportRequestWarning(
+      rec,
+      `${rec.label} · 风控拦截`,
+      `渠道返回 finish_reason=${rec.finishReason}，内容可能被审核过滤。`,
+      rec.urlDisplay,
+      9000,
+    );
+    return;
+  }
+  if (kind === 'length') {
+    reportRequestWarning(
+      rec,
+      `${rec.label} · 回复截断`,
+      `回复达到最大 Token 上限（${rec.finishReason}）被截断了。`,
+      `已输出约 ${rec.textLen} 字 · ${rec.urlDisplay}`,
+      7500,
+    );
+    return;
+  }
+  if (rec.status >= 200 && rec.status < 300 && rec.parsedChunkCount > 0 && !rec.hasToolCall && rec.textLen === 0 && rec.reasoningLen === 0) {
+    reportRequestWarning(
+      rec,
+      `${rec.label} · 空回复 (假200)`,
+      '接口返回了 200 成功，但没有收到任何正文内容，可能是上游异常或空回。',
+      rec.urlDisplay,
+      9000,
+    );
+  }
+}
+
 function finishRequest(rec, wasAbort = false) {
   if (!rec || rec.finished) return;
   rec.finished = true;
-  if (wasAbort) rec.aborted = true;
+  rec.endedAt = Date.now();
+  if (wasAbort) {
+    rec.aborted = true;
+    rec.outcome = 'abort';
+  }
   activeRequests.delete(rec.id);
   stopWatchdogIfIdle();
 
+  if (!wasAbort) checkCompletionSignals(rec);
+  if (!rec.outcome) {
+    rec.outcome = rec.errorAlerted ? 'error' : ((rec.slowWarned || rec.stallWarned || rec.contentWarned) ? 'warn' : 'ok');
+  }
+  upsertHistoryRecord(rec);
+
   if (currentBubble && currentBubble.reqId === rec.id) {
-    if (rec.errorAlerted) {
+    if (rec.errorAlerted || rec.contentWarned) {
       currentBubble.canStop = false;
+      currentBubble.canSnooze = false;
+      currentBubble.canRetry = !!rec.isMainChat;
       currentBubble.record = snapshotRecord(rec);
       renderOrbBubble();
     } else if (!wasAbort) {
       hideOrbBubble();
     }
   }
+  syncOrbStatusRing();
 }
 
 function sniffStreamResponse(rec, clonedRes) {
@@ -389,15 +607,18 @@ function sniffStreamResponse(rec, clonedRes) {
     if (!dataStr || dataStr === '[DONE]') return;
     try {
       const parsed = JSON.parse(dataStr);
-      const errMsg = parsed?.error?.message
-        || (typeof parsed?.error === 'string' ? parsed.error : '')
-        || (parsed?.type === 'error' ? (parsed?.error?.message || parsed?.message || '流式接口返回错误事件') : '');
-      if (errMsg && !rec.errorAlerted) {
+      const sig = extractPayloadSignals(parsed);
+      rec.parsedChunkCount++;
+      rec.textLen += sig.textLen;
+      rec.reasoningLen += sig.reasoningLen;
+      if (sig.hasToolCall) rec.hasToolCall = true;
+      if (sig.finishReason) rec.finishReason = sig.finishReason;
+      if (sig.error && !rec.errorAlerted) {
         reportRequestError(
           rec,
           `${rec.label} · 流式报错`,
           '收到渠道报错，可以马上停下止损了。',
-          redactSecrets(String(errMsg)).slice(0, 260),
+          sig.error,
         );
       }
     } catch (e) {}
@@ -416,13 +637,14 @@ function sniffStreamResponse(rec, clonedRes) {
         return;
       }
       const now = Date.now();
-      if (!rec.firstByteAt) rec.firstByteAt = now;
+      if (!rec.firstByteAt) {
+        rec.firstByteAt = now;
+        syncOrbStatusRing();
+      }
       rec.lastChunkAt = now;
       rec.chunkCount++;
-      if (rec.stallWarned && !rec.errorAlerted && currentBubble?.reqId === rec.id) {
+      if ((rec.stallWarned || rec.slowWarned) && !rec.errorAlerted && currentBubble?.reqId === rec.id) {
         rec.stallWarned = false;
-        hideOrbBubble();
-      } else if (rec.slowWarned && !rec.errorAlerted && currentBubble?.reqId === rec.id) {
         rec.slowWarned = false;
         hideOrbBubble();
       }
@@ -462,20 +684,27 @@ function handleInterceptedResponse(rec, res) {
       clone.text().then((rawText) => {
         appendRawPreview(rec, rawText);
         const detail = extractErrorMessageFromBody(rawText) || `HTTP ${rec.status}`;
+        rec.errorAlerted = true;
+        rec.errorText = detail;
+        rec.outcome = 'error';
+        finishRequest(rec, false);
         reportRequestError(
           rec,
           `${rec.label} · 异常 (${rec.status})`,
           getHttpStatusHint(rec.status),
           detail,
         );
-        finishRequest(rec, false);
       }).catch(() => {
-        reportRequestError(rec, `${rec.label} · 异常 (${rec.status})`, getHttpStatusHint(rec.status), `HTTP ${rec.status}`);
+        rec.errorAlerted = true;
+        rec.outcome = 'error';
         finishRequest(rec, false);
+        reportRequestError(rec, `${rec.label} · 异常 (${rec.status})`, getHttpStatusHint(rec.status), `HTTP ${rec.status}`);
       });
     } else {
-      reportRequestError(rec, `${rec.label} · 异常 (${rec.status})`, getHttpStatusHint(rec.status), `HTTP ${rec.status}`);
+      rec.errorAlerted = true;
+      rec.outcome = 'error';
       finishRequest(rec, false);
+      reportRequestError(rec, `${rec.label} · 异常 (${rec.status})`, getHttpStatusHint(rec.status), `HTTP ${rec.status}`);
     }
     return;
   }
@@ -514,19 +743,38 @@ function handleInterceptedResponse(rec, res) {
           if (!ds || ds === '[DONE]') continue;
           try {
             const p = JSON.parse(ds);
-            const em = p?.error?.message || (typeof p?.error === 'string' ? p.error : '');
-            if (em) {
-              reportRequestError(rec, `${rec.label} · 接口报错`, '渠道在返回正文里塞了错误信息。', redactSecrets(String(em)));
-              break;
+            const sig = extractPayloadSignals(p);
+            rec.parsedChunkCount++;
+            rec.textLen += sig.textLen;
+            rec.reasoningLen += sig.reasoningLen;
+            if (sig.hasToolCall) rec.hasToolCall = true;
+            if (sig.finishReason) rec.finishReason = sig.finishReason;
+            if (sig.error) {
+              rec.errorAlerted = true;
+              rec.errorText = sig.error;
+              rec.outcome = 'error';
+              finishRequest(rec, false);
+              reportRequestError(rec, `${rec.label} · 接口报错`, '渠道在返回正文里塞了错误信息。', sig.error);
+              return;
             }
           } catch (e) {}
         }
       } else if (trimmed.startsWith('{')) {
         try {
           const parsed = JSON.parse(trimmed);
-          const em = parsed?.error?.message || (typeof parsed?.error === 'string' ? parsed.error : '');
-          if (em) {
-            reportRequestError(rec, `${rec.label} · 接口报错`, '渠道返回了错误 JSON，可以不用继续等了。', redactSecrets(String(em)));
+          const sig = extractPayloadSignals(parsed);
+          rec.parsedChunkCount++;
+          rec.textLen += sig.textLen;
+          rec.reasoningLen += sig.reasoningLen;
+          if (sig.hasToolCall) rec.hasToolCall = true;
+          if (sig.finishReason) rec.finishReason = sig.finishReason;
+          if (sig.error) {
+            rec.errorAlerted = true;
+            rec.errorText = sig.error;
+            rec.outcome = 'error';
+            finishRequest(rec, false);
+            reportRequestError(rec, `${rec.label} · 接口报错`, '渠道返回了错误 JSON，可以不用继续等了。', sig.error);
+            return;
           }
         } catch (e) {}
       }
@@ -587,8 +835,34 @@ function stopAllActiveGenerations() {
   }, 2600);
 }
 
+function retryMainChatRequest() {
+  hideOrbBubble();
+  try {
+    const st = getST();
+    const chat = Array.isArray(st?.chat) ? st.chat : [];
+    const lastMsg = chat.length > 0 ? chat[chat.length - 1] : null;
+    if (lastMsg?.is_user) {
+      if (typeof st?.generate === 'function') {
+        st.generate('normal');
+        return;
+      }
+      const sendBtn = document.getElementById('send_but');
+      if (sendBtn && !sendBtn.disabled) { sendBtn.click(); return; }
+    } else if (typeof st?.generate === 'function') {
+      st.generate('regenerate');
+      return;
+    }
+    const regenBtn = document.getElementById('option_regenerate');
+    if (regenBtn) { regenBtn.click(); return; }
+    notify('warning', '未找到可用的酒馆重试入口，请手动重新发送');
+  } catch (err) {
+    logWarn('API 监控一键重试失败', err);
+    notify('error', `重试失败: ${err?.message || err}`);
+  }
+}
+
 export function onApiMonitorGenStarted() {
-  // 留作生成周期标记，实际请求由 fetch 拦截器精确追踪
+  syncOrbStatusRing();
 }
 
 export function onApiMonitorGenEnded() {
@@ -597,6 +871,7 @@ export function onApiMonitorGenEnded() {
       finishRequest(rec, false);
     }
   });
+  syncOrbStatusRing();
 }
 
 export function triggerTestApiBubble(kind = 'error') {
@@ -604,9 +879,11 @@ export function triggerTestApiBubble(kind = 'error') {
   const mockRec = {
     id: `mock_${Date.now()}`,
     label: '主对话请求 (模拟)',
+    isMainChat: true,
     urlDisplay: '/api/backends/chat-completions/generate',
     status: isErr ? 429 : 0,
     isStream: !isErr,
+    expectStream: true,
     startedAt: Date.now() - (isErr ? 3000 : 48000),
     firstByteAt: isErr ? Date.now() - 1000 : 0,
     lastChunkAt: isErr ? Date.now() - 1000 : 0,
@@ -622,7 +899,9 @@ export function triggerTestApiBubble(kind = 'error') {
     title: isErr ? '主对话请求 · 异常 (429)' : '主对话请求 · 响应偏慢',
     message: isErr ? getHttpStatusHint(429) : '等了 48s 还没回音，渠道可能卡住了，要及时止损吗？',
     sub: isErr ? mockRec.errorText : mockRec.urlDisplay,
-    canStop: true,
+    canStop: !isErr,
+    canSnooze: !isErr,
+    canRetry: isErr,
     record: snapshotRecord(mockRec),
     forceShow: true,
   }, 0);
@@ -644,16 +923,26 @@ export function initApiMonitor() {
       id: `apimon_${++reqSeq}_${Date.now().toString(36)}`,
       label: meta.label,
       isMainChat: meta.isMainChat,
+      expectStream: meta.expectStream,
       urlDisplay: meta.urlDisplay,
       status: 0,
       isStream: false,
       startedAt: Date.now(),
+      endedAt: 0,
       firstByteAt: 0,
       lastChunkAt: 0,
       chunkCount: 0,
+      parsedChunkCount: 0,
+      textLen: 0,
+      reasoningLen: 0,
+      hasToolCall: false,
+      finishReason: '',
+      snoozeUntil: 0,
       slowWarned: false,
       stallWarned: false,
+      contentWarned: false,
       errorAlerted: false,
+      outcome: '',
       errorText: '',
       rawPreview: '',
       aborted: false,
@@ -661,6 +950,7 @@ export function initApiMonitor() {
     };
     activeRequests.set(rec.id, rec);
     startWatchdog();
+    syncOrbStatusRing();
 
     const sig = init?.signal || (input && typeof input === 'object' ? input.signal : null);
     if (sig && typeof sig.addEventListener === 'function') {
@@ -680,14 +970,18 @@ export function initApiMonitor() {
       (err) => {
         const isAbort = err?.name === 'AbortError' || !!sig?.aborted;
         if (!isAbort && !rec.errorAlerted) {
+          rec.errorAlerted = true;
+          rec.outcome = 'error';
+          finishRequest(rec, false);
           reportRequestError(
             rec,
             `${rec.label} · 连接失败`,
             '网络断了或者渠道连不上，可以早点重试。',
             redactSecrets(err?.message || String(err)),
           );
+        } else {
+          finishRequest(rec, isAbort);
         }
-        finishRequest(rec, isAbort);
         throw err;
       },
     );
@@ -709,21 +1003,64 @@ export function destroyApiMonitor() {
   bubbleEl?.remove();
   bubbleEl = null;
   currentBubble = null;
+  syncOrbStatusRing();
+}
+
+function getOutcomeBadgeHtml(outcome) {
+  if (outcome === 'error') return "<span class='td-mode-tag del'>异常</span>";
+  if (outcome === 'warn') return "<span class='td-mode-tag single'>预警</span>";
+  if (outcome === 'abort') return "<span class='td-mode-tag is-ignored'>已停止</span>";
+  return "<span class='td-mode-tag ok'>正常</span>";
+}
+
+function formatRecordReport(rec) {
+  const modeText = rec.isStream ? '流式 (SSE)' : (rec.expectStream === false ? '非流式' : '非流式 / 未知');
+  return [
+    `[${rec.label}] HTTP ${rec.status || '无响应'} · 耗时 ${rec.elapsedSec ?? 0}s${rec.firstByteSec !== null ? ` · 首响 ${rec.firstByteSec}s` : ''}`,
+    `模式: ${modeText}${rec.finishReason ? ` · 结束原因: ${rec.finishReason}` : ''}`,
+    `URL: ${rec.urlDisplay}`,
+    rec.errorText ? `Error: ${rec.errorText}` : '',
+    rec.rawPreview ? `\n--- Response ---\n${rec.rawPreview}` : '',
+  ].filter(Boolean).join('\n');
 }
 
 export const apiMonitorUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
     if (sp.type !== 'apiMonitorDetail') return false;
-    const rec = sp.record || lastAlertRecord;
+    const rec = sp.record || lastAlertRecord || requestHistory[0];
     if (!rec) return false;
+    const tab = sp.tab === 'history' ? 'history' : 'detail';
+    const modeText = rec.isStream ? '流式 (SSE)' : (rec.expectStream === false ? '非流式' : '非流式 / 未知');
+
     const infoLines = [
       `请求类型：${rec.label}`,
       `接口地址：${rec.urlDisplay}`,
       `HTTP 状态：${rec.status || '无响应'}`,
-      `已等待：${rec.elapsedSec ?? 0}s${rec.firstByteSec !== null ? ` · 首响 ${rec.firstByteSec}s` : ' · 未收到首响'}`,
-      rec.isStream ? '响应模式：流式 (SSE)' : '响应模式：非流式 / 未知',
-    ].join('\n');
+      `耗时：${rec.elapsedSec ?? 0}s${rec.firstByteSec !== null ? ` · 首响 ${rec.firstByteSec}s` : ' · 未收到首响'}`,
+      `响应模式：${modeText}${rec.finishReason ? ` · 结束原因：${rec.finishReason}` : ''}`,
+      (rec.textLen || rec.reasoningLen) ? `字数统计：正文 ${rec.textLen || 0} / 思考 ${rec.reasoningLen || 0}` : '',
+    ].filter(Boolean).join('\n');
     const rawDetail = rec.rawPreview || rec.errorText || '（无更多返回详情）';
+
+    const historyRowsHtml = requestHistory.length > 0
+      ? requestHistory.map((h) => `
+          <div class='td-mgr-row ${h.id === rec.id ? 'is-active' : ''}' style='padding:7px 9px;gap:4px;cursor:pointer;' data-action='apimon-pick-history' data-id='${escapeHtml(h.id)}'>
+            <div class='td-mgr-row-head'>
+              <div style='display:flex;align-items:center;gap:6px;min-width:0;flex:1;'>
+                ${getOutcomeBadgeHtml(h.outcome)}
+                <span style='font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(h.label)}</span>
+              </div>
+              <span class='td-src-badge'>${escapeHtml(h.timeLabel || '')}</span>
+            </div>
+            <div class='td-mgr-row-sub'>
+              <span>HTTP ${h.status || '无'}</span>
+              <span>· 耗时 ${h.elapsedSec ?? 0}s</span>
+              ${h.firstByteSec !== null ? `<span>· 首响 ${h.firstByteSec}s</span>` : ''}
+              ${h.finishReason ? `<span>· ${escapeHtml(h.finishReason)}</span>` : ''}
+            </div>
+            ${h.errorText ? `<div style='font-size:11px;color:var(--td-danger);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(h.errorText)}</div>` : ''}
+          </div>`).join('')
+      : "<div class='td-group-empty'>暂无最近请求记录</div>";
 
     selectLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
@@ -734,20 +1071,26 @@ export const apiMonitorUiModule = {
             <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
           </div>
         </div>
-        <div class='td-modal-body'>
-          <div class='td-field'>
-            <label class='td-label'>请求摘要（已自动脱敏）</label>
-            <div class='td-code-block'>${escapeHtml(infoLines)}</div>
+        <div class='td-modal-body td-picker-body' style='gap:8px;'>
+          <div class='td-source-tabs' style='grid-template-columns:1fr 1fr;'>
+            <button type='button' class='td-source-tab ${tab === 'detail' ? 'active' : ''}' data-action='apimon-set-tab' data-tab='detail'>当前详情</button>
+            <button type='button' class='td-source-tab ${tab === 'history' ? 'active' : ''}' data-action='apimon-set-tab' data-tab='history'>最近记录 (${requestHistory.length})</button>
           </div>
-          ${rec.errorText ? `
-            <div class='td-field'>
-              <label class='td-label'>错误摘要</label>
-              <div class='td-code-block' style='border-color:rgba(239,68,68,0.45);'>${escapeHtml(rec.errorText)}</div>
-            </div>` : ''}
-          <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:160px;'>
-            <label class='td-label'>响应片段</label>
-            <textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:160px;'>${escapeHtml(rawDetail)}</textarea>
-          </div>
+          ${tab === 'history'
+            ? `<div class='td-picker-list td-scroll'>${historyRowsHtml}</div>`
+            : `<div class='td-field' style='flex-shrink:0;'>
+                 <label class='td-label'>请求摘要（已自动脱敏）</label>
+                 <div class='td-code-block'>${escapeHtml(infoLines)}</div>
+               </div>
+               ${rec.errorText ? `
+                 <div class='td-field' style='flex-shrink:0;'>
+                   <label class='td-label'>错误 / 提醒摘要</label>
+                   <div class='td-code-block' style='border-color:rgba(239,68,68,0.45);'>${escapeHtml(rec.errorText)}</div>
+                 </div>` : ''}
+               <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:140px;'>
+                 <label class='td-label'>响应片段</label>
+                 <textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:140px;'>${escapeHtml(rawDetail)}</textarea>
+               </div>`}
         </div>
         <div class='td-modal-foot'>
           <button type='button' class='td-btn' data-action='apimon-copy-detail'>${ICONS.copy} 复制报告</button>
@@ -767,23 +1110,48 @@ export const apiMonitorUiModule = {
       stopAllActiveGenerations();
       return true;
     }
+    if (action === 'apimon-snooze') {
+      const reqId = currentBubble?.reqId || '';
+      const rec = reqId ? activeRequests.get(reqId) : null;
+      if (rec) {
+        rec.snoozeUntil = Date.now() + SNOOZE_MS;
+        rec.slowWarned = false;
+        rec.stallWarned = false;
+      }
+      hideOrbBubble();
+      notify('info', '已延后 60 秒再提醒', { skipLog: true });
+      return true;
+    }
+    if (action === 'apimon-retry') {
+      retryMainChatRequest();
+      return true;
+    }
     if (action === 'apimon-detail') {
-      const rec = currentBubble?.record || lastAlertRecord;
+      const rec = currentBubble?.record || lastAlertRecord || requestHistory[0];
       if (!rec) return true;
-      state.selectPopup = { type: 'apiMonitorDetail', record: rec };
+      state.selectPopup = { type: 'apiMonitorDetail', record: rec, tab: 'detail' };
       uiCtx.renderSelectPopup();
       return true;
     }
+    if (action === 'apimon-set-tab' && state.selectPopup?.type === 'apiMonitorDetail') {
+      state.selectPopup.tab = actionEl.getAttribute('data-tab') === 'history' ? 'history' : 'detail';
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'apimon-pick-history' && state.selectPopup?.type === 'apiMonitorDetail') {
+      const id = actionEl.getAttribute('data-id');
+      const hit = requestHistory.find((x) => x.id === id);
+      if (hit) {
+        state.selectPopup.record = hit;
+        state.selectPopup.tab = 'detail';
+        uiCtx.renderSelectPopup();
+      }
+      return true;
+    }
     if (action === 'apimon-copy-detail' && state.selectPopup?.type === 'apiMonitorDetail') {
-      const rec = state.selectPopup.record || lastAlertRecord;
+      const rec = state.selectPopup.record || lastAlertRecord || requestHistory[0];
       if (!rec) return true;
-      const report = [
-        `[${rec.label}] HTTP ${rec.status || '无响应'} · 等待 ${rec.elapsedSec ?? 0}s`,
-        `URL: ${rec.urlDisplay}`,
-        rec.errorText ? `Error: ${rec.errorText}` : '',
-        rec.rawPreview ? `\n--- Response ---\n${rec.rawPreview}` : '',
-      ].filter(Boolean).join('\n');
-      copyToClipboard(report)
+      copyToClipboard(formatRecordReport(rec))
         .then(() => notify('success', 'API 监控报告已复制'))
         .catch(() => notify('error', '复制失败'));
       return true;
