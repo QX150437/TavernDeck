@@ -57,6 +57,12 @@ const LOCAL_LINES = {
     night: ['已经很晚啦，再玩一会就早点休息哦。', '深夜的灵感很美，但也别熬太久呀。'],
     care: ['已经连续玩一阵子啦，起来伸个懒腰喝口水吧～', '眼睛有点累了吧？眨眨眼休息半分钟再来。'],
     tap: ['我一直在这里陪着你呢，有需要随时叫我。', '长按我就能找我聊天，也可以切到 AI 模式哦。', '如果渠道抽风了，记得看看我的状态环提醒。'],
+    proactive: [
+      '偷偷探头～刚刚剧情进展得怎么样啦？',
+      '在想要不要给你换个顺眼的主题，随时叫我哦。',
+      '玩开心了吗？有好句子记得用划线浮条收进收藏夹呀。',
+      '我刚刚发了会儿呆，想到你还在写故事就又精神起来了。',
+    ],
   },
   tsundere: {
     morning: ['早、早安！我才不是特意等你的呢。', '起床了？先去喝水，别一大早就盯着屏幕。'],
@@ -65,6 +71,12 @@ const LOCAL_LINES = {
     night: ['喂，都这个点了还不睡？再熬下去小心明天没精神！', '深夜灵感归灵感，记得早点收工睡觉。'],
     care: ['坐太久了啦，快起来活动活动，别让我担心。', '歇两分钟不会少一块肉的，快去倒杯水！'],
     tap: ['干嘛突然戳我呀……有事直说嘛。', '要找我聊天的话，在设置里切 AI 模式会更聪明哦。', '才没有无聊呢，只是顺便帮你盯着 API。'],
+    proactive: [
+      '喂，怎么半天不理我……剧情卡住了吗？',
+      '我才不是无聊呢！只是提醒你别忘了拍个快照。',
+      '哼，本助手主动来巡逻一下，一切都还顺利吧？',
+      '要是觉得现在的颜色看腻了，本助手可以帮你换一套哦。',
+    ],
   },
   concise: {
     morning: ['早安，已就绪。', '新的一天，随时开始。'],
@@ -73,6 +85,11 @@ const LOCAL_LINES = {
     night: ['夜深了，注意休息。', '已进入深夜时段，记得收尾。'],
     care: ['已连续活跃较久，建议起身休息。', '喝口水，放松一下眼睛。'],
     tap: ['在呢，长按可随时唤起对话。', '需要调整主题或查功能？打开对话告诉我。'],
+    proactive: [
+      '状态巡检正常，有需要随时唤起。',
+      '别忘了定期保存重要快照。',
+      '如需调整主题或查看帮助，长按即可对话。',
+    ],
   },
 };
 
@@ -113,6 +130,8 @@ let bubbleVisible = false;
 let bubbleText = '';
 let bubbleHideTimer = null;
 let careTimer = null;
+let proactiveTimer = null;
+let proactiveInFlight = false;
 let greetedThisSession = false;
 let lastAutoBubbleAt = 0;
 let compAbortCtrl = null;
@@ -121,6 +140,7 @@ let compTimerId = null;
 
 export function getCompanionConfig() {
   const raw = state.store?.settings?.companionConfig || {};
+  const pMin = Number(raw.proactiveIntervalMin);
   return {
     enabled: raw.enabled !== false,
     mode: raw.mode === 'ai' ? 'ai' : 'local',
@@ -133,6 +153,8 @@ export function getCompanionConfig() {
     greetOnOpen: raw.greetOnOpen !== false,
     careLongPlay: raw.careLongPlay !== false,
     careLongPlayMin: Number(raw.careLongPlayMin) >= 15 ? Math.round(Number(raw.careLongPlayMin)) : 60,
+    proactive: !!raw.proactive,
+    proactiveIntervalMin: (!Number.isNaN(pMin) && pMin >= 3 && pMin <= 120) ? Math.round(pMin) : 12,
     autoCompressThreshold: Number(raw.autoCompressThreshold) >= 8 ? Math.round(Number(raw.autoCompressThreshold)) : 16,
     customLines: Array.isArray(raw.customLines) ? raw.customLines.filter((x) => typeof x === 'string' && x.trim()) : [],
   };
@@ -268,13 +290,13 @@ function getTimeBucket() {
 
 function pickLocalLine(category = 'tap') {
   const cfg = getCompanionConfig();
-  if (category === 'tap' && cfg.customLines.length > 0 && Math.random() < 0.5) {
+  if ((category === 'tap' || category === 'proactive') && cfg.customLines.length > 0 && Math.random() < 0.45) {
     return cfg.customLines[Math.floor(Math.random() * cfg.customLines.length)];
   }
   const bankKey = cfg.personaId === 'custom' ? 'caring' : cfg.personaId;
   const bank = LOCAL_LINES[bankKey] || LOCAL_LINES.caring;
   const pool = bank[category] || bank.tap;
-  if (cfg.customLines.length > 0 && category === 'tap') {
+  if (cfg.customLines.length > 0 && (category === 'tap' || category === 'proactive')) {
     const merged = [...pool, ...cfg.customLines];
     return merged[Math.floor(Math.random() * merged.length)];
   }
@@ -748,9 +770,49 @@ async function sendCompanionMessage(rawText) {
   }
 }
 
+async function runProactiveCheckIn(force = false) {
+  const cfg = getCompanionConfig();
+  if (!force && (!cfg.enabled || !cfg.proactive)) return;
+  if (!force && (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.())) return;
+  if (proactiveInFlight) return;
+
+  if (cfg.mode !== 'ai') {
+    lastAutoBubbleAt = Date.now();
+    showCompanionBubble(pickLocalLine('proactive'), 8500, force);
+    return;
+  }
+
+  proactiveInFlight = true;
+  try {
+    const mem = await ensureCompanionMemoryLoaded();
+    const nowStr = new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+    const sys = [
+      `你的名字是「${cfg.nickname}」。`,
+      getActivePersonaPrompt(cfg),
+      mem.summary.trim() ? `长期记忆：${mem.summary.trim()}` : '',
+      `现在是 ${nowStr}。请以你的性格主动向用户说一句非常简短、自然、有活人感的搭话（不超过 30 个字），像桌角小搭档探头打招呼或轻轻关心一句。不要解释，只输出那句话。`,
+    ].filter(Boolean).join('\n');
+    const raw = await runCompanionAiCall(sys, [{ role: 'user', content: '（用户正在安静使用酒馆，请你主动打个招呼）' }], null, '');
+    const line = String(raw || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').replace(/^["'「『]+|["'」』]+$/g, '').trim().slice(0, 90);
+    if (!force && (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.())) return;
+    lastAutoBubbleAt = Date.now();
+    showCompanionBubble(line || pickLocalLine('proactive'), 9500, force);
+  } catch (e) {
+    lastAutoBubbleAt = Date.now();
+    showCompanionBubble(pickLocalLine('proactive'), 8500, force);
+  } finally {
+    proactiveInFlight = false;
+  }
+}
+
+export function triggerProactiveCompanionNow() {
+  return runProactiveCheckIn(true);
+}
+
 export function initCompanion() {
   const cfg = getCompanionConfig();
   if (careTimer) { clearInterval(careTimer); careTimer = null; }
+  if (proactiveTimer) { clearInterval(proactiveTimer); proactiveTimer = null; }
   if (!cfg.enabled) return;
 
   if (cfg.greetOnOpen && !greetedThisSession) {
@@ -775,11 +837,23 @@ export function initCompanion() {
       }
     }, intervalMs);
   }
+
+  if (cfg.proactive) {
+    const proMs = Math.max(3, cfg.proactiveIntervalMin) * 60 * 1000;
+    proactiveTimer = setInterval(() => {
+      const curCfg = getCompanionConfig();
+      if (!curCfg.enabled || !curCfg.proactive) return;
+      const minCooldown = Math.max(2 * 60 * 1000, proMs * 0.7);
+      if (Date.now() - lastAutoBubbleAt < minCooldown) return;
+      runProactiveCheckIn(false);
+    }, proMs);
+  }
 }
 
 export function destroyCompanion() {
   stopCompanionGen();
   if (careTimer) { clearInterval(careTimer); careTimer = null; }
+  if (proactiveTimer) { clearInterval(proactiveTimer); proactiveTimer = null; }
   hideCompanionBubble();
   bubbleEl?.remove();
   bubbleEl = null;

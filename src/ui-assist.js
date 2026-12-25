@@ -8,6 +8,7 @@ import {
 } from './ui-common.js';
 import {
   COMPANION_PERSONAS, getCompanionConfig, getActivePersonaPrompt, initCompanion, destroyCompanion,
+  triggerProactiveCompanionNow,
 } from './ui-companion.js';
 
 function getBrowserFullscreenEl() {
@@ -158,6 +159,26 @@ export const assistUiModule = {
                 <div style='display:flex;gap:8px;align-items:center;'>
                   <button type='button' class='td-switch ${comp.greetOnOpen ? 'on' : ''}' data-action='assist-comp-flag' data-key='greetOnOpen' title='时段问候'></button>
                   <button type='button' class='td-switch ${comp.careLongPlay ? 'on' : ''}' data-action='assist-comp-flag' data-key='careLongPlay' title='久玩提醒'></button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>主动互动（主动搭话）</div>
+                  <div class='td-setting-desc'>开启后会在安静时按频率主动探头搭话（AI 模式将结合记忆生成）</div>
+                </div>
+                <button type='button' class='td-switch ${comp.proactive ? 'on' : ''}' data-action='assist-comp-flag' data-key='proactive'></button>
+              </div>
+              <div class='td-size-box' data-role='assist-comp-proactive-box' style='display:${comp.proactive ? 'flex' : 'none'};'>
+                <div class='td-size-box-head'>
+                  <span class='td-setting-title'>主动搭话频率 (分钟)</span>
+                  <button type='button' class='td-chip sm' data-action='assist-comp-test-proactive'>试一句</button>
+                </div>
+                <div class='td-size-inputs'>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>间隔时长 (3 ~ 120 分钟)</span>
+                    <input class='td-input' id='td-assist-comp-proactive-min' type='number' min='3' max='120' value='${comp.proactiveIntervalMin}' />
+                  </div>
+                  <button type='button' class='td-btn primary' data-action='assist-comp-apply-proactive' style='height:38px;align-self:flex-end;'>应用</button>
                 </div>
               </div>
             </div>
@@ -362,13 +383,36 @@ export const assistUiModule = {
     }
     if (action === 'assist-comp-flag') {
       const key = actionEl.getAttribute('data-key');
-      if (key === 'greetOnOpen' || key === 'careLongPlay') {
+      if (key === 'greetOnOpen' || key === 'careLongPlay' || key === 'proactive') {
         const cfg = getCompanionConfig();
-        state.store.settings.companionConfig = Object.assign({}, cfg, { [key]: !cfg[key] });
+        const nextVal = !cfg[key];
+        state.store.settings.companionConfig = Object.assign({}, cfg, { [key]: nextVal });
         saveStore(state.store);
-        actionEl.classList.toggle('on', !cfg[key]);
+        actionEl.classList.toggle('on', nextVal);
+        if (key === 'proactive') {
+          const box = modalLayerEl?.querySelector("[data-role='assist-comp-proactive-box']");
+          if (box) box.style.display = nextVal ? 'flex' : 'none';
+          notify('info', nextVal ? `已开启主动搭话（每 ${cfg.proactiveIntervalMin} 分钟）` : '已关闭主动搭话');
+        }
         initCompanion();
       }
+      return true;
+    }
+    if (action === 'assist-comp-apply-proactive') {
+      const raw = Number(modalLayerEl?.querySelector('#td-assist-comp-proactive-min')?.value);
+      if (Number.isNaN(raw)) { notify('warning', '请输入有效的分钟数'); return true; }
+      const mins = Math.max(3, Math.min(120, Math.round(raw)));
+      const cfg = getCompanionConfig();
+      state.store.settings.companionConfig = Object.assign({}, cfg, { proactiveIntervalMin: mins });
+      saveStore(state.store);
+      const inp = modalLayerEl?.querySelector('#td-assist-comp-proactive-min');
+      if (inp) inp.value = String(mins);
+      initCompanion();
+      notify('success', `已更新主动搭话频率为每 ${mins} 分钟`);
+      return true;
+    }
+    if (action === 'assist-comp-test-proactive') {
+      triggerProactiveCompanionNow();
       return true;
     }
     if (action === 'assist-comp-reset-persona') {

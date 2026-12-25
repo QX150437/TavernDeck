@@ -15,6 +15,12 @@ import { clearActiveEditDraftOnCancel } from './edit-draft.js';
 
 let cropDrag = null;
 
+const UI_ANIM_STYLE_OPTIONS = [
+  { id: 'smooth', name: '流畅缩放', desc: '柔和滑入 + 淡入 + 微缩放（默认）' },
+  { id: 'spring', name: '灵动弹性', desc: '轻快微弹跳弹出，更有活力' },
+  { id: 'fade', name: '轻盈淡入', desc: '简洁克制的纯透明度过渡' },
+];
+
 const CONFIRM_OPT_META = {
   deleteData: {
     title: '删除数据与内容（高风险）',
@@ -428,6 +434,28 @@ export function renderSelectPopup() {
     return;
   }
 
+  if (sp.type === 'uiAnimStyle') {
+    const curVal = state.store.settings.uiAnimStyle || 'smooth';
+    const itemsHtml = UI_ANIM_STYLE_OPTIONS.map((o) => `
+      <button type='button' class='td-select-option ${o.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(o.id)}'>
+        <span class='td-select-option-left'>
+          <span style='min-width:0;display:flex;flex-direction:column;gap:2px;'>
+            <span class='td-select-option-name'>${escapeHtml(o.name)}</span>
+            <span style='font-size:11px;color:var(--td-text-muted);'>${escapeHtml(o.desc)}</span>
+          </span>
+        </span>
+        ${o.id === curVal ? "<span class='td-mode-tag multi'>当前</span>" : ''}
+      </button>`).join('');
+
+    layer.innerHTML = `
+      <div class='td-modal td-modal-sm'>
+        <div class='td-modal-head'><div class='td-modal-title'>选择过渡动画风格</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
+        <div class='td-modal-body'><div class='td-select-list'>${itemsHtml}</div></div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return;
+  }
+
   if (sp.type === 'theme') {
     const curVal = state.store.settings.theme || 'dark';
     const itemsHtml = THEME_OPTIONS.map((o) => `
@@ -642,6 +670,8 @@ export const settingsUiModule = {
     const prevScroll = modalLayerEl.querySelector('.td-modal-body')?.scrollTop || 0;
     const s = state.store.settings;
     const themeObj = THEME_OPTIONS.find((t) => t.id === (s.theme || 'dark')) || THEME_OPTIONS[0];
+    const uiAnimOn = s.enableUiAnimations !== false;
+    const uiAnimObj = UI_ANIM_STYLE_OPTIONS.find((o) => o.id === (s.uiAnimStyle || 'smooth')) || UI_ANIM_STYLE_OPTIONS[0];
     const orbStyleVal = s.orbStyle || 'indigo';
     const orbStylePreset = ORB_STYLE_OPTIONS.find((o) => o.id === orbStyleVal);
     const orbSwatch = orbStylePreset ? orbStylePreset.swatch : orbStyleVal;
@@ -687,6 +717,20 @@ export const settingsUiModule = {
               <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(orbSwatch)};'></span><div><div class='td-setting-title'>悬浮球颜色样式</div><div class='td-setting-desc'>当前：${escapeHtml(orbStyleLabel)}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='orbStyle'>选择</button></div>
               <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(gColor || 'var(--td-text)')};'></span><div><div class='td-setting-title'>分组文字颜色</div><div class='td-setting-desc'>当前：${escapeHtml(gColor || '跟随主题默认')}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='groupTextColor'>选择</button></div>
               <div class='td-setting-row'><div style='display:flex;align-items:center;gap:10px;'><span class='td-swatch' style='background:${escapeHtml(eColor || 'var(--td-text)')};'></span><div><div class='td-setting-title'>条目文字颜色</div><div class='td-setting-desc'>当前：${escapeHtml(eColor || '跟随主题默认')}</div></div></div><button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='entryTextColor'>选择</button></div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>界面过渡动画</div>
+                  <div class='td-setting-desc'>控制面板、弹窗、抽屉与分组切换时的平滑过渡效果</div>
+                </div>
+                <button type='button' class='td-switch ${uiAnimOn ? 'on' : ''}' data-action='toggle-ui-animations'></button>
+              </div>
+              <div class='td-setting-row' data-role='ui-anim-style-row' style='display:${uiAnimOn ? 'flex' : 'none'};'>
+                <div>
+                  <div class='td-setting-title'>过渡动画风格</div>
+                  <div class='td-setting-desc'>当前：${escapeHtml(uiAnimObj.name)} · ${escapeHtml(uiAnimObj.desc)}</div>
+                </div>
+                <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='uiAnimStyle'>选择</button>
+              </div>
             </div>
           </details>
 
@@ -933,6 +977,17 @@ export const settingsUiModule = {
       if (sec) state.modal[sec] = !state.modal[sec];
       return true;
     }
+    if (action === 'toggle-ui-animations') {
+      const nextVal = !(state.store.settings.enableUiAnimations !== false);
+      state.store.settings.enableUiAnimations = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      const row = modalLayerEl?.querySelector("[data-role='ui-anim-style-row']");
+      if (row) row.style.display = nextVal ? 'flex' : 'none';
+      uiCtx.applyThemeAttributes();
+      notify('info', nextVal ? '已开启界面过渡动画' : '已关闭界面过渡动画');
+      return true;
+    }
     if (action === 'trigger-orb-upload') { modalLayerEl?.querySelector('#td-orb-img-input')?.click(); return true; }
     if (action === 'clear-orb-image') {
       confirmBySetting('discardDraft', {
@@ -1096,6 +1151,7 @@ export const settingsUiModule = {
       const val = actionEl.getAttribute('data-value') || '', t = state.selectPopup.type;
       if (t === 'movePromptTarget' || t === 'moveWbTarget' || t === 'moveRegexTarget') { applyMoveTargetPick(state.selectPopup, val); return true; }
       if (t === 'theme') state.store.settings.theme = val || 'dark';
+      else if (t === 'uiAnimStyle') state.store.settings.uiAnimStyle = ['smooth', 'spring', 'fade'].includes(val) ? val : 'smooth';
       else if (t === 'orbStyle') state.store.settings.orbStyle = val || 'indigo';
       else if (t === 'groupTextColor') state.store.settings.groupTextColor = val;
       else if (t === 'entryTextColor') state.store.settings.entryTextColor = val;
