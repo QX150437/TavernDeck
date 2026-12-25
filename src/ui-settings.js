@@ -732,6 +732,9 @@ export const settingsUiModule = {
     const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
     const isBrowserFs = !!getBrowserFullscreenEl();
+    const apiMonOn = s.enableApiMonitorBubble !== false;
+    const apiMonSlow = Number(s.apiMonitorSlowSec) || 45;
+    const apiMonStall = Number(s.apiMonitorStallSec) || 30;
     const confirmOpts = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, s.confirmOptions || {});
     const confirmKeys = Object.keys(DEFAULT_CONFIRM_OPTIONS);
     const confirmOnCount = confirmKeys.filter((k) => !!confirmOpts[k]).length;
@@ -970,6 +973,42 @@ export const settingsUiModule = {
             </div>
           </details>
 
+          <details class='td-storage-card td-storage-module' ${m.secApiMonOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secApiMonOpen'>
+              <span class='td-storage-module-title'>API 监控与悬浮球气泡</span>
+              <span class='td-mode-tag ${apiMonOn ? 'ok' : 'is-ignored'}' data-role='settings-apimon-badge'>${apiMonOn ? `${apiMonSlow}s / ${apiMonStall}s` : '已关闭'}</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>启用悬浮球 API 监控气泡</div>
+                  <div class='td-setting-desc'>请求报错（含 HTTP 200 流式内报错）、断网、响应偏慢或流式卡顿时，由悬浮球弹出气泡提醒，方便及时止损</div>
+                </div>
+                <button type='button' class='td-switch ${apiMonOn ? 'on' : ''}' data-action='toggle-api-monitor-bubble'></button>
+              </div>
+              <div class='td-size-box' data-role='apimon-cfg-box' style='display:${apiMonOn ? 'flex' : 'none'};'>
+                <div class='td-size-box-head'>
+                  <span class='td-setting-title'>预警阈值设置 (秒)</span>
+                  <div style='display:flex;gap:5px;'>
+                    <button type='button' class='td-chip sm' data-action='test-api-monitor-bubble' data-kind='warn'>测卡顿</button>
+                    <button type='button' class='td-chip sm' data-action='test-api-monitor-bubble' data-kind='error'>测报错</button>
+                  </div>
+                </div>
+                <div class='td-size-inputs'>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>首响超时 (10 ~ 300s)</span>
+                    <input class='td-input' id='td-apimon-slow-input' type='number' min='10' max='300' value='${apiMonSlow}' />
+                  </div>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>流式停滞 (10 ~ 300s)</span>
+                    <input class='td-input' id='td-apimon-stall-input' type='number' min='10' max='300' value='${apiMonStall}' />
+                  </div>
+                  <button type='button' class='td-btn primary' data-action='apply-api-monitor-thresholds' style='height:38px;align-self:flex-end;'>应用</button>
+                </div>
+              </div>
+            </div>
+          </details>
+
           <details class='td-storage-card td-storage-module' ${m.secConfirmOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secConfirmOpen'>
               <span class='td-storage-module-title'>二次确认设置</span>
@@ -1101,6 +1140,49 @@ export const settingsUiModule = {
     if (action === 'settings-toggle-sec' && state.modal?.type === 'settings') {
       const sec = actionEl.getAttribute('data-sec');
       if (sec) state.modal[sec] = !state.modal[sec];
+      return true;
+    }
+    if (action === 'toggle-api-monitor-bubble') {
+      const nextVal = !(state.store.settings.enableApiMonitorBubble !== false);
+      state.store.settings.enableApiMonitorBubble = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      const box = modalLayerEl?.querySelector("[data-role='apimon-cfg-box']");
+      if (box) box.style.display = nextVal ? 'flex' : 'none';
+      const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
+      if (badge) {
+        badge.textContent = nextVal ? `${Number(state.store.settings.apiMonitorSlowSec) || 45}s / ${Number(state.store.settings.apiMonitorStallSec) || 30}s` : '已关闭';
+        badge.className = `td-mode-tag ${nextVal ? 'ok' : 'is-ignored'}`;
+      }
+      notify('info', nextVal ? '已开启悬浮球 API 监控气泡' : '已关闭悬浮球 API 监控气泡');
+      return true;
+    }
+    if (action === 'apply-api-monitor-thresholds') {
+      const slowRaw = Number(modalLayerEl?.querySelector('#td-apimon-slow-input')?.value);
+      const stallRaw = Number(modalLayerEl?.querySelector('#td-apimon-stall-input')?.value);
+      if (Number.isNaN(slowRaw) || Number.isNaN(stallRaw)) {
+        notify('warning', '请输入有效的秒数');
+        return true;
+      }
+      const slowSec = Math.max(10, Math.min(300, Math.round(slowRaw)));
+      const stallSec = Math.max(10, Math.min(300, Math.round(stallRaw)));
+      state.store.settings.apiMonitorSlowSec = slowSec;
+      state.store.settings.apiMonitorStallSec = stallSec;
+      saveStore(state.store);
+      const slowEl = modalLayerEl?.querySelector('#td-apimon-slow-input');
+      const stallEl = modalLayerEl?.querySelector('#td-apimon-stall-input');
+      if (slowEl) slowEl.value = String(slowSec);
+      if (stallEl) stallEl.value = String(stallSec);
+      const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
+      if (badge && state.store.settings.enableApiMonitorBubble !== false) {
+        badge.textContent = `${slowSec}s / ${stallSec}s`;
+      }
+      notify('success', `已更新预警阈值：首响 ${slowSec}s / 停滞 ${stallSec}s`);
+      return true;
+    }
+    if (action === 'test-api-monitor-bubble') {
+      const kind = actionEl.getAttribute('data-kind') === 'warn' ? 'warn' : 'error';
+      uiCtx.triggerTestApiBubble?.(kind);
       return true;
     }
     if (action === 'trigger-orb-upload') { modalLayerEl?.querySelector('#td-orb-img-input')?.click(); return true; }

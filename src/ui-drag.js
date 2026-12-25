@@ -132,6 +132,7 @@ export function applyOrbVisualState() {
 
   orbEl.style.left = `${Math.round(vp.x + idleInfo.x)}px`;
   orbEl.style.top = `${Math.round(vp.y + idleInfo.y)}px`;
+  uiCtx.positionOrbBubble?.();
 }
 
 export function positionLitePanel() {
@@ -330,6 +331,7 @@ export function repositionUI() {
     }
   }
   if (state.liteOpen) positionLitePanel();
+  uiCtx.positionOrbBubble?.();
   syncOverlayBounds();
 }
 
@@ -386,6 +388,7 @@ function onOrbPointerMove(e) {
   state.store.settings.orbPosition = clamped;
   orbEl.style.left = `${Math.round(vp.x + clamped.x)}px`; orbEl.style.top = `${Math.round(vp.y + clamped.y)}px`;
   if (state.liteOpen) positionLitePanel();
+  uiCtx.positionOrbBubble?.();
 }
 
 function onOrbPointerUp(e) {

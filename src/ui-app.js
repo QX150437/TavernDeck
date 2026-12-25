@@ -51,6 +51,9 @@ import { personasUiModule, flushPersonaAiDraft } from './ui-personas.js';
 import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
 import { mvuUiModule } from './ui-mvu.js';
 import { apiManagerUiModule } from './ui-api-manager.js';
+import {
+  apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble,
+} from './ui-api-monitor.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
 import { toolsUiModule } from './ui-tools.js';
 import { helpUiModule, renderHelpModal } from './ui-help.js';
@@ -76,6 +79,7 @@ const UI_MODULES = [
   favoritesUiModule,
   notesUiModule,
   apiManagerUiModule,
+  apiMonitorUiModule,
   settingsUiModule,
   toolsUiModule,
 ];
@@ -1492,6 +1496,8 @@ export function mountUI() {
     syncOverlayBounds,
     repositionUI,
     positionLitePanel,
+    positionOrbBubble,
+    triggerTestApiBubble,
     applyOrbVisualState,
     renderOrb,
     renderMain,
@@ -1515,6 +1521,7 @@ export function mountUI() {
 
   bindDragListeners();
   initSelectionQuickBar();
+  initApiMonitor();
   rootEl.addEventListener('click', handleRootClickCapture, true);
   rootEl.addEventListener('click', handleRootClick);
   rootEl.addEventListener('input', handleRootInput);
@@ -1529,6 +1536,7 @@ export function mountUI() {
 export function cleanupDOM() {
   unbindDragListeners();
   destroySelectionQuickBar();
+  destroyApiMonitor();
   cleanupNativeUiHooks();
   if (editHistory.timer) clearTimeout(editHistory.timer);
   if (state.previewCtx?.type === 'charDetail' && state.previewCtx.pendingAvatarUrl) {

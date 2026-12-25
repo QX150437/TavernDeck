@@ -347,6 +347,9 @@ export function createDefaultStore() {
         jailbreakPreset: '',
         model: '',
       },
+      enableApiMonitorBubble: true,
+      apiMonitorSlowSec: 45,
+      apiMonitorStallSec: 30,
       captureHostLogs: true,
       confirmOptions: Object.assign({}, DEFAULT_CONFIRM_OPTIONS),
       unlockOrbSliders: false,
@@ -461,6 +464,11 @@ export function loadStore() {
       def.settings.collapsedEntryItems,
       (raw.settings && raw.settings.collapsedEntryItems) || {},
     );
+    settings.enableApiMonitorBubble = raw.settings?.enableApiMonitorBubble !== false;
+    const rawSlowSec = Number(raw.settings?.apiMonitorSlowSec);
+    settings.apiMonitorSlowSec = (!Number.isNaN(rawSlowSec) && rawSlowSec >= 10 && rawSlowSec <= 300) ? Math.round(rawSlowSec) : 45;
+    const rawStallSec = Number(raw.settings?.apiMonitorStallSec);
+    settings.apiMonitorStallSec = (!Number.isNaN(rawStallSec) && rawStallSec >= 10 && rawStallSec <= 300) ? Math.round(rawStallSec) : 30;
     settings.captureHostLogs = raw.settings?.captureHostLogs !== false;
     settings.confirmOptions = Object.assign(
       {},

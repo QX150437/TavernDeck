@@ -32,7 +32,7 @@ const OWN_FILES = [
   'edit-draft.js', 'ui-personas.js', 'ui-ai-ref.js', 'ui-regex-test.js',
   'storage-backend.js', 'storage-diag.js', 'store.js', 'fav-render.js', 'ui-favorites.js', 'ui-notes.js',
   'character-manager.js', 'ui-characters.js', 'api-manager.js', 'ui-api-manager.js',
-  'ui-regex-manager.js',
+  'ui-regex-manager.js', 'ui-api-monitor.js',
 ];
 
 function isOwnSource(text) {
