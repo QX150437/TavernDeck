@@ -248,7 +248,7 @@ export function clearMergeDraft(kind) {
 }
 
 export const DEFAULT_TOOLS_LAYOUT = {
-  common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
+  common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes', 'assistCenter'],
   tools: ['snapshots', 'presetMerge', 'wbMerge', 'regexManager', 'apiManager'],
   system: ['storageManager', 'logs'],
 };
@@ -306,6 +306,8 @@ export function createDefaultStore() {
       orbImageFit: 'cover',
       groupTextColor: '',
       entryTextColor: '',
+      customThemes: [],
+      customOrbStyles: [],
       collapseNativePresetSettings: false,
       renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
@@ -346,6 +348,29 @@ export function createDefaultStore() {
         proxyPreset: '',
         jailbreakPreset: '',
         model: '',
+      },
+      enableApiMonitorBubble: true,
+      enableApiMonitorRing: true,
+      apiMonitorSlowSec: 45,
+      apiMonitorStallSec: 30,
+      apiChannelQuotas: {},
+      companionConfig: {
+        enabled: true,
+        mode: 'local',
+        nickname: '小酒',
+        personaId: 'caring',
+        customPersona: '',
+        personaOverrides: {},
+        greetOnOpen: true,
+        careLongPlay: true,
+        careLongPlayMin: 60,
+        proactive: false,
+        proactiveLevel: 'normal',
+        dndEnabled: false,
+        dndStartHour: 1,
+        dndEndHour: 8,
+        autoCompressThreshold: 16,
+        customLines: [],
       },
       captureHostLogs: true,
       confirmOptions: Object.assign({}, DEFAULT_CONFIRM_OPTIONS),
@@ -433,6 +458,12 @@ export function loadStore() {
       settings.orbImage = '';
     }
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
+    settings.customThemes = Array.isArray(raw.settings?.customThemes)
+      ? raw.settings.customThemes.filter((t) => t && typeof t === 'object' && t.id && t.vars && typeof t.vars === 'object')
+      : [];
+    settings.customOrbStyles = Array.isArray(raw.settings?.customOrbStyles)
+      ? raw.settings.customOrbStyles.filter((o) => o && typeof o === 'object' && o.id && o.bg)
+      : [];
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;
     settings.orbAutoEdge = raw.settings?.orbAutoEdge !== false;
@@ -461,6 +492,51 @@ export function loadStore() {
       def.settings.collapsedEntryItems,
       (raw.settings && raw.settings.collapsedEntryItems) || {},
     );
+    settings.enableApiMonitorBubble = raw.settings?.enableApiMonitorBubble !== false;
+    settings.enableApiMonitorRing = raw.settings?.enableApiMonitorRing !== false;
+    const rawSlowSec = Number(raw.settings?.apiMonitorSlowSec);
+    settings.apiMonitorSlowSec = (!Number.isNaN(rawSlowSec) && rawSlowSec >= 10 && rawSlowSec <= 300) ? Math.round(rawSlowSec) : 45;
+    const rawStallSec = Number(raw.settings?.apiMonitorStallSec);
+    settings.apiMonitorStallSec = (!Number.isNaN(rawStallSec) && rawStallSec >= 10 && rawStallSec <= 300) ? Math.round(rawStallSec) : 30;
+    const rawComp = (raw.settings && raw.settings.companionConfig) || {};
+    const compPlayMin = Number(rawComp.careLongPlayMin);
+    const compThr = Number(rawComp.autoCompressThreshold);
+    settings.companionConfig = {
+      enabled: rawComp.enabled !== false,
+      mode: rawComp.mode === 'ai' ? 'ai' : 'local',
+      nickname: typeof rawComp.nickname === 'string' && rawComp.nickname.trim() ? rawComp.nickname.trim() : '小酒',
+      personaId: ['caring', 'tsundere', 'concise', 'custom'].includes(rawComp.personaId) ? rawComp.personaId : 'caring',
+      customPersona: typeof rawComp.customPersona === 'string' ? rawComp.customPersona : '',
+      personaOverrides: (rawComp.personaOverrides && typeof rawComp.personaOverrides === 'object' && !Array.isArray(rawComp.personaOverrides))
+        ? Object.fromEntries(
+          Object.entries(rawComp.personaOverrides)
+            .filter(([k, v]) => ['caring', 'tsundere', 'concise'].includes(k) && typeof v === 'string' && v.trim())
+            .map(([k, v]) => [k, v.trim()]),
+        )
+        : {},
+      greetOnOpen: rawComp.greetOnOpen !== false,
+      careLongPlay: rawComp.careLongPlay !== false,
+      careLongPlayMin: (!Number.isNaN(compPlayMin) && compPlayMin >= 15 && compPlayMin <= 360) ? Math.round(compPlayMin) : 60,
+      proactive: !!rawComp.proactive,
+      proactiveLevel: ['soft', 'normal', 'lively'].includes(rawComp.proactiveLevel) ? rawComp.proactiveLevel : 'normal',
+      dndEnabled: !!rawComp.dndEnabled,
+      dndStartHour: Number.isFinite(Number(rawComp.dndStartHour)) ? Math.max(0, Math.min(23, Math.floor(Number(rawComp.dndStartHour)))) : 1,
+      dndEndHour: Number.isFinite(Number(rawComp.dndEndHour)) ? Math.max(0, Math.min(23, Math.floor(Number(rawComp.dndEndHour)))) : 8,
+      autoCompressThreshold: (!Number.isNaN(compThr) && compThr >= 8 && compThr <= 60) ? Math.round(compThr) : 16,
+      customLines: Array.isArray(rawComp.customLines) ? rawComp.customLines.filter((x) => typeof x === 'string' && x.trim()) : [],
+    };
+    const rawQuotas = (raw.settings && raw.settings.apiChannelQuotas && typeof raw.settings.apiChannelQuotas === 'object' && !Array.isArray(raw.settings.apiChannelQuotas))
+      ? raw.settings.apiChannelQuotas
+      : {};
+    const nextQuotas = {};
+    Object.keys(rawQuotas).forEach((ck) => {
+      const q = rawQuotas[ck];
+      if (!ck || !q || typeof q !== 'object') return;
+      const cLim = Math.max(0, Math.round(Number(q.dailyCallLimit) || 0));
+      const tLim = Math.max(0, Math.round(Number(q.dailyTokenLimit) || 0));
+      if (cLim > 0 || tLim > 0) nextQuotas[ck] = { dailyCallLimit: cLim, dailyTokenLimit: tLim };
+    });
+    settings.apiChannelQuotas = nextQuotas;
     settings.captureHostLogs = raw.settings?.captureHostLogs !== false;
     settings.confirmOptions = Object.assign(
       {},
@@ -1165,9 +1241,15 @@ export function getStorageDiagnostics() {
   const favMeta = extObj.favoritesMeta && typeof extObj.favoritesMeta === 'object' ? extObj.favoritesMeta : null;
   const noteMeta = extObj.notesMeta && typeof extObj.notesMeta === 'object' ? extObj.notesMeta : null;
   const apiSecretsMeta = extObj.apiSecretsMeta && typeof extObj.apiSecretsMeta === 'object' ? extObj.apiSecretsMeta : null;
+  const companionMeta = extObj.companionMeta && typeof extObj.companionMeta === 'object' ? extObj.companionMeta : null;
+  const aiHistoryMeta = extObj.aiHistoryMeta && typeof extObj.aiHistoryMeta === 'object' ? extObj.aiHistoryMeta : null;
+  const companionMetaBytes = companionMeta ? getUtf8ByteLength(JSON.stringify(companionMeta)) : 0;
+  const aiHistoryMetaBytes = aiHistoryMeta ? getUtf8ByteLength(JSON.stringify(aiHistoryMeta)) : 0;
   const favoritesBytes = Number(favMeta?.bytes) || 0;
   const notesBytes = Number(noteMeta?.bytes) || 0;
   const apiSecretsBytes = Number(apiSecretsMeta?.bytes) || 0;
+  const companionBytes = Number(companionMeta?.bytes) || 0;
+  const aiHistoryBytes = Number(aiHistoryMeta?.bytes) || 0;
 
   const knownExtKeys = new Set([
     'mvuStarred', 'aiEditDrafts', 'aiInstructionTemplates',
@@ -1177,6 +1259,7 @@ export function getStorageDiagnostics() {
     'customApis', 'apiSecretsMeta', 'apiSecurity',
     'entryAliases',
     'personaTemplates', 'ignoredLocalStorageKeys', 'lsTrashMeta', 'favBodyExtractTags',
+    'companionMeta', 'aiHistoryMeta',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(
@@ -1309,6 +1392,8 @@ export function getStorageDiagnostics() {
       ignoredVarItems,
       backendLogMetaBytes: backendLogMetaBytes + backendHostLogMetaBytes,
       backendLogMetaCount: Object.keys(backendLogMetaMap).length + Object.keys(backendHostLogMetaMap).length,
+      companionMetaBytes,
+      aiHistoryMetaBytes,
       otherExtBytes,
       otherExtKeys,
     },
@@ -1337,7 +1422,22 @@ export function getStorageDiagnostics() {
         bytes: apiSecretsBytes,
         updatedAt: Number(apiSecretsMeta.updatedAt) || 0,
       } : null,
-      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes,
+      companionMeta: companionMeta ? {
+        fileName: normalizeBackendFileName(companionMeta.fileName) || 'taverndeck_companion_memory.json',
+        msgCount: Number(companionMeta.msgCount) || 0,
+        hasSummary: !!companionMeta.hasSummary,
+        bytes: companionBytes,
+        updatedAt: Number(companionMeta.updatedAt) || 0,
+      } : null,
+      aiHistoryMeta: aiHistoryMeta ? {
+        fileName: normalizeBackendFileName(aiHistoryMeta.fileName) || 'taverndeck_ai_history.json',
+        count: Number(aiHistoryMeta.count) || 0,
+        todayCalls: Number(aiHistoryMeta.todayCalls) || 0,
+        todayTokens: Number(aiHistoryMeta.todayTokens) || 0,
+        bytes: aiHistoryBytes,
+        updatedAt: Number(aiHistoryMeta.updatedAt) || 0,
+      } : null,
+      totalBytes: backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes + companionBytes + aiHistoryBytes,
       items: backendItems,
       logItems: Object.values(backendLogMetaMap)
         .filter((it) => it && it.date)
@@ -1393,7 +1493,7 @@ export function getStorageDiagnostics() {
       orphanCount: orphanPayloadIds.length,
       missingPayloadCount: missingPayloadSnaps.length,
     },
-    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes + tdLocalStorageBytes,
+    grandTotalBytes: globalTotalBytes + backendTotalBytes + backendLogTotalBytes + backendHostLogTotalBytes + favoritesBytes + notesBytes + apiSecretsBytes + companionBytes + aiHistoryBytes + tdLocalStorageBytes,
   };
 }
 

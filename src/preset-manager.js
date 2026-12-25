@@ -762,10 +762,21 @@ export async function importPresetWithAutoConfirm(targetName, rawText, rawObj = 
 
   if (hasTH('importRawPreset')) {
     await withAutoConfirmPresetImport(async () => {
-      const ok = await callTH('importRawPreset', `${cleanName}.json`, jsonStr);
+      const ok = await callTH('importRawPreset', cleanName, jsonStr);
       if (ok === false) throw new Error('importRawPreset 返回失败');
       await new Promise((r) => setTimeout(r, 450));
     });
+    if (hasTH('getPresetNames') && hasTH('renamePreset')) {
+      try {
+        const names = callTH('getPresetNames') || [];
+        const withExt = `${cleanName}.json`;
+        if (!names.includes(cleanName) && names.includes(withExt)) {
+          await callTH('renamePreset', withExt, cleanName);
+        }
+      } catch (e) {
+        logWarn('清理导入预设 .json 后缀失败', e);
+      }
+    }
     return cleanName;
   }
 

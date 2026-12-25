@@ -1,12 +1,9 @@
 import {
   APP_NAME, APP_CN, APP_VERSION, STORAGE_KEY, SCHEMA_VERSION,
-  escapeHtml, genId, notify, normalizeColorInput,
-  syncNotifyRuntimeConfig, showToastElement, logWarn, logError,
+  escapeHtml, genId, notify, normalizeColorInput, logWarn, logError,
 } from './utils.js';
 import { state, saveStore, DEFAULT_CONFIRM_OPTIONS } from './store.js';
-import {
-  syncNativePresetCollapse, syncNativeToastHook, getTopBarPositionOptions,
-} from './native-ui.js';
+import { getTopBarPositionOptions } from './native-ui.js';
 import { insertFromUnusedAt, movePromptsBatchBeforeIndex } from './preset-manager.js';
 import { moveWorldbookEntriesBatchBeforeIndex } from './worldbook-manager.js';
 import {
@@ -101,39 +98,6 @@ const CONFIRM_OPT_META = {
     ],
   },
 };
-
-function getBrowserFullscreenEl() {
-  if (typeof document === 'undefined') return null;
-  return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
-}
-
-function isBrowserFullscreenSupported() {
-  if (typeof document === 'undefined') return false;
-  const root = document.documentElement;
-  return !!(
-    document.fullscreenEnabled
-    || document.webkitFullscreenEnabled
-    || root?.requestFullscreen
-    || root?.webkitRequestFullscreen
-    || root?.msRequestFullscreen
-  );
-}
-
-async function toggleBrowserFullscreen() {
-  const fsEl = getBrowserFullscreenEl();
-  if (fsEl) {
-    if (typeof document.exitFullscreen === 'function') await document.exitFullscreen();
-    else if (typeof document.webkitExitFullscreen === 'function') await document.webkitExitFullscreen();
-    else if (typeof document.msExitFullscreen === 'function') await document.msExitFullscreen();
-    return false;
-  }
-  const el = document.documentElement;
-  if (typeof el.requestFullscreen === 'function') await el.requestFullscreen();
-  else if (typeof el.webkitRequestFullscreen === 'function') await el.webkitRequestFullscreen();
-  else if (typeof el.msRequestFullscreen === 'function') await el.msRequestFullscreen();
-  else throw new Error('当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”使用）');
-  return true;
-}
 
 function drawOrbCropCanvas() {
   const previewLayerEl = uiCtx.getPreviewLayer();
@@ -252,27 +216,11 @@ function loadOrbImageForCrop(file) {
 function syncSettingsBadges(modalLayerEl) {
   if (!modalLayerEl) return;
   const s = state.store.settings;
-  const nativeCount = (s.collapseNativePresetSettings ? 1 : 0)
-    + (s.renderNativeOnToggle ? 1 : 0)
-    + (s.autoScrollToBottomOnChatOpen ? 1 : 0)
-    + (s.autoScrollToNewMessageTop ? 1 : 0)
-    + (s.enableSelectionQuickBar !== false ? 1 : 0)
-    + (s.takeoverNativeToast ? 1 : 0);
-  const nativeEl = modalLayerEl.querySelector("[data-role='settings-native-badge']");
-  if (nativeEl) nativeEl.textContent = `已开 ${nativeCount}/6`;
-
   const entryCount = (s.showOrb !== false ? 1 : 0)
     + (s.enableTopBarButton ? 1 : 0)
     + (s.enableExtButton ? 1 : 0);
   const entryEl = modalLayerEl.querySelector("[data-role='settings-entry-badge']");
   if (entryEl) entryEl.textContent = `已开 ${entryCount}/3`;
-
-  const tdToastThemeObj = TOAST_THEME_OPTIONS.find((o) => o.id === (s.tdToastTheme || 'panel')) || TOAST_THEME_OPTIONS[0];
-  const toastEl = modalLayerEl.querySelector("[data-role='settings-toast-badge']");
-  if (toastEl) {
-    toastEl.textContent = s.tdSilentToast ? '静默' : tdToastThemeObj.name;
-    toastEl.className = `td-mode-tag ${s.tdSilentToast ? 'single' : 'ok'}`;
-  }
 
   const collapseEl = modalLayerEl.querySelector("[data-role='settings-collapse-badge']");
   if (collapseEl) {
@@ -367,7 +315,7 @@ export function renderSelectPopup() {
   const layer = uiCtx.getSelectLayer();
   if (!layer) return;
   const sp = state.selectPopup;
-  if (!sp || (!state.panelOpen && !state.liteOpen)) {
+  if (!sp || (!state.panelOpen && !state.liteOpen && sp.type !== 'apiMonitorDetail' && sp.type !== 'companionMemory' && sp.type !== 'companionLines')) {
     layer.classList.remove('is-open');
     layer.innerHTML = '';
     return;
@@ -482,6 +430,15 @@ export function renderSelectPopup() {
 
   if (sp.type === 'theme') {
     const curVal = state.store.settings.theme || 'dark';
+    const customThemes = Array.isArray(state.store.settings.customThemes) ? state.store.settings.customThemes : [];
+    const customHtml = customThemes.map((t) => `
+      <div style='display:flex;gap:5px;align-items:center;'>
+        <button type='button' class='td-select-option ${t.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(t.id)}' style='flex:1;min-width:0;'>
+          <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(t.vars?.['--td-accent'] || '#6366f1')};'></span><span class='td-select-option-name'>${escapeHtml(t.name || '自定义主题')}</span></span>
+          <span class='td-mode-tag ${t.id === curVal ? 'multi' : 'ok'}'>${t.id === curVal ? '当前' : 'AI生成'}</span>
+        </button>
+        <button type='button' class='td-btn sm icon-only danger' data-action='delete-custom-theme' data-id='${escapeHtml(t.id)}' title='删除自定义主题'>${ICONS.trash}</button>
+      </div>`).join('');
     const itemsHtml = THEME_OPTIONS.map((o) => `
       <button type='button' class='td-select-option ${o.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(o.id)}'>
         <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(o.swatch)};'></span><span class='td-select-option-name'>${escapeHtml(o.name)}</span></span>
@@ -491,7 +448,10 @@ export function renderSelectPopup() {
     layer.innerHTML = `
       <div class='td-modal td-modal-sm'>
         <div class='td-modal-head'><div class='td-modal-title'>选择界面主题</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
-        <div class='td-modal-body'><div class='td-select-list'>${itemsHtml}</div></div>
+        <div class='td-modal-body' style='gap:8px;'>
+          <button type='button' class='td-btn primary' data-action='comp-gen-theme' style='width:100%;'>${ICONS.sparkles} 让陪伴助手生成新主题</button>
+          <div class='td-select-list td-scroll' style='max-height:360px;overflow-y:auto;'>${customHtml}${itemsHtml}</div>
+        </div>
       </div>`;
     uiCtx.syncOverlayBounds();
     return;
@@ -499,9 +459,19 @@ export function renderSelectPopup() {
 
   if (sp.type === 'orbStyle') {
     const curVal = state.store.settings.orbStyle || 'indigo';
+    const customOrbs = Array.isArray(state.store.settings.customOrbStyles) ? state.store.settings.customOrbStyles : [];
     const isPreset = ORB_STYLE_OPTIONS.some((o) => o.id === curVal);
-    const customVal = isPreset ? '' : curVal;
+    const isCustomOrb = customOrbs.some((o) => o.id === curVal);
+    const customVal = (isPreset || isCustomOrb) ? '' : curVal;
     const nativeVal = /^#[0-9a-fA-F]{6}$/.test(customVal) ? customVal : '#6366f1';
+    const customHtml = customOrbs.map((o) => `
+      <div style='display:flex;gap:5px;align-items:center;'>
+        <button type='button' class='td-select-option ${o.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(o.id)}' style='flex:1;min-width:0;'>
+          <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(o.bg || '#6366f1')};'></span><span class='td-select-option-name'>${escapeHtml(o.name || '自定义悬浮球')}</span></span>
+          <span class='td-mode-tag ${o.id === curVal ? 'multi' : 'ok'}'>${o.id === curVal ? '当前' : 'AI生成'}</span>
+        </button>
+        <button type='button' class='td-btn sm icon-only danger' data-action='delete-custom-orb' data-id='${escapeHtml(o.id)}' title='删除自定义样式'>${ICONS.trash}</button>
+      </div>`).join('');
     const itemsHtml = ORB_STYLE_OPTIONS.map((o) => `
       <button type='button' class='td-select-option ${o.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(o.id)}'>
         <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(o.swatch)};'></span><span class='td-select-option-name'>${escapeHtml(o.name)}</span></span>
@@ -511,7 +481,8 @@ export function renderSelectPopup() {
     layer.innerHTML = `
       <div class='td-modal td-modal-sm'>
         <div class='td-modal-head'><div class='td-modal-title'>选择悬浮球颜色样式</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
-        <div class='td-modal-body'>
+        <div class='td-modal-body' style='gap:8px;'>
+          <button type='button' class='td-btn primary' data-action='comp-gen-orb' style='width:100%;'>${ICONS.sparkles} 让陪伴助手生成悬浮球样式</button>
           <div class='td-field' style='padding:10px;border-radius:11px;background:var(--td-surface);border:1px solid var(--td-border-strong);'>
             <label class='td-label'>自定义颜色（支持粘贴 #RRGGBB / rgb(...) / 颜色名）</label>
             <div style='display:flex;align-items:center;gap:6px;'>
@@ -520,7 +491,7 @@ export function renderSelectPopup() {
               <button type='button' class='td-btn primary' data-action='select-popup-apply-color'>应用</button>
             </div>
           </div>
-          <div class='td-select-list td-scroll' style='max-height:310px;overflow-y:auto;'>${itemsHtml}</div>
+          <div class='td-select-list td-scroll' style='max-height:310px;overflow-y:auto;'>${customHtml}${itemsHtml}</div>
         </div>
       </div>`;
     uiCtx.syncOverlayBounds();
@@ -693,11 +664,15 @@ export const settingsUiModule = {
     if (m.type !== 'settings') return false;
     const prevScroll = modalLayerEl.querySelector('.td-modal-body')?.scrollTop || 0;
     const s = state.store.settings;
-    const themeObj = THEME_OPTIONS.find((t) => t.id === (s.theme || 'dark')) || THEME_OPTIONS[0];
+    const customThemeHit = (Array.isArray(s.customThemes) ? s.customThemes : []).find((t) => t && t.id === s.theme);
+    const themeObj = customThemeHit
+      ? { name: `${customThemeHit.name} (AI)`, swatch: customThemeHit.vars?.['--td-accent'] || '#6366f1' }
+      : (THEME_OPTIONS.find((t) => t.id === (s.theme || 'dark')) || THEME_OPTIONS[0]);
     const orbStyleVal = s.orbStyle || 'indigo';
     const orbStylePreset = ORB_STYLE_OPTIONS.find((o) => o.id === orbStyleVal);
-    const orbSwatch = orbStylePreset ? orbStylePreset.swatch : orbStyleVal;
-    const orbStyleLabel = orbStylePreset ? orbStylePreset.name : `自定义 (${orbStyleVal})`;
+    const customOrbHit = (Array.isArray(s.customOrbStyles) ? s.customOrbStyles : []).find((o) => o && o.id === orbStyleVal);
+    const orbSwatch = orbStylePreset ? orbStylePreset.swatch : (customOrbHit ? customOrbHit.bg : orbStyleVal);
+    const orbStyleLabel = orbStylePreset ? orbStylePreset.name : (customOrbHit ? `${customOrbHit.name} (AI)` : `自定义 (${orbStyleVal})`);
     const topPosOpts = getTopBarPositionOptions();
     const topPosName = (topPosOpts.find((o) => o.id === (s.topBarPosition || 'after_extensions')) || topPosOpts[0]).name;
     const gColor = s.groupTextColor || '';
@@ -708,16 +683,7 @@ export const settingsUiModule = {
     const unlockOrb = !!s.unlockOrbSliders;
     const showOrb = s.showOrb !== false, enableExt = !!s.enableExtButton, enableTopBar = !!s.enableTopBarButton;
     const enablePanelDrag = !!s.enablePanelDrag;
-    const enableDrag = !!s.enableDragSort, collapseNative = !!s.collapseNativePresetSettings;
-    const renderNativeOnToggle = !!s.renderNativeOnToggle;
-    const autoScrollBottom = !!s.autoScrollToBottomOnChatOpen;
-    const autoScrollNewTop = !!s.autoScrollToNewMessageTop;
-    const enableSelQuickBar = s.enableSelectionQuickBar !== false;
-    const takeoverNativeToast = !!s.takeoverNativeToast;
-    const nativeToastThemeObj = NATIVE_TOAST_THEME_OPTIONS.find((o) => o.id === (s.nativeToastTheme || 'glass')) || NATIVE_TOAST_THEME_OPTIONS[0];
-    const nativeToastPosObj = NATIVE_TOAST_POS_OPTIONS.find((o) => o.id === (s.nativeToastPosition || 'top-right')) || NATIVE_TOAST_POS_OPTIONS[0];
-    const tdToastThemeObj = TOAST_THEME_OPTIONS.find((o) => o.id === (s.tdToastTheme || 'panel')) || TOAST_THEME_OPTIONS[0];
-    const tdSilentToast = !!s.tdSilentToast;
+    const enableDrag = !!s.enableDragSort;
     const collapseGrp = s.collapseGroupActions !== false, grpCfg = s.collapsedGroupItems || {};
     const collapseEntry = s.collapseEntryActions !== false, entryCfg = s.collapsedEntryItems || {};
 
@@ -730,8 +696,6 @@ export const settingsUiModule = {
     const liteMaxH = Math.max(160, Math.round(vp.h - 16));
 
     const entryCount = (showOrb ? 1 : 0) + (enableTopBar ? 1 : 0) + (enableExt ? 1 : 0);
-    const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
-    const isBrowserFs = !!getBrowserFullscreenEl();
     const confirmOpts = Object.assign({}, DEFAULT_CONFIRM_OPTIONS, s.confirmOptions || {});
     const confirmKeys = Object.keys(DEFAULT_CONFIRM_OPTIONS);
     const confirmOnCount = confirmKeys.filter((k) => !!confirmOpts[k]).length;
@@ -769,113 +733,6 @@ export const settingsUiModule = {
                   <input type='file' id='td-orb-img-input' accept='image/*' style='display:none;' />
                   ${orbImg ? `<button type='button' class='td-btn sm danger' data-action='clear-orb-image'>恢复</button>` : ''}
                 </div>
-              </div>
-            </div>
-          </details>
-
-          <details class='td-storage-card td-storage-module' ${m.secToastOpen ? 'open' : ''}>
-            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secToastOpen'>
-              <span class='td-storage-module-title'>插件通知优化（徽标：TD）</span>
-              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}' data-role='settings-toast-badge'>${tdSilentToast ? '静默' : escapeHtml(tdToastThemeObj.name)}</span>
-            </summary>
-            <div class='td-storage-module-body'>
-              <div class='td-setting-row'>
-                <div style='display:flex;align-items:center;gap:10px;min-width:0;flex:1;'>
-                  <span class='td-swatch' style='background:${escapeHtml(tdToastThemeObj.swatch)};'></span>
-                  <div>
-                    <div class='td-setting-title'>插件通知 UI 主题</div>
-                    <div class='td-setting-desc'>当前：${escapeHtml(tdToastThemeObj.name)}</div>
-                  </div>
-                </div>
-                <div style='display:flex;gap:5px;flex-shrink:0;'>
-                  <button type='button' class='td-btn sm' data-action='preview-td-toast'>测试</button>
-                  <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='tdToastTheme'>选择</button>
-                </div>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>静默通知</div>
-                  <div class='td-setting-desc'>开启后仅警告和报错信息才弹窗通知，普通/成功提示仅记入运行日志</div>
-                </div>
-                <button type='button' class='td-switch ${tdSilentToast ? 'on' : ''}' data-action='toggle-td-silent-toast'></button>
-              </div>
-            </div>
-          </details>
-
-          <details class='td-storage-card td-storage-module' ${m.secNativeOpen ? 'open' : ''}>
-            <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secNativeOpen'>
-              <span class='td-storage-module-title'>酒馆原生界面辅助</span>
-              <span class='td-src-badge' data-role='settings-native-badge'>已开 ${nativeCount}/6</span>
-            </summary>
-            <div class='td-storage-module-body'>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>浏览器网页全屏</div>
-                  <div class='td-setting-desc'>隐藏浏览器地址栏与标签页（部分移动端浏览器如 iOS Safari 可能不支持）</div>
-                </div>
-                <button type='button' class='td-btn sm ${isBrowserFs ? 'primary' : ''}' data-action='toggle-browser-fullscreen' data-role='browser-fs-btn'>${isBrowserFs ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`}</button>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>折叠酒馆原生预设设定区域</div>
-                  <div class='td-setting-desc'>将酒馆预设下拉框下方的原生设定区域折叠，保留预设条目（可随时点横条原样展开）</div>
-                </div>
-                <button type='button' class='td-switch ${collapseNative ? 'on' : ''}' data-action='toggle-native-preset-collapse'></button>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>开关条目时重绘酒馆原生预设列表</div>
-                  <div class='td-setting-desc'>关闭后，通过总控台分组开关预设条目时不触发酒馆原生列表重绘，可显著减少大型预设卡顿（状态仍实时生效）</div>
-                </div>
-                <button type='button' class='td-switch ${renderNativeOnToggle ? 'on' : ''}' data-action='toggle-render-native-on-toggle'></button>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>打开对话自动跳到底部</div>
-                  <div class='td-setting-desc'>进入或切换对话时自动滚到底部，方便查看最新消息</div>
-                </div>
-                <button type='button' class='td-switch ${autoScrollBottom ? 'on' : ''}' data-action='toggle-auto-scroll-bottom'></button>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>自动滚动到新消息开头</div>
-                  <div class='td-setting-desc'>收到新的酒馆正文回复消息后，把该消息滚动到视口顶部，方便直接查看</div>
-                </div>
-                <button type='button' class='td-switch ${autoScrollNewTop ? 'on' : ''}' data-action='toggle-auto-scroll-new-msg-top'></button>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>聊天划线快捷收藏/记笔记浮条</div>
-                  <div class='td-setting-desc'>在聊天正文中选中文字时弹出快捷浮条，一键收藏词句、收藏全文或记为笔记</div>
-                </div>
-                <button type='button' class='td-switch ${enableSelQuickBar ? 'on' : ''}' data-action='toggle-selection-quick-bar'></button>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>接管酒馆全部 UI 通知</div>
-                  <div class='td-setting-desc'>开启后替换酒馆原生通知弹窗（徽标：ST，默认右上角以防与插件通知混淆）</div>
-                </div>
-                <button type='button' class='td-switch ${takeoverNativeToast ? 'on' : ''}' data-action='toggle-native-toast-takeover'></button>
-              </div>
-              <div class='td-setting-row' data-role='native-toast-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
-                <div style='display:flex;align-items:center;gap:10px;min-width:0;flex:1;'>
-                  <span class='td-swatch' style='background:${escapeHtml(nativeToastThemeObj.swatch)};'></span>
-                  <div>
-                    <div class='td-setting-title'>酒馆通知 UI 主题</div>
-                    <div class='td-setting-desc'>当前：${escapeHtml(nativeToastThemeObj.name)}</div>
-                  </div>
-                </div>
-                <div style='display:flex;gap:5px;flex-shrink:0;'>
-                  <button type='button' class='td-btn sm' data-action='preview-native-toast'>测试</button>
-                  <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='nativeToastTheme'>选择</button>
-                </div>
-              </div>
-              <div class='td-setting-row' data-role='native-toast-pos-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
-                <div>
-                  <div class='td-setting-title'>酒馆通知显示位置</div>
-                  <div class='td-setting-desc'>当前：${escapeHtml(nativeToastPosObj.name)}</div>
-                </div>
-                <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='nativeToastPosition'>选择位置</button>
               </div>
             </div>
           </details>
@@ -1103,6 +960,46 @@ export const settingsUiModule = {
       if (sec) state.modal[sec] = !state.modal[sec];
       return true;
     }
+    if (action === 'delete-custom-theme') {
+      const tid = actionEl.getAttribute('data-id') || '';
+      const target = (state.store.settings.customThemes || []).find((t) => t && t.id === tid);
+      if (!target) return true;
+      confirmBySetting('deleteData', {
+        title: '删除自定义主题确认',
+        message: `确定要删除主题「${target.name}」吗？`,
+        confirmText: '确认删除',
+        onConfirm: () => {
+          state.store.settings.customThemes = (state.store.settings.customThemes || []).filter((t) => t && t.id !== tid);
+          if (state.store.settings.theme === tid) state.store.settings.theme = 'dark';
+          saveStore(state.store);
+          uiCtx.applyThemeAttributes();
+          renderSelectPopup();
+          if (state.modal?.type === 'settings') uiCtx.renderModal();
+          notify('info', `已删除自定义主题「${target.name}」`);
+        },
+      });
+      return true;
+    }
+    if (action === 'delete-custom-orb') {
+      const oid = actionEl.getAttribute('data-id') || '';
+      const target = (state.store.settings.customOrbStyles || []).find((o) => o && o.id === oid);
+      if (!target) return true;
+      confirmBySetting('deleteData', {
+        title: '删除自定义悬浮球样式确认',
+        message: `确定要删除悬浮球样式「${target.name}」吗？`,
+        confirmText: '确认删除',
+        onConfirm: () => {
+          state.store.settings.customOrbStyles = (state.store.settings.customOrbStyles || []).filter((o) => o && o.id !== oid);
+          if (state.store.settings.orbStyle === oid) state.store.settings.orbStyle = 'indigo';
+          saveStore(state.store);
+          uiCtx.applyThemeAttributes();
+          renderSelectPopup();
+          if (state.modal?.type === 'settings') uiCtx.renderModal();
+          notify('info', `已删除悬浮球样式「${target.name}」`);
+        },
+      });
+      return true;
+    }
     if (action === 'trigger-orb-upload') { modalLayerEl?.querySelector('#td-orb-img-input')?.click(); return true; }
     if (action === 'clear-orb-image') {
       confirmBySetting('discardDraft', {
@@ -1275,7 +1172,7 @@ export const settingsUiModule = {
       else if (t === 'nativeToastPosition') state.store.settings.nativeToastPosition = val || 'top-right';
       saveStore(state.store); uiCtx.applyThemeAttributes(); uiCtx.syncTopBarUI();
       state.selectPopup = null; renderSelectPopup();
-      if (state.modal?.type === 'settings') uiCtx.renderModal();
+      if (state.modal?.type === 'settings' || state.modal?.type === 'assistCenter') uiCtx.renderModal();
       return true;
     }
     if (action === 'select-popup-apply-color' && state.selectPopup) {
@@ -1291,115 +1188,6 @@ export const settingsUiModule = {
       return true;
     }
 
-    if (action === 'toggle-td-silent-toast') {
-      const nextVal = !state.store.settings.tdSilentToast;
-      state.store.settings.tdSilentToast = nextVal;
-      saveStore(state.store);
-      syncNotifyRuntimeConfig(state.store.settings);
-      actionEl.classList.toggle('on', nextVal);
-      syncSettingsBadges(modalLayerEl);
-      notify(nextVal ? 'warning' : 'info', nextVal ? '已开启静默通知：仅警告和报错弹窗' : '已关闭静默通知：恢复全部插件弹窗', { forceShow: true });
-      return true;
-    }
-    if (action === 'preview-td-toast') {
-      notify('success', '这是一条 TavernDeck 插件通知预览', { forceShow: true });
-      return true;
-    }
-    if (action === 'toggle-browser-fullscreen') {
-      if (!isBrowserFullscreenSupported()) {
-        notify('warning', '当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”获得全屏体验）');
-        return true;
-      }
-      toggleBrowserFullscreen()
-        .then((entered) => {
-          const btn = modalLayerEl?.querySelector("[data-role='browser-fs-btn']");
-          if (btn) {
-            btn.classList.toggle('primary', entered);
-            btn.innerHTML = entered ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`;
-          }
-          setTimeout(() => uiCtx.repositionUI(), 80);
-          notify('success', entered ? '已进入浏览器全屏模式' : '已退出浏览器全屏模式');
-        })
-        .catch((err) => {
-          logWarn('切换浏览器全屏失败', err);
-          notify('warning', `切换全屏失败: ${err?.message || err}`);
-        });
-      return true;
-    }
-    if (action === 'toggle-native-preset-collapse') {
-      const nextVal = !state.store.settings.collapseNativePresetSettings;
-      state.store.settings.collapseNativePresetSettings = nextVal;
-      saveStore(state.store); actionEl.classList.toggle('on', nextVal); syncNativePresetCollapse();
-      syncSettingsBadges(modalLayerEl);
-      notify('info', nextVal ? '已折叠酒馆原生预设设定区域' : '已展开酒馆原生预设设定区域');
-      return true;
-    }
-    if (action === 'toggle-render-native-on-toggle') {
-      const nextVal = !state.store.settings.renderNativeOnToggle;
-      state.store.settings.renderNativeOnToggle = nextVal;
-      saveStore(state.store);
-      panelMainEl?.querySelectorAll("[data-action='toggle-render-native-on-toggle']").forEach((el) => el.classList.toggle('on', nextVal));
-      modalLayerEl?.querySelectorAll("[data-action='toggle-render-native-on-toggle']").forEach((el) => el.classList.toggle('on', nextVal));
-      syncSettingsBadges(modalLayerEl);
-      notify('info', nextVal ? '已开启：开关条目时同步重绘酒馆原生预设列表' : '已关闭原生重绘：分组开关条目将跳过后台列表重绘以减少卡顿');
-      return true;
-    }
-    if (action === 'toggle-auto-scroll-bottom') {
-      const nextVal = !state.store.settings.autoScrollToBottomOnChatOpen;
-      state.store.settings.autoScrollToBottomOnChatOpen = nextVal;
-      saveStore(state.store);
-      actionEl.classList.toggle('on', nextVal);
-      syncSettingsBadges(modalLayerEl);
-      notify('info', nextVal ? '已开启：打开对话自动跳到底部' : '已关闭：打开对话自动跳到底部');
-      return true;
-    }
-    if (action === 'toggle-auto-scroll-new-msg-top') {
-      const nextVal = !state.store.settings.autoScrollToNewMessageTop;
-      state.store.settings.autoScrollToNewMessageTop = nextVal;
-      saveStore(state.store);
-      actionEl.classList.toggle('on', nextVal);
-      syncSettingsBadges(modalLayerEl);
-      notify('info', nextVal ? '已开启：自动滚动到新消息开头' : '已关闭：自动滚动到新消息开头');
-      return true;
-    }
-    if (action === 'toggle-selection-quick-bar') {
-      const nextVal = !(state.store.settings.enableSelectionQuickBar !== false);
-      state.store.settings.enableSelectionQuickBar = nextVal;
-      saveStore(state.store);
-      actionEl.classList.toggle('on', nextVal);
-      syncSettingsBadges(modalLayerEl);
-      notify('info', nextVal ? '已开启：聊天划线快捷浮条' : '已关闭：聊天划线快捷浮条');
-      return true;
-    }
-    if (action === 'toggle-native-toast-takeover') {
-      const nextVal = !state.store.settings.takeoverNativeToast;
-      state.store.settings.takeoverNativeToast = nextVal;
-      saveStore(state.store);
-      actionEl.classList.toggle('on', nextVal);
-      syncSettingsBadges(modalLayerEl);
-      syncNativeToastHook();
-      const themeRow = modalLayerEl?.querySelector("[data-role='native-toast-sub']");
-      const posRow = modalLayerEl?.querySelector("[data-role='native-toast-pos-sub']");
-      if (themeRow) themeRow.style.display = nextVal ? 'flex' : 'none';
-      if (posRow) posRow.style.display = nextVal ? 'flex' : 'none';
-      if (nextVal) {
-        const t = (typeof toastr !== 'undefined' ? toastr : null) || window.toastr;
-        if (t && typeof t.info === 'function') t.info('酒馆原生通知已由 TavernDeck 接管美化', 'SillyTavern');
-        else showToastElement({ channel: 'native', kind: 'info', title: 'SillyTavern', message: '酒馆原生通知已由 TavernDeck 接管美化', sourceBadge: 'ST' });
-      } else {
-        notify('info', '已恢复酒馆原生通知样式');
-      }
-      return true;
-    }
-    if (action === 'preview-native-toast') {
-      const t = (typeof toastr !== 'undefined' ? toastr : null) || window.toastr;
-      if (t && typeof t.info === 'function' && state.store.settings.takeoverNativeToast) {
-        t.info('这是一条模拟的酒馆原生 UI 通知预览', 'SillyTavern');
-      } else {
-        showToastElement({ channel: 'native', kind: 'info', title: 'SillyTavern', message: '这是一条模拟的酒馆原生 UI 通知预览', sourceBadge: 'ST' });
-      }
-      return true;
-    }
     if (action === 'toggle-entry-switch') {
       const key = actionEl.getAttribute('data-key'), s = state.store.settings;
       const cur = (key === 'enableExtButton' || key === 'enableTopBarButton') ? !!s[key] : s[key] !== false;

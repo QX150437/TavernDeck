@@ -279,6 +279,10 @@ export const toolsUiModule = {
                   <span class='td-src-badge'>${formatByteSize(gv.backendLogMetaBytes)}</span>
                 </div>
                 <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>陪伴助手与 AI 账本索引元数据</span>
+                  <span class='td-src-badge'>${formatByteSize((gv.companionMetaBytes || 0) + (gv.aiHistoryMetaBytes || 0))}</span>
+                </div>
+                <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>AI 指令模板 (${gv.aiTplsCount} 条)</span>
                   <span class='td-src-badge'>${formatByteSize(gv.aiTplsBytes)}</span>
                   <button type='button' class='td-btn sm' data-action='storage-open-mgr-popup' data-mgr-type='aiTpls'>管理</button>
@@ -345,6 +349,14 @@ export const toolsUiModule = {
                 <div class='td-storage-row'>
                   <span style='flex:1;font-size:12.5px;'>插件 API 密钥 (${bk.apiSecretsMeta ? (bk.apiSecretsMeta.encrypted ? '已加密' : '未加密') : '暂无'})</span>
                   <span class='td-src-badge'>${formatByteSize(bk.apiSecretsMeta?.bytes || 0)}</span>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>陪伴助手记忆 (${bk.companionMeta ? `${bk.companionMeta.msgCount} 条对话${bk.companionMeta.hasSummary ? ' · 含摘要' : ''}` : '暂无'})</span>
+                  <span class='td-src-badge'>${formatByteSize(bk.companionMeta?.bytes || 0)}</span>
+                </div>
+                <div class='td-storage-row'>
+                  <span style='flex:1;font-size:12.5px;'>AI 调用账本与结果回收站 (${bk.aiHistoryMeta ? `${bk.aiHistoryMeta.count} 条记录` : '暂无'})</span>
+                  <span class='td-src-badge'>${formatByteSize(bk.aiHistoryMeta?.bytes || 0)}</span>
                 </div>
               </div>
               </div>

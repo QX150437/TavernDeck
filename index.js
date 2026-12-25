@@ -18,6 +18,8 @@ import { repositionUI } from './src/ui-drag.js';
 import {
   mountUI, renderOrb, renderMain, renderLitePanel, syncExtensionButton, syncTopBarUI, mountExtensionSettingsPanel,
 } from './src/ui-app.js';
+import { onApiMonitorGenStarted, onApiMonitorGenEnded } from './src/ui-api-monitor.js';
+import { initCompanion } from './src/ui-companion.js';
 
 let booted = false;
 let initialSynced = false;
@@ -46,6 +48,7 @@ async function syncAndRefresh() {
     await refreshAllCatalogs();
     if (!initialSynced) {
       initialSynced = true;
+      initCompanion();
       logInfo(`已连接 TavernHelper 并完成首次同步（当前预设：${state.presetName || '未知'}）`);
       const st = getST();
       if (st?.getCurrentChatId?.() || st?.chatId) {
@@ -110,12 +113,12 @@ function bindTavernEvents() {
   ].filter(Boolean).forEach((evt) => es.on(evt, debouncedSync));
 
   if (et.CHAT_CHANGED) es.on(et.CHAT_CHANGED, () => onTavernChatChanged());
-  if (et.GENERATION_STARTED) es.on(et.GENERATION_STARTED, () => onTavernGenerationStarted());
+  if (et.GENERATION_STARTED) es.on(et.GENERATION_STARTED, () => { onTavernGenerationStarted(); onApiMonitorGenStarted(); });
   if (et.MESSAGE_RECEIVED) es.on(et.MESSAGE_RECEIVED, (msgId, type) => onTavernMessageReceived(msgId, type));
   if (et.CHARACTER_MESSAGE_RENDERED) {
     es.on(et.CHARACTER_MESSAGE_RENDERED, (msgId) => onTavernCharacterMessageRendered(msgId));
   }
-  if (et.GENERATION_ENDED) es.on(et.GENERATION_ENDED, (msgId) => onTavernGenerationEnded(msgId));
+  if (et.GENERATION_ENDED) es.on(et.GENERATION_ENDED, (msgId) => { onTavernGenerationEnded(msgId); onApiMonitorGenEnded(); });
 
   const debouncedMvuRefresh = (() => {
     let t = null;

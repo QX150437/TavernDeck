@@ -5,6 +5,8 @@ import { uiCtx, getOrbSize, setSuppressClickUntil } from './ui-common.js';
 let orbIdleTimer = null;
 let orbDragging = false;
 let orbMoved = false;
+let orbLongPressTimer = null;
+let orbLongPressFired = false;
 let orbDragStart = { x: 0, y: 0, orbX: 0, orbY: 0 };
 let winDragging = false;
 let winDragStart = { x: 0, y: 0, left: 0, top: 0 };
@@ -132,6 +134,8 @@ export function applyOrbVisualState() {
 
   orbEl.style.left = `${Math.round(vp.x + idleInfo.x)}px`;
   orbEl.style.top = `${Math.round(vp.y + idleInfo.y)}px`;
+  uiCtx.positionOrbBubble?.();
+  uiCtx.positionCompanionBubble?.();
 }
 
 export function positionLitePanel() {
@@ -330,6 +334,8 @@ export function repositionUI() {
     }
   }
   if (state.liteOpen) positionLitePanel();
+  uiCtx.positionOrbBubble?.();
+  uiCtx.positionCompanionBubble?.();
   syncOverlayBounds();
 }
 
@@ -367,11 +373,29 @@ export function bindBodyStickyScroll() {
   }, { passive: true });
 }
 
+function clearOrbLongPress() {
+  if (orbLongPressTimer) {
+    clearTimeout(orbLongPressTimer);
+    orbLongPressTimer = null;
+  }
+}
+
 function onOrbPointerDown(e) {
   const orbEl = uiCtx.getOrbEl();
   if (!orbEl || (e.button !== undefined && e.button !== 0)) return;
   e.preventDefault(); e.stopPropagation(); wakeOrb();
-  orbDragging = true; orbMoved = false; orbEl.classList.add('is-dragging');
+  orbDragging = true; orbMoved = false; orbLongPressFired = false; orbEl.classList.add('is-dragging');
+  clearOrbLongPress();
+  orbLongPressTimer = setTimeout(() => {
+    orbLongPressTimer = null;
+    if (orbDragging && !orbMoved) {
+      orbLongPressFired = true;
+      orbDragging = false;
+      orbEl.classList.remove('is-dragging');
+      setSuppressClickUntil(Date.now() + 450);
+      uiCtx.triggerCompanionOrbInteraction?.();
+    }
+  }, 520);
   const pos = getOrbPosition();
   orbDragStart = { x: e.clientX, y: e.clientY, orbX: pos.x, orbY: pos.y };
   if (orbEl.setPointerCapture && e.pointerId !== undefined) { try { orbEl.setPointerCapture(e.pointerId); } catch (err) {} }
@@ -381,14 +405,19 @@ function onOrbPointerMove(e) {
   const orbEl = uiCtx.getOrbEl();
   if (!orbDragging || !orbEl) return;
   const dx = e.clientX - orbDragStart.x, dy = e.clientY - orbDragStart.y;
-  if (Math.hypot(dx, dy) > 5) orbMoved = true; if (!orbMoved) return;
+  if (Math.hypot(dx, dy) > 5) { orbMoved = true; clearOrbLongPress(); }
+  if (!orbMoved) return;
   const vp = getViewportRect(), clamped = clampOrbPosition(orbDragStart.orbX + dx, orbDragStart.orbY + dy);
   state.store.settings.orbPosition = clamped;
   orbEl.style.left = `${Math.round(vp.x + clamped.x)}px`; orbEl.style.top = `${Math.round(vp.y + clamped.y)}px`;
   if (state.liteOpen) positionLitePanel();
+  uiCtx.positionOrbBubble?.();
+  uiCtx.positionCompanionBubble?.();
 }
 
 function onOrbPointerUp(e) {
+  clearOrbLongPress();
+  if (orbLongPressFired) { orbLongPressFired = false; return; }
   const orbEl = uiCtx.getOrbEl();
   if (!orbDragging) return;
   e.preventDefault(); e.stopPropagation(); orbDragging = false; orbEl?.classList.remove('is-dragging');
@@ -630,6 +659,7 @@ export function bindDragListeners() {
 
 export function unbindDragListeners() {
   clearOrbIdleTimer();
+  clearOrbLongPress();
   if (typeof ttLayoutUnsub === 'function') {
     try { ttLayoutUnsub(); } catch (e) {}
     ttLayoutUnsub = null;

@@ -760,6 +760,7 @@ export async function sendCustomApiRequest({ apiId, messages, modelOverride = ''
     res = await fetch(url, {
       method: 'POST',
       headers,
+      _tdPluginManaged: true,
       ...(signal ? { signal } : {}),
       body: JSON.stringify({
         model,

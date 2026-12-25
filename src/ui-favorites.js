@@ -358,6 +358,7 @@ function expandAncestorDetails(el) {
 
 async function jumpToChatFloor(floorId, highlightText = '') {
   if (typeof floorId !== 'number' || Number.isNaN(floorId) || floorId < 0) return false;
+  try { document.activeElement?.blur?.(); } catch (e) {}
   const mesEl = await ensureFloorElementInDom(floorId);
   if (!mesEl) { notify('warning', `未在当前聊天视图中找到楼层 #${floorId}`); return false; }
 
@@ -366,11 +367,37 @@ async function jumpToChatFloor(floorId, highlightText = '') {
   const targetMark = highlightText ? highlightPhraseInElement(textRoot, highlightText) : null;
   if (targetMark) expandAncestorDetails(targetMark);
 
+  const alignTarget = targetMark || mesEl;
+  const scrollEl = getChatScrollContainerForQuickBar();
+  const applyScroll = (smooth = false) => {
+    if (!alignTarget.isConnected) return;
+    if (!scrollEl) {
+      alignTarget.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: targetMark ? 'center' : 'start' });
+      return;
+    }
+    const cRect = scrollEl.getBoundingClientRect();
+    const tRect = alignTarget.getBoundingClientRect();
+    const offset = targetMark ? Math.round((cRect.height - tRect.height) / 2) : 6;
+    const rawTop = scrollEl.scrollTop + (tRect.top - cRect.top) - offset;
+    const maxTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+    const nextTop = Math.max(0, Math.min(maxTop, Math.round(rawTop)));
+    if (smooth && typeof scrollEl.scrollTo === 'function') scrollEl.scrollTo({ top: nextTop, behavior: 'smooth' });
+    else scrollEl.scrollTop = nextTop;
+  };
+
+  let cancelled = false;
+  const cancelRetry = () => { cancelled = true; };
+  scrollEl?.addEventListener('wheel', cancelRetry, { passive: true, once: true });
+  scrollEl?.addEventListener('touchstart', cancelRetry, { passive: true, once: true });
+
+  requestAnimationFrame(() => applyScroll(false));
+  [160, 380].forEach((ms) => {
+    setTimeout(() => { if (!cancelled) applyScroll(false); }, ms);
+  });
+
   if (targetMark) {
-    targetMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
     notify('info', `已定位并高亮楼层 #${floorId} 中的收藏词句`);
   } else {
-    mesEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     const prevT = mesEl.style.transition, prevS = mesEl.style.boxShadow;
     mesEl.style.transition = 'box-shadow 0.25s ease';
     mesEl.style.boxShadow = '0 0 0 2px #6366f1';

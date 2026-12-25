@@ -51,6 +51,13 @@ import { personasUiModule, flushPersonaAiDraft } from './ui-personas.js';
 import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
 import { mvuUiModule } from './ui-mvu.js';
 import { apiManagerUiModule } from './ui-api-manager.js';
+import {
+  apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing, isApiMonitorBubbleOpen,
+} from './ui-api-monitor.js';
+import { assistUiModule } from './ui-assist.js';
+import {
+  companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, triggerCompanionOrbInteraction,
+} from './ui-companion.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
 import { toolsUiModule } from './ui-tools.js';
 import { helpUiModule, renderHelpModal } from './ui-help.js';
@@ -76,6 +83,9 @@ const UI_MODULES = [
   favoritesUiModule,
   notesUiModule,
   apiManagerUiModule,
+  apiMonitorUiModule,
+  assistUiModule,
+  companionUiModule,
   settingsUiModule,
   toolsUiModule,
 ];
@@ -166,17 +176,44 @@ export function mountExtensionSettingsPanel() {
   }
 }
 
+const CUSTOM_THEME_CSS_VARS = [
+  '--td-accent', '--td-accent-hover', '--td-accent-soft',
+  '--td-single', '--td-single-soft',
+  '--td-bg', '--td-bg-solid', '--td-surface', '--td-surface-hover',
+  '--td-border', '--td-border-strong',
+  '--td-text', '--td-text-muted', '--td-text-dim',
+  '--td-switch-off', '--td-code-bg',
+];
+
 export function applyThemeAttributes() {
   if (!rootEl) return;
   const s = state.store.settings;
-  rootEl.setAttribute('data-theme', s.theme || 'dark');
+  CUSTOM_THEME_CSS_VARS.forEach((k) => rootEl.style.removeProperty(k));
+  const customThemes = Array.isArray(s.customThemes) ? s.customThemes : [];
+  const customTheme = customThemes.find((t) => t && t.id === s.theme) || null;
+  if (customTheme && customTheme.vars && typeof customTheme.vars === 'object') {
+    rootEl.setAttribute('data-theme', customTheme.base === 'light' ? 'light' : 'dark');
+    CUSTOM_THEME_CSS_VARS.forEach((k) => {
+      const v = String(customTheme.vars[k] || '').trim();
+      if (v && !/[;{}<>]|url\s*\(/i.test(v)) rootEl.style.setProperty(k, v);
+    });
+  } else {
+    rootEl.setAttribute('data-theme', s.theme || 'dark');
+  }
+
   const orbVal = s.orbStyle || 'indigo';
   const isPresetOrb = ORB_STYLE_OPTIONS.some((o) => o.id === orbVal);
+  const customOrb = (Array.isArray(s.customOrbStyles) ? s.customOrbStyles : []).find((o) => o && o.id === orbVal) || null;
   if (isPresetOrb) {
     rootEl.setAttribute('data-orb-style', orbVal);
     rootEl.style.removeProperty('--td-orb-bg');
     rootEl.style.removeProperty('--td-orb-shadow');
     rootEl.style.removeProperty('--td-orb-color');
+  } else if (customOrb && customOrb.bg && !/[;{}<>]|url\s*\(/i.test(customOrb.bg)) {
+    rootEl.setAttribute('data-orb-style', 'custom');
+    rootEl.style.setProperty('--td-orb-bg', customOrb.bg);
+    rootEl.style.setProperty('--td-orb-shadow', (customOrb.shadow && !/[;{}<>]|url\s*\(/i.test(customOrb.shadow)) ? customOrb.shadow : '0 10px 28px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.25) inset');
+    rootEl.style.setProperty('--td-orb-color', (customOrb.color && !/[;{}<>]|url\s*\(/i.test(customOrb.color)) ? customOrb.color : '#ffffff');
   } else {
     rootEl.setAttribute('data-orb-style', 'custom');
     rootEl.style.setProperty('--td-orb-bg', orbVal);
@@ -446,6 +483,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     mvuViewer: { action: 'open-mvu-viewer', icon: ICONS.eye, label: 'MVU 变量查看', visible: inCharChat },
     favorites: { action: 'open-favorites', icon: ICONS.bookmark, label: '收藏夹' },
     notes: { action: 'open-notes', icon: ICONS.note, label: '聊天笔记' },
+    assistCenter: { action: 'open-assist-center', icon: ICONS.sparkles, label: '辅助中心' },
     snapshots: { action: 'open-snapshots', icon: ICONS.camera, label: '快照中心', badge: snapCount > 0 ? ` (${snapCount})` : '' },
     presetMerge: { action: 'open-preset-merge', icon: ICONS.gitMerge, label: '预设对比缝合' },
     wbMerge: { action: 'open-wb-merge', icon: ICONS.gitMerge, label: '世界书对比缝合' },
@@ -695,6 +733,7 @@ function describeCurrentUiLocation() {
       mvuViewer: 'MVU变量查看',
       regexManager: '正则管理',
       apiManager: 'API 管理',
+      assistCenter: '辅助中心',
       settings: '设置',
       storageManager: '存储空间',
       logs: '运行日志',
@@ -885,6 +924,7 @@ function handleRootClick(e) {
         && state.modal.session?.v === 3) {
         updateDualMergeBody(state.modal.session.kind);
       }
+      if (!state.panelOpen && !state.liteOpen) scheduleOrbIdle();
     };
     const pc = state.previewCtx;
     const hasAiReview = pc && !pc.loading && (
@@ -1300,7 +1340,14 @@ function getTopActiveLayer() {
 }
 
 function handleRootKeydown(e) {
-  if (!e.isComposing && (state.panelOpen || state.liteOpen)) {
+  if (!e.isComposing && (
+    state.panelOpen
+    || state.liteOpen
+    || state.previewCtx?.type === 'companionChat'
+    || state.selectPopup?.type === 'apiMonitorDetail'
+    || state.selectPopup?.type === 'companionMemory'
+    || state.selectPopup?.type === 'companionLines'
+  )) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -1421,10 +1468,20 @@ function handleRootKeydown(e) {
     else if (e.target.id === 'td-api-unlock-pwd') {
       selectLayerEl.querySelector("[data-action='api-unlock-submit']")?.click();
     }
+    else if (e.target.id === 'td-comp-line-input') {
+      selectLayerEl.querySelector("[data-action='comp-line-add']")?.click();
+    }
+    else if (e.target.id === 'td-comp-fact-input') {
+      selectLayerEl.querySelector("[data-action='comp-fact-add']")?.click();
+    }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {
     e.preventDefault();
     modalLayerEl?.querySelector("[data-action='note-quick-save']")?.click();
+  }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-comp-input') {
+    e.preventDefault();
+    previewLayerEl?.querySelector("[data-action='comp-send']")?.click();
   }
 }
 
@@ -1492,6 +1549,12 @@ export function mountUI() {
     syncOverlayBounds,
     repositionUI,
     positionLitePanel,
+    positionOrbBubble,
+    positionCompanionBubble,
+    isApiMonitorBubbleOpen,
+    triggerCompanionOrbInteraction,
+    triggerTestApiBubble,
+    syncOrbStatusRing,
     applyOrbVisualState,
     renderOrb,
     renderMain,
@@ -1501,7 +1564,12 @@ export function mountUI() {
     syncEntryStatesUI,
     syncLiteEntryStatesUI,
     renderModal: () => renderPreservingFocus(modalLayerEl, renderModal),
-    renderPreviewModal: () => renderPreservingFocus(previewLayerEl, renderPreviewModal),
+    renderPreviewModal: () => renderPreservingFocus(previewLayerEl, () => {
+      if (!state.panelOpen && state.previewCtx?.type === 'companionChat') {
+        if (companionUiModule.renderPreview(previewLayerEl)) return;
+      }
+      renderPreviewModal();
+    }),
     renderSelectPopup,
     renderConfirmModal,
     renderHelpModal,
@@ -1515,6 +1583,8 @@ export function mountUI() {
 
   bindDragListeners();
   initSelectionQuickBar();
+  initApiMonitor();
+  initCompanion();
   rootEl.addEventListener('click', handleRootClickCapture, true);
   rootEl.addEventListener('click', handleRootClick);
   rootEl.addEventListener('input', handleRootInput);
@@ -1529,6 +1599,8 @@ export function mountUI() {
 export function cleanupDOM() {
   unbindDragListeners();
   destroySelectionQuickBar();
+  destroyApiMonitor();
+  destroyCompanion();
   cleanupNativeUiHooks();
   if (editHistory.timer) clearTimeout(editHistory.timer);
   if (state.previewCtx?.type === 'charDetail' && state.previewCtx.pendingAvatarUrl) {

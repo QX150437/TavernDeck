@@ -6,7 +6,7 @@ import {
   captureCurrentSnapshotData, captureWorldbookSnapshotData, captureChatSnapshotData,
   captureFavoritesSnapshotData, captureNotesSnapshotData,
   computeSnapshotDiff, computeDetailedSnapshotDiff, applySnapshot,
-  applySelectiveSnapshot, saveSnapshotAsNewTarget, exportSingleSnapshotAsStandardJson,
+  applySelectiveSnapshot, saveSnapshotAsNewTarget, exportSingleSnapshotAsStandardJson, importSnapshotsFromFile,
 } from './snapshot.js';
 import { ICONS, uiCtx, formatByteSize, openConfirm, confirmBySetting, openPrompt, withBtnLoading } from './ui-common.js';
 
@@ -390,6 +390,8 @@ export const snapshotsUiModule = {
           <div class='td-modal-head'>
             <div class='td-modal-title'>${ICONS.camera} 快照中心</div>
             <div class='td-modal-head-actions'>
+              <button type='button' class='td-btn sm' data-action='snap-trigger-import' title='导入快照包、预设/世界书 JSON 或聊天 .jsonl'>${ICONS.upload} 导入</button>
+              <input type='file' id='td-snap-import-input' accept='.json,.jsonl,application/json,text/plain' style='display:none;' />
               <button type='button' class='td-btn sm ${createOpen ? 'primary' : ''}' data-action='toggle-snap-create-box'>${createOpen ? '收起新建' : `${ICONS.plus} 新建快照`}</button>
               <button class='td-icon-btn' data-action='open-help' data-help-key='snapshots' title='功能说明'>${ICONS.help}</button>
               <button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
@@ -743,6 +745,10 @@ export const snapshotsUiModule = {
         };
         uiCtx.renderModal();
       }, '加载中...');
+      return true;
+    }
+    if (action === 'snap-trigger-import' && state.modal?.type === 'snapshots') {
+      modalLayerEl?.querySelector('#td-snap-import-input')?.click();
       return true;
     }
     if (action === 'toggle-snap-create-box' && state.modal?.type === 'snapshots') {
@@ -1138,6 +1144,22 @@ export const snapshotsUiModule = {
     const target = e.target;
     if (!target) return false;
     const previewLayerEl = uiCtx.getPreviewLayer();
+    if (target.id === 'td-snap-import-input' && state.modal?.type === 'snapshots') {
+      const file = target.files?.[0];
+      target.value = '';
+      if (!file) return true;
+      const btn = uiCtx.getModalLayer()?.querySelector("[data-action='snap-trigger-import']");
+      withBtnLoading(btn, async () => {
+        const rawText = await file.text();
+        const res = await importSnapshotsFromFile(rawText, file.name, state.modal.kind || 'preset');
+        state.modal.kind = res.primaryKind;
+        state.modal.filter = 'all';
+        uiCtx.renderModal();
+        uiCtx.renderMain();
+        notify('success', `已导入 ${res.count} 条快照`);
+      }, '导入中...').catch((err) => { logError('导入快照失败', err); notify('error', `导入快照失败: ${err?.message || err}`); });
+      return true;
+    }
     if (target.id === 'td-snap-wb-select' && state.modal?.type === 'snapshots') {
       state.modal.targetBook = target.value;
       uiCtx.renderModal();
