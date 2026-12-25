@@ -770,7 +770,6 @@ export const apiMonitorUiModule = {
     if (action === 'apimon-detail') {
       const rec = currentBubble?.record || lastAlertRecord;
       if (!rec) return true;
-      if (!state.panelOpen) uiCtx.setPanelOpen(true);
       state.selectPopup = { type: 'apiMonitorDetail', record: rec };
       uiCtx.renderSelectPopup();
       return true;

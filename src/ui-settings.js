@@ -367,7 +367,7 @@ export function renderSelectPopup() {
   const layer = uiCtx.getSelectLayer();
   if (!layer) return;
   const sp = state.selectPopup;
-  if (!sp || (!state.panelOpen && !state.liteOpen)) {
+  if (!sp || (!state.panelOpen && !state.liteOpen && sp.type !== 'apiMonitorDetail')) {
     layer.classList.remove('is-open');
     layer.innerHTML = '';
     return;

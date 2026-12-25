@@ -1304,7 +1304,7 @@ function getTopActiveLayer() {
 }
 
 function handleRootKeydown(e) {
-  if (!e.isComposing && (state.panelOpen || state.liteOpen)) {
+  if (!e.isComposing && (state.panelOpen || state.liteOpen || state.selectPopup?.type === 'apiMonitorDetail')) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
