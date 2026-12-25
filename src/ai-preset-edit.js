@@ -1,6 +1,22 @@
-import { callTH, hasTH, getST, logWarn, formatKeysInput } from './utils.js';
+import { callTH, hasTH, getST, logWarn, notify, formatKeysInput } from './utils.js';
 import { recordOpStep } from './dev-tools.js';
-import { CUSTOM_API_PREFIX, fetchCustomApiModels, sendCustomApiRequest } from './api-manager.js';
+import { state } from './store.js';
+import { CUSTOM_API_PREFIX, getCustomApiById, fetchCustomApiModels, sendCustomApiRequest } from './api-manager.js';
+import { estimateTokens, getAiQuotaWarningText, recordAiCall } from './ai-usage-store.js';
+
+function resolveApiMetaForLog(apiCfg) {
+  const apiVal = String(apiCfg?.proxyPreset || '').trim();
+  const custom = apiVal.startsWith(CUSTOM_API_PREFIX) ? getCustomApiById(apiVal.slice(CUSTOM_API_PREFIX.length)) : null;
+  let model = String(apiCfg?.model || '').trim();
+  if (!model) {
+    if (custom) model = String(custom.model || '').trim();
+    else { try { model = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {} }
+  }
+  return {
+    apiName: custom ? custom.name : '跟随酒馆',
+    model: model || '',
+  };
+}
 
 export async function fetchModelsForApiTarget(apiValue) {
   const raw = String(apiValue || '').trim();
@@ -645,9 +661,27 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
   }
   const userPrompt = blocks.join('\n\n');
 
+  const quotaWarn = getAiQuotaWarningText();
+  if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   recordOpStep('发送 AI 预设编辑请求', `待编辑 ${inputPayload.length} 项 / 参考 ${refPayload.length} 项`);
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
-  const replyText = await runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal });
+  const apiMeta = resolveApiMetaForLog(apiCfg);
+  const targetName = state.modal?.type === 'presetDetail' ? (state.modal.presetName || '') : '';
+  const startedAt = Date.now();
+  const promptTokens = estimateTokens(`${systemPrompt}\n${userPrompt}`);
+  let replyText = '';
+  try {
+    replyText = await runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal });
+  } catch (err) {
+    if (!err?.isAiAborted && err?.name !== 'AbortError') {
+      recordAiCall({
+        source: 'preset', targetName, apiName: apiMeta.apiName, model: apiMeta.model,
+        durationMs: Date.now() - startedAt, status: 'error', promptTokens,
+        errorText: err?.message || String(err), rawReply: err?.rawReply || '',
+      });
+    }
+    throw err;
+  }
 
   try {
     const { entries: list, summary } = extractAiEditResponse(replyText);
@@ -716,9 +750,23 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
     if (results.length === 0) {
       throw new Error('AI 未返回有效条目结果，请重试');
     }
+    recordAiCall({
+      source: 'preset', targetName, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'ok',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      resultCount: results.length, summary, rawReply: replyText,
+      recoverable: true,
+      recoveryPayload: { type: 'pmAiEdit', presetName: targetName, summary, rawReply: replyText, results },
+    });
     return { rawReply: replyText, summary, results };
   } catch (err) {
     if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    recordAiCall({
+      source: 'preset', targetName, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'error',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      errorText: err?.message || String(err), rawReply: replyText,
+    });
     throw err;
   }
 }
@@ -819,9 +867,27 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
   }
   const userPrompt = blocks.join('\n\n');
 
+  const quotaWarn = getAiQuotaWarningText();
+  if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   recordOpStep('发送 AI 世界书编辑请求', `待编辑 ${inputPayload.length} 项 / 参考 ${refPayload.length} 项`);
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
-  const replyText = await runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal });
+  const apiMeta = resolveApiMetaForLog(apiCfg);
+  const targetName = state.modal?.type === 'worldbookDetail' ? (state.modal.bookName || '') : '';
+  const startedAt = Date.now();
+  const promptTokens = estimateTokens(`${systemPrompt}\n${userPrompt}`);
+  let replyText = '';
+  try {
+    replyText = await runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal });
+  } catch (err) {
+    if (!err?.isAiAborted && err?.name !== 'AbortError') {
+      recordAiCall({
+        source: 'worldbook', targetName, apiName: apiMeta.apiName, model: apiMeta.model,
+        durationMs: Date.now() - startedAt, status: 'error', promptTokens,
+        errorText: err?.message || String(err), rawReply: err?.rawReply || '',
+      });
+    }
+    throw err;
+  }
 
   try {
     const { entries: list, summary } = extractAiEditResponse(replyText);
@@ -895,9 +961,23 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
     if (results.length === 0) {
       throw new Error('AI 未返回有效世界书条目结果，请重试');
     }
+    recordAiCall({
+      source: 'worldbook', targetName, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'ok',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      resultCount: results.length, summary, rawReply: replyText,
+      recoverable: true,
+      recoveryPayload: { type: 'wbAiEdit', bookName: targetName, summary, rawReply: replyText, results },
+    });
     return { rawReply: replyText, summary, results };
   } catch (err) {
     if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    recordAiCall({
+      source: 'worldbook', targetName, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'error',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      errorText: err?.message || String(err), rawReply: replyText,
+    });
     throw err;
   }
 }
@@ -1197,16 +1277,36 @@ export async function runAiRegexEdit({
     ? `【待编辑正则列表 JSON】\n${JSON.stringify(inputPayload, null, 2)}`
     : '【待编辑正则列表 JSON】\n[]（请根据需求生成 action: "add" 的新正则）');
 
+  const quotaWarn = getAiQuotaWarningText();
+  if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
+  const userPromptStr = blocks.join('\n\n');
   recordOpStep('发送 AI 正则编辑请求', `待编辑 ${inputPayload.length} 项 / 参考 ${refPayload.length} 项`);
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
-  const replyText = await runConfiguredAiRequest({
-    jbPrompts,
-    systemPrompt,
-    userPrompt: blocks.join('\n\n'),
-    apiCfg,
-    generationId,
-    signal,
-  });
+  const apiMeta = resolveApiMetaForLog(apiCfg);
+  const scopeType = state.modal?.type === 'regexManager' ? (state.modal.scopeType || 'global') : 'global';
+  const presetName = state.modal?.type === 'regexManager' ? (state.modal.presetName || '') : '';
+  const startedAt = Date.now();
+  const promptTokens = estimateTokens(`${systemPrompt}\n${userPromptStr}`);
+  let replyText = '';
+  try {
+    replyText = await runConfiguredAiRequest({
+      jbPrompts,
+      systemPrompt,
+      userPrompt: userPromptStr,
+      apiCfg,
+      generationId,
+      signal,
+    });
+  } catch (err) {
+    if (!err?.isAiAborted && err?.name !== 'AbortError') {
+      recordAiCall({
+        source: 'regex', targetName: scopeLabel || scopeType, scopeType, apiName: apiMeta.apiName, model: apiMeta.model,
+        durationMs: Date.now() - startedAt, status: 'error', promptTokens,
+        errorText: err?.message || String(err), rawReply: err?.rawReply || '',
+      });
+    }
+    throw err;
+  }
 
   try {
     const { entries: list, summary } = extractAiEditResponse(replyText);
@@ -1322,9 +1422,23 @@ export async function runAiRegexEdit({
       }
     });
     if (results.length === 0) throw new Error('AI 未返回有效正则条目');
+    recordAiCall({
+      source: 'regex', targetName: scopeLabel || scopeType, scopeType, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'ok',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      resultCount: results.length, summary, rawReply: replyText,
+      recoverable: true,
+      recoveryPayload: { type: 'regexAiEdit', scopeType, presetName, scopeLabel, summary, rawReply: replyText, results },
+    });
     return { rawReply: replyText, summary, results };
   } catch (err) {
     if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    recordAiCall({
+      source: 'regex', targetName: scopeLabel || scopeType, scopeType, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'error',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      errorText: err?.message || String(err), rawReply: replyText,
+    });
     throw err;
   }
 }
@@ -1345,8 +1459,13 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
   ].join('\n');
 
   const userPrompt = JSON.stringify(cleanItems, null, 2);
+  const quotaWarn = getAiQuotaWarningText();
+  if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   recordOpStep('发送 AI 短别名精简请求', `条目 ${cleanItems.length} 个（仅名称）`);
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
+  const apiMeta = resolveApiMetaForLog(apiCfg);
+  const startedAt = Date.now();
+  const promptTokens = estimateTokens(`${systemPrompt}\n${userPrompt}`);
   const replyText = await runConfiguredAiRequest({
     jbPrompts,
     systemPrompt,
@@ -1354,6 +1473,12 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
     apiCfg,
     generationId,
     signal,
+  });
+  recordAiCall({
+    source: 'alias', targetName: `批量短别名 (${cleanItems.length})`, apiName: apiMeta.apiName, model: apiMeta.model,
+    durationMs: Date.now() - startedAt, status: 'ok',
+    promptTokens, completionTokens: estimateTokens(replyText),
+    resultCount: cleanItems.length, rawReply: replyText,
   });
 
   try {

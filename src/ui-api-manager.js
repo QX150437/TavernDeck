@@ -1,5 +1,5 @@
-import { escapeHtml, notify, logError } from './utils.js';
-import { state, saveStore } from './store.js';
+import { escapeHtml, notify, copyToClipboard, logError, callTH, hasTH } from './utils.js';
+import { state, saveStore, serializeRegExpDeep } from './store.js';
 import {
   CUSTOM_API_PREFIX,
   getCustomApiList,
@@ -20,14 +20,127 @@ import {
   resetAllApiSecrets,
   fetchModelsByEndpoint,
 } from './api-manager.js';
+import {
+  ensureAiHistoryLoaded, getAiHistoryListSync, getAiQuotaConfig, saveAiQuotaConfig,
+  getTodayQuotaStats, deleteAiHistoryItem, clearAiHistoryErrors, clearAllAiHistory,
+} from './ai-usage-store.js';
+import { getPresetDetail } from './preset-manager.js';
+import { cloneWorldbookEntry } from './utils.js';
 import { ICONS, uiCtx, confirmBySetting, withBtnLoading } from './ui-common.js';
 
+const AI_SOURCE_LABELS = {
+  preset: '预设编辑',
+  worldbook: '世界书编辑',
+  regex: '正则编辑',
+  persona: 'User人设',
+  mvu: 'MVU更新',
+  alias: '短别名',
+  companion: '陪伴助手',
+};
+
+function formatRecTime(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  const pad = (n) => (n < 10 ? `0${n}` : String(n));
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function renderApiRecordsTabHtml(m) {
+  const quota = getAiQuotaConfig();
+  const stats = getTodayQuotaStats();
+  const all = getAiHistoryListSync();
+  const srcFilter = m.recSource || 'all';
+  const statusFilter = m.recStatus || 'all';
+  const q = (m.recQuery || '').trim().toLowerCase();
+  const limit = Number(m.recLimit) || 25;
+
+  const filtered = all.filter((r) => {
+    if (srcFilter !== 'all' && r.source !== srcFilter) return false;
+    if (statusFilter === 'recoverable' && !r.recoverable) return false;
+    if (statusFilter === 'ok' && r.status !== 'ok') return false;
+    if (statusFilter === 'error' && r.status !== 'error') return false;
+    if (!q) return true;
+    return `${r.targetName} ${r.apiName} ${r.model} ${r.summary} ${r.errorText}`.toLowerCase().includes(q);
+  });
+
+  const shown = filtered.slice(0, limit);
+  const rowsHtml = shown.length === 0
+    ? "<div class='td-group-empty'>暂无匹配的调用记录</div>"
+    : shown.map((r) => {
+        const badge = r.status === 'ok'
+          ? "<span class='td-mode-tag ok'>成功</span>"
+          : (r.status === 'abort' ? "<span class='td-mode-tag is-ignored'>已停止</span>" : "<span class='td-mode-tag del'>失败</span>");
+        const srcLabel = AI_SOURCE_LABELS[r.source] || r.source;
+        return `
+          <div class='td-mgr-row' style='padding:8px 10px;gap:5px;'>
+            <div class='td-mgr-row-head is-wrap-head'>
+              <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;'>
+                ${badge}
+                <span class='td-mode-tag multi'>${escapeHtml(srcLabel)}</span>
+                ${r.recoverable ? "<span class='td-mode-tag single'>可恢复</span>" : ''}
+                <span class='td-mgr-row-title is-wrap' style='font-size:12.5px;'>${escapeHtml(r.targetName || srcLabel)}</span>
+              </div>
+              <span class='td-src-badge'>${escapeHtml(formatRecTime(r.ts))}</span>
+            </div>
+            <div class='td-mgr-row-sub' style='gap:6px;'>
+              <span>${escapeHtml(r.apiName)}${r.model ? ` · ${escapeHtml(r.model)}` : ''}</span>
+              <span>· ${Math.round((r.durationMs || 0) / 1000)}s</span>
+              <span>· ~${r.totalTokens || 0} tok</span>
+              ${r.resultCount > 0 ? `<span>· ${r.resultCount} 条结果</span>` : ''}
+            </div>
+            ${r.errorText ? `<div style='font-size:11px;color:var(--td-danger);word-break:break-word;'>${escapeHtml(r.errorText)}</div>` : ''}
+            <div class='td-mgr-row-actions'>
+              ${r.recoverable ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 恢复检视</button>` : ''}
+              <button type='button' class='td-btn xs' data-action='api-rec-view' data-id='${escapeHtml(r.id)}'>${ICONS.eye} 详情</button>
+              <button type='button' class='td-btn xs danger icon-only' data-action='api-rec-del' data-id='${escapeHtml(r.id)}' title='删除记录'>${ICONS.trash}</button>
+            </div>
+          </div>`;
+      }).join('');
+
+  return `
+    <div class='td-storage-card' style='padding:8px 10px;gap:6px;flex-shrink:0;'>
+      <div class='td-storage-card-head' style='font-size:12.5px;flex-wrap:wrap;gap:6px;'>
+        <span>今日插件用量：<strong>${stats.calls}</strong>${quota.dailyCallLimit > 0 ? ` / ${quota.dailyCallLimit}` : ''} 次 · ~<strong>${stats.tokens}</strong>${quota.dailyTokenLimit > 0 ? ` / ${quota.dailyTokenLimit}` : ''} tok</span>
+        <span class='td-src-badge'>共保留 ${all.length} 条</span>
+      </div>
+      <div class='td-size-inputs'>
+        <div class='td-size-input-col'>
+          <span class='td-label' style='font-size:11px;'>每日次数上限 (0不限)</span>
+          <input class='td-input' id='td-api-quota-calls' type='number' min='0' value='${quota.dailyCallLimit}' style='height:32px;font-size:12.5px;' />
+        </div>
+        <div class='td-size-input-col'>
+          <span class='td-label' style='font-size:11px;'>每日 Token 软上限 (0不限)</span>
+          <input class='td-input' id='td-api-quota-tokens' type='number' min='0' value='${quota.dailyTokenLimit}' style='height:32px;font-size:12.5px;' />
+        </div>
+        <button type='button' class='td-btn sm primary' data-action='api-quota-save' style='height:32px;align-self:flex-end;'>保存额度</button>
+      </div>
+    </div>
+    <div class='td-compact-bar'>
+      <input class='td-input' id='td-api-rec-search' type='text' placeholder='搜索目标/模型/错误...' value='${escapeHtml(m.recQuery || '')}' style='flex:1;min-width:110px;height:30px;font-size:12px;' />
+      <button type='button' class='td-btn xs warn' data-action='api-rec-clear-err'>清失败</button>
+      <button type='button' class='td-btn xs danger' data-action='api-rec-clear-all'>清空全部</button>
+    </div>
+    <div class='td-filter-bar' style='flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;'>
+      ${[['all', '全部'], ['recoverable', '可恢复'], ['preset', '预设'], ['worldbook', '世界书'], ['regex', '正则'], ['companion', '陪伴'], ['error', '失败']].map(([v, label]) => {
+        const isStatus = v === 'recoverable' || v === 'error';
+        const active = isStatus ? statusFilter === v : (srcFilter === v && statusFilter === 'all');
+        return `<button type='button' class='td-chip sm ${active ? 'active' : ''}' data-action='api-rec-filter' data-kind='${isStatus ? 'status' : 'source'}' data-val='${v}'>${label}</button>`;
+      }).join('')}
+    </div>
+    <div class='td-picker-list td-scroll'>
+      ${rowsHtml}
+      ${filtered.length > shown.length ? `<button type='button' class='td-btn sm' data-action='api-rec-more' style='width:100%;flex-shrink:0;'>加载更多（剩余 ${filtered.length - shown.length} 条）</button>` : ''}
+    </div>`;
+}
+
 function renderApiManagerModal(modalLayerEl) {
+  const m = state.modal || {};
+  const tab = m.tab === 'records' ? 'records' : 'configs';
   const list = getCustomApiList();
   const secCfg = getApiSecurityConfig();
   const encrypted = isApiSecretsEncrypted();
   const locked = isApiSecretsLocked();
   const curTarget = String(state.store?.settings?.aiEditConfig?.proxyPreset || '');
+  const metaCount = Number(state.store?.extensions?.aiHistoryMeta?.count) || getAiHistoryListSync().length;
 
   const secBadgeHtml = encrypted
     ? (locked ? "<span class='td-mode-tag del'>已锁定</span>" : "<span class='td-mode-tag ok'>已解锁</span>")
@@ -66,28 +179,33 @@ function renderApiManagerModal(modalLayerEl) {
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.link} 插件 API 管理 (${list.length})</div>
         <div class='td-modal-head-actions'>
-          <button type='button' class='td-btn sm primary' data-action='api-add'>${ICONS.plus} 新增 API</button>
+          ${tab === 'configs' ? `<button type='button' class='td-btn sm primary' data-action='api-add'>${ICONS.plus} 新增 API</button>` : ''}
           <button type='button' class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
         </div>
       </div>
       <div class='td-modal-body td-picker-body' style='gap:8px;'>
-        <div class='td-storage-card' style='padding:8px 10px;gap:6px;flex-shrink:0;'>
-          <div class='td-storage-card-head' style='font-size:12.5px;flex-wrap:wrap;gap:6px;'>
-            <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>
-              <span>密钥安全保护</span>
-              ${secBadgeHtml}
-            </div>
-            <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
-              ${encrypted && locked ? `<button type='button' class='td-btn xs primary' data-action='api-open-unlock'>输入密码解锁</button>` : ''}
-              ${encrypted && !locked ? `<button type='button' class='td-btn xs warn' data-action='api-lock-now'>立即锁定</button>` : ''}
-              <button type='button' class='td-btn xs' data-action='api-open-security'>${ICONS.settings} 安全设置</button>
-            </div>
-          </div>
-          <div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>
-            密钥独立于主配置保存（导出备份不含密钥，运行日志与报错自动脱敏）。${encrypted ? (secCfg.keepUnlockedOnReload ? '已开启刷新后保持解锁，仅关闭当前标签页或浏览器时失效。' : '当前为纯内存解锁模式，刷新页面后需重新输入主密码。') : '如需防文件泄露，可在「安全设置」中启用可选主密码加密。'}
-          </div>
+        <div class='td-source-tabs' style='grid-template-columns:1fr 1fr;'>
+          <button type='button' class='td-source-tab ${tab === 'configs' ? 'active' : ''}' data-action='api-set-tab' data-tab='configs'>API 配置 (${list.length})</button>
+          <button type='button' class='td-source-tab ${tab === 'records' ? 'active' : ''}' data-action='api-set-tab' data-tab='records'>额度与记录 (${metaCount})</button>
         </div>
-        <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+        ${tab === 'records' ? renderApiRecordsTabHtml(m) : `
+          <div class='td-storage-card' style='padding:8px 10px;gap:6px;flex-shrink:0;'>
+            <div class='td-storage-card-head' style='font-size:12.5px;flex-wrap:wrap;gap:6px;'>
+              <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>
+                <span>密钥安全保护</span>
+                ${secBadgeHtml}
+              </div>
+              <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+                ${encrypted && locked ? `<button type='button' class='td-btn xs primary' data-action='api-open-unlock'>输入密码解锁</button>` : ''}
+                ${encrypted && !locked ? `<button type='button' class='td-btn xs warn' data-action='api-lock-now'>立即锁定</button>` : ''}
+                <button type='button' class='td-btn xs' data-action='api-open-security'>${ICONS.settings} 安全设置</button>
+              </div>
+            </div>
+            <div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>
+              密钥独立于主配置保存（导出备份不含密钥，运行日志与报错自动脱敏）。${encrypted ? (secCfg.keepUnlockedOnReload ? '已开启刷新后保持解锁，仅关闭当前标签页或浏览器时失效。' : '当前为纯内存解锁模式，刷新页面后需重新输入主密码。') : '如需防文件泄露，可在「安全设置」中启用可选主密码加密。'}
+            </div>
+          </div>
+          <div class='td-picker-list td-scroll'>${rowsHtml}</div>`}
       </div>
       <div class='td-modal-foot'>
         <span style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>当前默认：${curTarget.startsWith(CUSTOM_API_PREFIX) ? escapeHtml(getCustomApiById(curTarget.slice(CUSTOM_API_PREFIX.length))?.name || '插件 API') : '跟随酒馆当前连接'}</span>
@@ -270,6 +388,39 @@ export const apiManagerUiModule = {
   },
 
   renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'apiRecDetail' && sp.record) {
+      const r = sp.record;
+      selectLayerEl.innerHTML = `
+        <div class='td-modal td-modal-tall'>
+          <div class='td-modal-head'>
+            <div class='td-modal-title'>调用记录详情 · ${escapeHtml(AI_SOURCE_LABELS[r.source] || r.source)}</div>
+            <div class='td-modal-head-actions'>
+              <button type='button' class='td-icon-btn' data-action='api-rec-copy-raw' title='复制原始内容'>${ICONS.copy}</button>
+              <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+            </div>
+          </div>
+          <div class='td-modal-body'>
+            <div class='td-code-block'>${escapeHtml([
+              `时间：${formatRecTime(r.ts)}`,
+              `来源：${AI_SOURCE_LABELS[r.source] || r.source} · ${r.targetName || '-'}`,
+              `接口：${r.apiName}${r.model ? ` / ${r.model}` : ''}`,
+              `状态：${r.status} · 耗时 ${Math.round((r.durationMs || 0) / 1000)}s · 估算 ${r.totalTokens || 0} tok`,
+            ].join('\n'))}</div>
+            ${r.errorText ? `<div class='td-code-block' style='border-color:rgba(239,68,68,0.45);'>${escapeHtml(r.errorText)}</div>` : ''}
+            ${r.summary ? `<div class='td-code-block'>整体说明：${escapeHtml(r.summary)}</div>` : ''}
+            <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:150px;'>
+              <label class='td-label'>原始返回内容</label>
+              <textarea class='td-textarea td-scroll' readonly style='flex:1;min-height:150px;'>${escapeHtml(r.rawReply || '（无返回正文）')}</textarea>
+            </div>
+          </div>
+          <div class='td-modal-foot'>
+            ${r.recoverable ? `<button type='button' class='td-btn primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 恢复到检视弹窗</button>` : ''}
+            <button type='button' class='td-btn' data-action='close-select-popup'>关闭</button>
+          </div>
+        </div>`;
+      uiCtx.syncOverlayBounds();
+      return true;
+    }
     if (sp.type === 'apiEditForm') {
       renderApiEditPopup(sp, selectLayerEl);
       return true;
@@ -291,9 +442,163 @@ export const apiManagerUiModule = {
     if (action === 'open-api-manager') {
       withBtnLoading(actionEl, async () => {
         await ensureApiSecretsLoaded(false);
-        state.modal = { type: 'apiManager' };
+        await ensureAiHistoryLoaded(false);
+        state.modal = { type: 'apiManager', tab: 'configs', recSource: 'all', recStatus: 'all', recQuery: '', recLimit: 25 };
         uiCtx.renderModal();
       }, '加载中...');
+      return true;
+    }
+    if (action === 'api-set-tab' && state.modal?.type === 'apiManager') {
+      state.modal.tab = actionEl.getAttribute('data-tab') === 'records' ? 'records' : 'configs';
+      if (state.modal.tab === 'records') {
+        ensureAiHistoryLoaded(false).then(() => { if (state.modal?.type === 'apiManager') uiCtx.renderModal(); });
+      }
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'api-quota-save' && state.modal?.type === 'apiManager') {
+      const mEl = uiCtx.getModalLayer();
+      const calls = Number(mEl?.querySelector('#td-api-quota-calls')?.value) || 0;
+      const tokens = Number(mEl?.querySelector('#td-api-quota-tokens')?.value) || 0;
+      saveAiQuotaConfig({ dailyCallLimit: calls, dailyTokenLimit: tokens });
+      uiCtx.renderModal();
+      notify('success', '已保存每日插件 AI 额度设置');
+      return true;
+    }
+    if (action === 'api-rec-filter' && state.modal?.type === 'apiManager') {
+      const kind = actionEl.getAttribute('data-kind');
+      const val = actionEl.getAttribute('data-val') || 'all';
+      if (kind === 'status') {
+        state.modal.recStatus = val;
+        state.modal.recSource = 'all';
+      } else {
+        state.modal.recSource = val;
+        state.modal.recStatus = 'all';
+      }
+      state.modal.recLimit = 25;
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'api-rec-more' && state.modal?.type === 'apiManager') {
+      state.modal.recLimit = (Number(state.modal.recLimit) || 25) + 25;
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'api-rec-view') {
+      const id = actionEl.getAttribute('data-id');
+      const rec = getAiHistoryListSync().find((x) => x.id === id);
+      if (rec) {
+        state.selectPopup = { type: 'apiRecDetail', record: rec };
+        uiCtx.renderSelectPopup();
+      }
+      return true;
+    }
+    if (action === 'api-rec-copy-raw' && state.selectPopup?.type === 'apiRecDetail') {
+      copyToClipboard(state.selectPopup.record?.rawReply || '')
+        .then(() => notify('success', '原始内容已复制'))
+        .catch(() => notify('error', '复制失败'));
+      return true;
+    }
+    if (action === 'api-rec-del') {
+      const id = actionEl.getAttribute('data-id');
+      confirmBySetting('deleteData', {
+        title: '删除调用记录确认',
+        message: '确定删除这条 AI 调用记录及对应的可恢复结果吗？',
+        confirmText: '确认删除',
+        confirmClass: 'danger',
+        onConfirm: () => {
+          deleteAiHistoryItem(id).then(() => {
+            if (state.modal?.type === 'apiManager') uiCtx.renderModal();
+          });
+        },
+      });
+      return true;
+    }
+    if (action === 'api-rec-clear-err') {
+      confirmBySetting('clearAndTrash', {
+        title: '清理失败记录确认',
+        message: '确定删除所有失败 / 中止的调用记录吗？（成功的记录与可恢复结果会保留）',
+        confirmText: '确认清理',
+        onConfirm: () => {
+          clearAiHistoryErrors().then((cnt) => {
+            if (state.modal?.type === 'apiManager') uiCtx.renderModal();
+            notify('info', `已清理 ${cnt} 条失败记录`);
+          });
+        },
+      });
+      return true;
+    }
+    if (action === 'api-rec-clear-all') {
+      confirmBySetting('clearAndTrash', {
+        title: '清空全部调用记录确认',
+        message: '确定清空所有插件 AI 调用记录和可恢复结果吗？此操作不可撤销。',
+        confirmText: '确认清空',
+        confirmClass: 'danger',
+        onConfirm: () => {
+          clearAllAiHistory().then(() => {
+            if (state.modal?.type === 'apiManager') uiCtx.renderModal();
+            notify('info', '已清空全部插件 AI 调用记录');
+          });
+        },
+      });
+      return true;
+    }
+    if (action === 'api-rec-restore') {
+      const id = actionEl.getAttribute('data-id');
+      const rec = getAiHistoryListSync().find((x) => x.id === id);
+      const rp = rec?.recoveryPayload;
+      if (!rec || !rp || !Array.isArray(rp.results) || rp.results.length === 0) {
+        notify('warning', '该记录没有可恢复的检视结果');
+        return true;
+      }
+      const clonedResults = JSON.parse(JSON.stringify(rp.results));
+      withBtnLoading(actionEl, async () => {
+        if (rp.type === 'pmAiEdit') {
+          const targetName = rp.presetName || state.presetName || 'in_use';
+          const detailData = getPresetDetail(targetName);
+          state.selectPopup = null;
+          state.modal = {
+            type: 'presetDetail', presetName: targetName, data: detailData,
+            savedSnapshot: JSON.stringify(detailData), tab: 'prompts', query: '', dirty: false,
+          };
+          state.previewCtx = {
+            type: 'pmAiEdit', draftKey: `preset::${targetName}`, step: 'review',
+            selectedKeys: new Set(), refSelectedKeys: new Set(), refSelectedData: new Map(),
+            results: clonedResults, summary: rp.summary || '', rawReply: rp.rawReply || '', loading: false,
+          };
+        } else if (rp.type === 'wbAiEdit') {
+          const bookName = rp.bookName;
+          const entries = (await callTH('getWorldbook', bookName) || []).map(cloneWorldbookEntry);
+          state.selectPopup = null;
+          state.modal = {
+            type: 'worldbookDetail', bookName, entries,
+            savedSnapshot: JSON.stringify(serializeRegExpDeep(entries)), query: '', dirty: false,
+          };
+          state.previewCtx = {
+            type: 'wbAiEdit', draftKey: `worldbook::${bookName}`, step: 'review',
+            selectedKeys: new Set(), refSelectedKeys: new Set(), refSelectedData: new Map(),
+            results: clonedResults, summary: rp.summary || '', rawReply: rp.rawReply || '', loading: false,
+          };
+        } else if (rp.type === 'regexAiEdit') {
+          const scopeType = rp.scopeType || 'global';
+          const presetName = rp.presetName || state.presetName || 'in_use';
+          const target = scopeType === 'global'
+            ? { type: 'global' }
+            : (scopeType === 'character' ? { type: 'character', name: 'current' } : { type: 'preset', name: presetName });
+          const regexes = hasTH('getTavernRegexes') ? JSON.parse(JSON.stringify(callTH('getTavernRegexes', target) || [])) : [];
+          state.selectPopup = null;
+          state.modal = { type: 'regexManager', scopeType, presetName, query: '', regexes, _loadedKey: '' };
+          state.previewCtx = {
+            type: 'regexAiEdit', draftKey: `regex::${scopeType}`, scopeLabel: rp.scopeLabel || '', step: 'review',
+            selectedKeys: new Set(), refSelectedKeys: new Set(), refSelectedData: new Map(),
+            results: clonedResults, summary: rp.summary || '', rawReply: rp.rawReply || '', loading: false,
+          };
+        }
+        uiCtx.renderSelectPopup();
+        uiCtx.renderModal();
+        uiCtx.renderPreviewModal();
+        notify('success', `已恢复 ${clonedResults.length} 条结果到检视弹窗`);
+      }, '恢复中...').catch((err) => { logError('恢复 AI 结果失败', err); notify('error', err?.message || String(err)); });
       return true;
     }
 
@@ -518,7 +823,13 @@ export const apiManagerUiModule = {
 
   handleInput(e) {
     const target = e.target;
-    if (!target || state.selectPopup?.type !== 'apiEditForm') return false;
+    if (!target) return false;
+    if (target.id === 'td-api-rec-search' && state.modal?.type === 'apiManager') {
+      state.modal.recQuery = target.value;
+      uiCtx.renderModal();
+      return true;
+    }
+    if (state.selectPopup?.type !== 'apiEditForm') return false;
     const sp = state.selectPopup;
     if (target.id === 'td-api-key') {
       sp.apiKey = target.value;

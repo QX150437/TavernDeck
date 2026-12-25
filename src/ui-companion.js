@@ -5,7 +5,8 @@ import {
 import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile, deleteBackendJsonFile,
 } from './store.js';
-import { CUSTOM_API_PREFIX, sendCustomApiRequest } from './api-manager.js';
+import { CUSTOM_API_PREFIX, getCustomApiById, sendCustomApiRequest } from './api-manager.js';
+import { estimateTokens, recordAiCall } from './ai-usage-store.js';
 import { extractJailbreakPrompts, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { syncNativePresetCollapse } from './native-ui.js';
 import {
@@ -134,6 +135,8 @@ let proactiveTimer = null;
 let proactiveInFlight = false;
 let greetedThisSession = false;
 let lastAutoBubbleAt = 0;
+let consecutiveApiErrors = 0;
+let lastApiErrorAt = 0;
 let compAbortCtrl = null;
 let compGenId = '';
 let compTimerId = null;
@@ -154,9 +157,40 @@ export function getCompanionConfig() {
     careLongPlayMin: Number(raw.careLongPlayMin) >= 15 ? Math.round(Number(raw.careLongPlayMin)) : 60,
     proactive: !!raw.proactive,
     proactiveLevel: ['soft', 'normal', 'lively'].includes(raw.proactiveLevel) ? raw.proactiveLevel : 'normal',
+    dndEnabled: !!raw.dndEnabled,
+    dndStartHour: Number.isFinite(Number(raw.dndStartHour)) ? Math.max(0, Math.min(23, Math.floor(Number(raw.dndStartHour)))) : 1,
+    dndEndHour: Number.isFinite(Number(raw.dndEndHour)) ? Math.max(0, Math.min(23, Math.floor(Number(raw.dndEndHour)))) : 8,
     autoCompressThreshold: Number(raw.autoCompressThreshold) >= 8 ? Math.round(Number(raw.autoCompressThreshold)) : 16,
     customLines: Array.isArray(raw.customLines) ? raw.customLines.filter((x) => typeof x === 'string' && x.trim()) : [],
   };
+}
+
+function isInCompanionDnd(cfg = getCompanionConfig()) {
+  if (!cfg.dndEnabled) return false;
+  const h = new Date().getHours();
+  const s = cfg.dndStartHour;
+  const e = cfg.dndEndHour;
+  if (s === e) return false;
+  return s < e ? (h >= s && h < e) : (h >= s || h < e);
+}
+
+export function notifyCompanionEvent(eventType, detail = {}) {
+  const cfg = getCompanionConfig();
+  if (!cfg.enabled) return;
+  if (eventType === 'apiError') {
+    const now = Date.now();
+    if (now - lastApiErrorAt > 8 * 60 * 1000) consecutiveApiErrors = 0;
+    consecutiveApiErrors++;
+    lastApiErrorAt = now;
+    if (consecutiveApiErrors >= 2 && !isInCompanionDnd(cfg) && now - lastAutoBubbleAt > 3 * 60 * 1000) {
+      lastAutoBubbleAt = now;
+      const msg = cfg.personaId === 'tsundere'
+        ? `喂，渠道连续抽风 ${consecutiveApiErrors} 次了，要不要去 API 管理换个备用的？`
+        : `刚刚连续遇到 ${consecutiveApiErrors} 次渠道异常了，要不要先切个备用 API 试试？`;
+      recordCompanionProactiveMessage(msg);
+      if (!uiCtx.isApiMonitorBubbleOpen?.()) showCompanionBubble(msg, 8500, false);
+    }
+  }
 }
 
 function updateCompanionConfig(patch) {
@@ -179,13 +213,14 @@ export function getActivePersonaPrompt(cfg) {
 }
 
 function emptyMemory() {
-  return { summary: '', messages: [], updatedAt: 0 };
+  return { summary: '', facts: [], messages: [], updatedAt: 0 };
 }
 
 function normalizeMemory(raw) {
   if (!raw || typeof raw !== 'object') return emptyMemory();
   return {
     summary: typeof raw.summary === 'string' ? raw.summary : '',
+    facts: Array.isArray(raw.facts) ? raw.facts.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [],
     messages: Array.isArray(raw.messages)
       ? raw.messages
         .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string')
@@ -261,7 +296,7 @@ export async function clearCompanionMemory(clearSummary = true) {
   const cur = await ensureCompanionMemoryLoaded();
   const next = clearSummary
     ? emptyMemory()
-    : { summary: cur.summary || '', messages: [], updatedAt: Date.now() };
+    : { summary: cur.summary || '', facts: cur.facts || [], messages: [], updatedAt: Date.now() };
   if (clearSummary) {
     const prevMeta = state.store?.extensions?.companionMeta || null;
     deleteBackendJsonFile(COMPANION_MEM_FILE, prevMeta?.fileName || '').catch(() => {});
@@ -381,6 +416,7 @@ export function positionCompanionBubble() {
 export function showCompanionBubble(text, autoHideMs = 7000, force = false) {
   const cfg = getCompanionConfig();
   if (!cfg.enabled && !force) return;
+  if (!force && isInCompanionDnd(cfg)) return;
   if (!force && uiCtx.isApiMonitorBubbleOpen?.()) return;
   if (!force && (state.panelOpen || state.liteOpen)) return;
 
@@ -532,6 +568,10 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
   const jbPrompts = extractJailbreakPrompts(apiCfg.jailbreakPreset);
   const apiVal = String(apiCfg.proxyPreset || '').trim();
   const overrideModel = String(apiCfg.model || '').trim();
+  const customApi = apiVal.startsWith(CUSTOM_API_PREFIX) ? getCustomApiById(apiVal.slice(CUSTOM_API_PREFIX.length)) : null;
+  const startedAt = Date.now();
+  const promptTokens = estimateTokens(`${systemPrompt}\n${(messages || []).map((m) => m.content || '').join('\n')}`);
+  let reply = '';
 
   if (apiVal.startsWith(CUSTOM_API_PREFIX)) {
     const fullMsgs = [
@@ -539,32 +579,45 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
       { role: 'system', content: systemPrompt },
       ...messages,
     ];
-    return await sendCustomApiRequest({
+    reply = await sendCustomApiRequest({
       apiId: apiVal.slice(CUSTOM_API_PREFIX.length),
       messages: fullMsgs,
       modelOverride: overrideModel,
       maxTokens: 1024,
       signal,
     });
+  } else {
+    if (!hasTH('generateRaw')) throw new Error('当前环境不支持 generateRaw 接口，请先配置插件自有 API');
+    const ordered = [
+      ...jbPrompts,
+      { role: 'system', content: systemPrompt },
+      ...messages.slice(0, -1),
+      'user_input',
+    ];
+    const lastUser = messages[messages.length - 1]?.content || '';
+    const raw = await callTH('generateRaw', {
+      user_input: lastUser,
+      should_stream: false,
+      should_silence: true,
+      max_chat_history: 0,
+      ...(generationId ? { generation_id: generationId } : {}),
+      custom_api: overrideModel ? { model: overrideModel } : undefined,
+      ordered_prompts: ordered,
+    });
+    reply = typeof raw === 'string' ? raw : (raw?.content || '');
   }
-  if (!hasTH('generateRaw')) throw new Error('当前环境不支持 generateRaw 接口，请先配置插件自有 API');
-  const ordered = [
-    ...jbPrompts,
-    { role: 'system', content: systemPrompt },
-    ...messages.slice(0, -1),
-    'user_input',
-  ];
-  const lastUser = messages[messages.length - 1]?.content || '';
-  const raw = await callTH('generateRaw', {
-    user_input: lastUser,
-    should_stream: false,
-    should_silence: true,
-    max_chat_history: 0,
-    ...(generationId ? { generation_id: generationId } : {}),
-    custom_api: overrideModel ? { model: overrideModel } : undefined,
-    ordered_prompts: ordered,
+  recordAiCall({
+    source: 'companion',
+    targetName: getCompanionConfig().nickname,
+    apiName: customApi ? customApi.name : '跟随酒馆',
+    model: overrideModel || customApi?.model || '',
+    durationMs: Date.now() - startedAt,
+    status: 'ok',
+    promptTokens,
+    completionTokens: estimateTokens(reply),
+    rawReply: reply,
   });
-  return typeof raw === 'string' ? raw : (raw?.content || '');
+  return reply;
 }
 
 function parseCompanionAiResponse(rawText) {
@@ -601,6 +654,9 @@ function buildCompanionSystemPrompt(cfg, memory) {
   const s = state.store.settings;
   const nowStr = new Date().toLocaleString('zh-CN', { hour12: false });
   const stateSnap = `当前状态：主题=${s.theme || 'dark'}，悬浮球=${s.orbStyle || 'indigo'}，通知主题=${s.tdToastTheme || 'panel'}，静默通知=${s.tdSilentToast ? '开' : '关'}，API监控=${s.enableApiMonitorBubble !== false ? '开' : '关'}，状态环=${s.enableApiMonitorRing !== false ? '开' : '关'}，轻量模式=${s.liteMode ? '开' : '关'}，折叠原生设定区=${s.collapseNativePresetSettings ? '开' : '关'}`;
+  const factsBlock = Array.isArray(memory.facts) && memory.facts.length > 0
+    ? `\n【固定记忆卡片（永久记住，不可遗忘）】\n${memory.facts.map((f, i) => `${i + 1}. ${f}`).join('\n')}\n`
+    : '';
   const memBlock = memory.summary.trim()
     ? `\n【长期记忆摘要（请自然记住并延续）】\n${memory.summary.trim()}\n`
     : '';
@@ -609,6 +665,7 @@ function buildCompanionSystemPrompt(cfg, memory) {
     `你的名字是「${cfg.nickname}」。`,
     getActivePersonaPrompt(cfg),
     `现在时间：${nowStr}。${stateSnap}`,
+    factsBlock,
     memBlock,
     PLUGIN_GUIDE_BRIEF,
     '当用户想了解功能怎么用、想换主题/颜色、开关插件功能或打开某个页面时，你可以在 reply 中自然回应，并在 actions 数组中附带要执行的动作。',
@@ -648,8 +705,8 @@ export async function compressCompanionMemory(silent = false) {
   const summary = String(raw || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim().slice(0, 800);
   if (!summary) throw new Error('AI 未返回有效摘要');
 
-  await saveCompanionMemory({ summary, messages: kept });
-  if (!silent) notify('success', `记忆已压缩（保留最近 ${kept.length} 条对话）`);
+  await saveCompanionMemory({ summary, facts: mem.facts || [], messages: kept });
+  if (!silent) notify('success', `记忆已压缩（已保留全部 ${mem.facts?.length || 0} 张记忆卡片与最近 ${kept.length} 条对话）`);
   return true;
 }
 
@@ -816,7 +873,7 @@ function scheduleNextProactiveTick() {
 
 async function runProactiveCheckIn(force = false) {
   const cfg = getCompanionConfig();
-  if (!force && (!cfg.enabled || !cfg.proactive)) return;
+  if (!force && (!cfg.enabled || !cfg.proactive || isInCompanionDnd(cfg))) return;
   if (!force && (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.())) return;
   if (proactiveInFlight) return;
 
@@ -945,9 +1002,24 @@ export const companionUiModule = {
           ${cfg.mode === 'ai' ? renderCollapsibleAiApiBoxHtml(pc) : ''}
           <div class='td-comp-msgs td-scroll' data-role='comp-msgs-box'>${msgsHtml}</div>
           <div class='td-filter-bar' style='flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;'>
-            <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我换成羊皮纸主题'>换羊皮纸主题</button>
-            <button type='button' class='td-chip sm' data-action='comp-quick' data-text='教我怎么用预设对比缝合'>教我用缝合</button>
-            <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我打开快照中心'>打开快照中心</button>
+            ${(() => {
+              const hr = new Date().getHours();
+              const recentErr = Date.now() - lastApiErrorAt < 10 * 60 * 1000 && consecutiveApiErrors > 0;
+              if (recentErr) {
+                return `
+                  <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我打开 API 管理检查渠道'>切备用 API</button>
+                  <button type='button' class='td-chip sm' data-action='comp-quick' data-text='刚刚 API 一直报错，帮我分析一下怎么办'>排查报错</button>`;
+              }
+              if (hr >= 23 || hr < 5) {
+                return `
+                  <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我换成深色主题，保护眼睛'>切深色护眼</button>
+                  <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我打开快照中心，我拍个快照准备睡了'>拍快照收工</button>`;
+              }
+              return `
+                <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我换成羊皮纸主题'>换羊皮纸主题</button>
+                <button type='button' class='td-chip sm' data-action='comp-quick' data-text='教我怎么用预设对比缝合'>教我用缝合</button>`;
+            })()}
+            <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我打开快照中心'>快照中心</button>
             <button type='button' class='td-chip sm' data-action='comp-quick' data-text='我现在有点累了，陪我说句话'>聊会天</button>
           </div>
           <div style='display:flex;gap:6px;align-items:flex-end;flex-shrink:0;'>
@@ -965,6 +1037,14 @@ export const companionUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
     if (sp.type === 'companionMemory') {
       const mem = memoryCache || emptyMemory();
+      const facts = Array.isArray(mem.facts) ? mem.facts : [];
+      const factsHtml = facts.length > 0
+        ? facts.map((f, idx) => `
+            <div class='td-mgr-row' style='padding:5px 8px;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;'>
+              <span style='flex:1;min-width:0;font-size:12px;word-break:break-word;'>📌 ${escapeHtml(f)}</span>
+              <button type='button' class='td-btn xs danger icon-only' data-action='comp-fact-del' data-idx='${idx}' title='删除记忆卡片'>${ICONS.trash}</button>
+            </div>`).join('')
+        : "<div class='td-setting-desc' style='padding:4px 0;'>暂无固定记忆卡片（可记下称呼、常用偏好，压缩总结时永久保留）</div>";
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'>
@@ -972,10 +1052,18 @@ export const companionUiModule = {
             <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
           </div>
           <div class='td-modal-body'>
-            <div class='td-setting-desc'>长期记忆会自动注入每次 AI 对话，让助手记住你的偏好与约定。目前短期对话共 <strong>${mem.messages.length}</strong> 条。</div>
-            <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:170px;'>
+            <div class='td-field' style='gap:5px;'>
+              <label class='td-label'>固定记忆卡片 (${facts.length}) · 压缩时永久保留</label>
+              <div style='display:flex;gap:5px;'>
+                <input class='td-input' id='td-comp-fact-input' type='text' placeholder='例如：叫我阿明；不喜欢太甜的语气' style='flex:1;height:32px;font-size:12.5px;' />
+                <button type='button' class='td-btn sm primary' data-action='comp-fact-add' style='height:32px;'>添加</button>
+              </div>
+              <div class='td-select-list td-scroll' style='max-height:110px;overflow-y:auto;'>${factsHtml}</div>
+            </div>
+            <div class='td-setting-desc'>长期记忆摘要会自动注入每次 AI 对话。目前短期对话共 <strong>${mem.messages.length}</strong> 条。</div>
+            <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:130px;'>
               <label class='td-label'>长期记忆摘要（可手动编辑）</label>
-              <textarea class='td-textarea td-scroll' id='td-comp-mem-summary' style='flex:1;min-height:170px;font-family:inherit;font-size:13px;' placeholder='暂无长期记忆，聊天累积后可点击下方「AI 压缩记忆」自动生成...'>${escapeHtml(mem.summary || '')}</textarea>
+              <textarea class='td-textarea td-scroll' id='td-comp-mem-summary' style='flex:1;min-height:130px;font-family:inherit;font-size:13px;' placeholder='暂无长期记忆，聊天累积后可点击下方「AI 压缩记忆」自动生成...'>${escapeHtml(mem.summary || '')}</textarea>
             </div>
             <div class='td-dual-btn-row'>
               <button type='button' class='td-btn sm primary' data-action='comp-mem-compress'>${ICONS.sparkles} AI 压缩记忆</button>
@@ -1051,6 +1139,25 @@ export const companionUiModule = {
       }
       const inp = uiCtx.getPreviewLayer()?.querySelector('#td-comp-input');
       sendCompanionMessage(inp ? inp.value : state.previewCtx.draft);
+      return true;
+    }
+    if (action === 'comp-fact-add' && state.selectPopup?.type === 'companionMemory') {
+      const inp = uiCtx.getSelectLayer()?.querySelector('#td-comp-fact-input');
+      const val = (inp?.value || '').trim();
+      if (!val) { notify('warning', '请输入记忆卡片内容'); return true; }
+      ensureCompanionMemoryLoaded().then((mem) => {
+        mem.facts = Array.isArray(mem.facts) ? mem.facts : [];
+        mem.facts.push(val);
+        return saveCompanionMemory(mem);
+      }).then(() => uiCtx.renderSelectPopup());
+      return true;
+    }
+    if (action === 'comp-fact-del' && state.selectPopup?.type === 'companionMemory') {
+      const idx = Number(actionEl.getAttribute('data-idx'));
+      ensureCompanionMemoryLoaded().then((mem) => {
+        mem.facts = (mem.facts || []).filter((_, i) => i !== idx);
+        return saveCompanionMemory(mem);
+      }).then(() => uiCtx.renderSelectPopup());
       return true;
     }
     if (action === 'comp-mem-save' && state.selectPopup?.type === 'companionMemory') {

@@ -1444,6 +1444,9 @@ function handleRootKeydown(e) {
     else if (e.target.id === 'td-comp-line-input') {
       selectLayerEl.querySelector("[data-action='comp-line-add']")?.click();
     }
+    else if (e.target.id === 'td-comp-fact-input') {
+      selectLayerEl.querySelector("[data-action='comp-fact-add']")?.click();
+    }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {
     e.preventDefault();

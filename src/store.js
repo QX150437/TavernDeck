@@ -351,6 +351,10 @@ export function createDefaultStore() {
       enableApiMonitorRing: true,
       apiMonitorSlowSec: 45,
       apiMonitorStallSec: 30,
+      aiQuota: {
+        dailyCallLimit: 0,
+        dailyTokenLimit: 0,
+      },
       companionConfig: {
         enabled: true,
         mode: 'local',
@@ -363,6 +367,9 @@ export function createDefaultStore() {
         careLongPlayMin: 60,
         proactive: false,
         proactiveLevel: 'normal',
+        dndEnabled: false,
+        dndStartHour: 1,
+        dndEndHour: 8,
         autoCompressThreshold: 16,
         customLines: [],
       },
@@ -507,8 +514,16 @@ export function loadStore() {
       careLongPlayMin: (!Number.isNaN(compPlayMin) && compPlayMin >= 15 && compPlayMin <= 360) ? Math.round(compPlayMin) : 60,
       proactive: !!rawComp.proactive,
       proactiveLevel: ['soft', 'normal', 'lively'].includes(rawComp.proactiveLevel) ? rawComp.proactiveLevel : 'normal',
+      dndEnabled: !!rawComp.dndEnabled,
+      dndStartHour: Number.isFinite(Number(rawComp.dndStartHour)) ? Math.max(0, Math.min(23, Math.floor(Number(rawComp.dndStartHour)))) : 1,
+      dndEndHour: Number.isFinite(Number(rawComp.dndEndHour)) ? Math.max(0, Math.min(23, Math.floor(Number(rawComp.dndEndHour)))) : 8,
       autoCompressThreshold: (!Number.isNaN(compThr) && compThr >= 8 && compThr <= 60) ? Math.round(compThr) : 16,
       customLines: Array.isArray(rawComp.customLines) ? rawComp.customLines.filter((x) => typeof x === 'string' && x.trim()) : [],
+    };
+    const rawQuota = (raw.settings && raw.settings.aiQuota) || {};
+    settings.aiQuota = {
+      dailyCallLimit: Math.max(0, Math.round(Number(rawQuota.dailyCallLimit) || 0)),
+      dailyTokenLimit: Math.max(0, Math.round(Number(rawQuota.dailyTokenLimit) || 0)),
     };
     settings.captureHostLogs = raw.settings?.captureHostLogs !== false;
     settings.confirmOptions = Object.assign(
@@ -1226,7 +1241,7 @@ export function getStorageDiagnostics() {
     'customApis', 'apiSecretsMeta', 'apiSecurity',
     'entryAliases',
     'personaTemplates', 'ignoredLocalStorageKeys', 'lsTrashMeta', 'favBodyExtractTags',
-    'companionMeta',
+    'companionMeta', 'aiHistoryMeta',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(

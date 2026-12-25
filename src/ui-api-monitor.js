@@ -5,6 +5,7 @@ import { state } from './store.js';
 import { redactSecrets } from './api-manager.js';
 import { ICONS, uiCtx, getOrbSize } from './ui-common.js';
 import { getViewportRect, getOrbPosition, wakeOrb, scheduleOrbIdle } from './ui-drag.js';
+import { notifyCompanionEvent } from './ui-companion.js';
 
 const DEFAULT_SLOW_SEC = 45;
 const DEFAULT_STALL_SEC = 30;
@@ -424,6 +425,7 @@ function reportRequestError(rec, title, message, sub) {
   rec.errorText = sub || message;
   upsertHistoryRecord(rec);
   logWarn(`API 监控异常 [${rec.label}] HTTP ${rec.status || 0}: ${redactSecrets(sub || message)}`);
+  try { notifyCompanionEvent('apiError', { status: rec.status || 0, label: rec.label }); } catch (e) {}
   showOrbBubble({
     reqId: rec.id,
     level: 'error',

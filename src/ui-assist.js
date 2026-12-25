@@ -179,6 +179,26 @@ export const assistUiModule = {
                   <button type='button' class='td-pv-seg-btn ${comp.proactiveLevel === 'lively' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='lively'>活跃</button>
                 </div>
               </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>免打扰时段</div>
+                  <div class='td-setting-desc'>时段内不自动问候、提醒或主动搭话（不影响长按互动与 API 报错气泡）</div>
+                </div>
+                <button type='button' class='td-switch ${comp.dndEnabled ? 'on' : ''}' data-action='assist-comp-flag' data-key='dndEnabled'></button>
+              </div>
+              <div class='td-size-box' data-role='assist-comp-dnd-box' style='display:${comp.dndEnabled ? 'flex' : 'none'};'>
+                <div class='td-size-inputs'>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>开始 (0~23点)</span>
+                    <input class='td-input' id='td-assist-comp-dnd-start' type='number' min='0' max='23' value='${comp.dndStartHour}' style='height:34px;' />
+                  </div>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>结束 (0~23点)</span>
+                    <input class='td-input' id='td-assist-comp-dnd-end' type='number' min='0' max='23' value='${comp.dndEndHour}' style='height:34px;' />
+                  </div>
+                  <button type='button' class='td-btn sm primary' data-action='assist-comp-apply-dnd' style='height:34px;align-self:flex-end;'>应用</button>
+                </div>
+              </div>
             </div>
           </details>
 
@@ -381,7 +401,7 @@ export const assistUiModule = {
     }
     if (action === 'assist-comp-flag') {
       const key = actionEl.getAttribute('data-key');
-      if (key === 'greetOnOpen' || key === 'careLongPlay' || key === 'proactive') {
+      if (key === 'greetOnOpen' || key === 'careLongPlay' || key === 'proactive' || key === 'dndEnabled') {
         const cfg = getCompanionConfig();
         const nextVal = !cfg[key];
         state.store.settings.companionConfig = Object.assign({}, cfg, { [key]: nextVal });
@@ -392,8 +412,22 @@ export const assistUiModule = {
           if (box) box.style.display = nextVal ? 'flex' : 'none';
           notify('info', nextVal ? '已开启自然主动搭话（主动消息会同步写入聊天记录）' : '已关闭主动搭话');
         }
+        if (key === 'dndEnabled') {
+          const box = modalLayerEl?.querySelector("[data-role='assist-comp-dnd-box']");
+          if (box) box.style.display = nextVal ? 'flex' : 'none';
+          notify('info', nextVal ? `已开启免打扰（${cfg.dndStartHour}:00 ~ ${cfg.dndEndHour}:00）` : '已关闭免打扰时段');
+        }
         initCompanion();
       }
+      return true;
+    }
+    if (action === 'assist-comp-apply-dnd') {
+      const sRaw = Math.max(0, Math.min(23, Math.floor(Number(modalLayerEl?.querySelector('#td-assist-comp-dnd-start')?.value) || 0)));
+      const eRaw = Math.max(0, Math.min(23, Math.floor(Number(modalLayerEl?.querySelector('#td-assist-comp-dnd-end')?.value) || 0)));
+      const cfg = getCompanionConfig();
+      state.store.settings.companionConfig = Object.assign({}, cfg, { dndStartHour: sRaw, dndEndHour: eRaw });
+      saveStore(state.store);
+      notify('success', `已更新免打扰时段：${sRaw}:00 ~ ${eRaw}:00`);
       return true;
     }
     if (action === 'assist-comp-proactive-level') {
