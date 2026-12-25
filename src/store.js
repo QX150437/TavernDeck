@@ -306,8 +306,6 @@ export function createDefaultStore() {
       orbImageFit: 'cover',
       groupTextColor: '',
       entryTextColor: '',
-      enableUiAnimations: true,
-      uiAnimStyle: 'smooth',
       collapseNativePresetSettings: false,
       renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
@@ -364,7 +362,7 @@ export function createDefaultStore() {
         careLongPlay: true,
         careLongPlayMin: 60,
         proactive: false,
-        proactiveIntervalMin: 12,
+        proactiveLevel: 'normal',
         autoCompressThreshold: 16,
         customLines: [],
       },
@@ -454,8 +452,6 @@ export function loadStore() {
       settings.orbImage = '';
     }
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
-    settings.enableUiAnimations = raw.settings?.enableUiAnimations !== false;
-    settings.uiAnimStyle = ['smooth', 'spring', 'fade'].includes(raw.settings?.uiAnimStyle) ? raw.settings.uiAnimStyle : 'smooth';
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;
     settings.orbAutoEdge = raw.settings?.orbAutoEdge !== false;
@@ -492,7 +488,6 @@ export function loadStore() {
     settings.apiMonitorStallSec = (!Number.isNaN(rawStallSec) && rawStallSec >= 10 && rawStallSec <= 300) ? Math.round(rawStallSec) : 30;
     const rawComp = (raw.settings && raw.settings.companionConfig) || {};
     const compPlayMin = Number(rawComp.careLongPlayMin);
-    const compProactiveMin = Number(rawComp.proactiveIntervalMin);
     const compThr = Number(rawComp.autoCompressThreshold);
     settings.companionConfig = {
       enabled: rawComp.enabled !== false,
@@ -511,7 +506,7 @@ export function loadStore() {
       careLongPlay: rawComp.careLongPlay !== false,
       careLongPlayMin: (!Number.isNaN(compPlayMin) && compPlayMin >= 15 && compPlayMin <= 360) ? Math.round(compPlayMin) : 60,
       proactive: !!rawComp.proactive,
-      proactiveIntervalMin: (!Number.isNaN(compProactiveMin) && compProactiveMin >= 3 && compProactiveMin <= 120) ? Math.round(compProactiveMin) : 12,
+      proactiveLevel: ['soft', 'normal', 'lively'].includes(rawComp.proactiveLevel) ? rawComp.proactiveLevel : 'normal',
       autoCompressThreshold: (!Number.isNaN(compThr) && compThr >= 8 && compThr <= 60) ? Math.round(compThr) : 16,
       customLines: Array.isArray(rawComp.customLines) ? rawComp.customLines.filter((x) => typeof x === 'string' && x.trim()) : [],
     };

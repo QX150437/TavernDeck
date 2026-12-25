@@ -140,7 +140,6 @@ let compTimerId = null;
 
 export function getCompanionConfig() {
   const raw = state.store?.settings?.companionConfig || {};
-  const pMin = Number(raw.proactiveIntervalMin);
   return {
     enabled: raw.enabled !== false,
     mode: raw.mode === 'ai' ? 'ai' : 'local',
@@ -154,7 +153,7 @@ export function getCompanionConfig() {
     careLongPlay: raw.careLongPlay !== false,
     careLongPlayMin: Number(raw.careLongPlayMin) >= 15 ? Math.round(Number(raw.careLongPlayMin)) : 60,
     proactive: !!raw.proactive,
-    proactiveIntervalMin: (!Number.isNaN(pMin) && pMin >= 3 && pMin <= 120) ? Math.round(pMin) : 12,
+    proactiveLevel: ['soft', 'normal', 'lively'].includes(raw.proactiveLevel) ? raw.proactiveLevel : 'normal',
     autoCompressThreshold: Number(raw.autoCompressThreshold) >= 8 ? Math.round(Number(raw.autoCompressThreshold)) : 16,
     customLines: Array.isArray(raw.customLines) ? raw.customLines.filter((x) => typeof x === 'string' && x.trim()) : [],
   };
@@ -194,6 +193,7 @@ function normalizeMemory(raw) {
           role: m.role,
           text: m.text,
           ts: Number(m.ts) || Date.now(),
+          ...(m.proactive ? { proactive: true } : {}),
           ...(Array.isArray(m.actions) && m.actions.length > 0 ? { actions: m.actions.map(String) } : {}),
         }))
       : [],
@@ -770,6 +770,50 @@ async function sendCompanionMessage(rawText) {
   }
 }
 
+async function recordCompanionProactiveMessage(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  try {
+    const mem = await ensureCompanionMemoryLoaded();
+    mem.messages.push({ role: 'assistant', text: clean, ts: Date.now(), proactive: true });
+    await saveCompanionMemory(mem);
+    if (state.previewCtx?.type === 'companionChat') uiCtx.renderPreviewModal();
+  } catch (e) {}
+}
+
+function getNextProactiveDelayMs(cfg) {
+  const level = cfg.proactiveLevel || 'normal';
+  const [minM, maxM] = level === 'lively' ? [4, 11] : (level === 'soft' ? [18, 40] : [8, 22]);
+  const hour = new Date().getHours();
+  const nightScale = (hour >= 0 && hour < 6) ? 1.55 : 1;
+  const mins = (minM + Math.random() * (maxM - minM)) * nightScale;
+  return Math.round(mins * 60 * 1000);
+}
+
+function getProactiveChance(cfg) {
+  const level = cfg.proactiveLevel || 'normal';
+  if (level === 'lively') return 0.85;
+  if (level === 'soft') return 0.55;
+  return 0.7;
+}
+
+function scheduleNextProactiveTick() {
+  if (proactiveTimer) { clearTimeout(proactiveTimer); proactiveTimer = null; }
+  const cfg = getCompanionConfig();
+  if (!cfg.enabled || !cfg.proactive) return;
+
+  const delayMs = getNextProactiveDelayMs(cfg);
+  proactiveTimer = setTimeout(async () => {
+    proactiveTimer = null;
+    const curCfg = getCompanionConfig();
+    if (!curCfg.enabled || !curCfg.proactive) return;
+    if (Math.random() <= getProactiveChance(curCfg)) {
+      await runProactiveCheckIn(false);
+    }
+    scheduleNextProactiveTick();
+  }, delayMs);
+}
+
 async function runProactiveCheckIn(force = false) {
   const cfg = getCompanionConfig();
   if (!force && (!cfg.enabled || !cfg.proactive)) return;
@@ -777,8 +821,10 @@ async function runProactiveCheckIn(force = false) {
   if (proactiveInFlight) return;
 
   if (cfg.mode !== 'ai') {
+    const line = pickLocalLine('proactive');
     lastAutoBubbleAt = Date.now();
-    showCompanionBubble(pickLocalLine('proactive'), 8500, force);
+    await recordCompanionProactiveMessage(line);
+    showCompanionBubble(line, 8500, force);
     return;
   }
 
@@ -786,20 +832,26 @@ async function runProactiveCheckIn(force = false) {
   try {
     const mem = await ensureCompanionMemoryLoaded();
     const nowStr = new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+    const recentBrief = mem.messages.slice(-4).map((m) => `${m.role === 'user' ? '用户' : '我'}：${m.text}`).join(' / ');
     const sys = [
       `你的名字是「${cfg.nickname}」。`,
       getActivePersonaPrompt(cfg),
       mem.summary.trim() ? `长期记忆：${mem.summary.trim()}` : '',
-      `现在是 ${nowStr}。请以你的性格主动向用户说一句非常简短、自然、有活人感的搭话（不超过 30 个字），像桌角小搭档探头打招呼或轻轻关心一句。不要解释，只输出那句话。`,
+      recentBrief ? `刚才的对话脉络：${recentBrief}` : '',
+      `现在是 ${nowStr}。请像真正的桌角伙伴一样，随口主动向用户说一句简短自然的话（不超过 30 字），可以延续刚才的话题、结合时段关心，或轻声分享一个小念头。不要像闹钟报时，只输出那句话。`,
     ].filter(Boolean).join('\n');
-    const raw = await runCompanionAiCall(sys, [{ role: 'user', content: '（用户正在安静使用酒馆，请你主动打个招呼）' }], null, '');
-    const line = String(raw || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').replace(/^["'「『]+|["'」』]+$/g, '').trim().slice(0, 90);
+    const raw = await runCompanionAiCall(sys, [{ role: 'user', content: '（用户正在安静使用酒馆，请你自然地主动搭一句话）' }], null, '');
+    const line = String(raw || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').replace(/^["'「『]+|["'」』]+$/g, '').trim().slice(0, 90)
+      || pickLocalLine('proactive');
     if (!force && (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.())) return;
     lastAutoBubbleAt = Date.now();
-    showCompanionBubble(line || pickLocalLine('proactive'), 9500, force);
+    await recordCompanionProactiveMessage(line);
+    showCompanionBubble(line, 9500, force);
   } catch (e) {
+    const line = pickLocalLine('proactive');
     lastAutoBubbleAt = Date.now();
-    showCompanionBubble(pickLocalLine('proactive'), 8500, force);
+    await recordCompanionProactiveMessage(line);
+    showCompanionBubble(line, 8500, force);
   } finally {
     proactiveInFlight = false;
   }
@@ -812,15 +864,17 @@ export function triggerProactiveCompanionNow() {
 export function initCompanion() {
   const cfg = getCompanionConfig();
   if (careTimer) { clearInterval(careTimer); careTimer = null; }
-  if (proactiveTimer) { clearInterval(proactiveTimer); proactiveTimer = null; }
+  if (proactiveTimer) { clearTimeout(proactiveTimer); proactiveTimer = null; }
   if (!cfg.enabled) return;
 
   if (cfg.greetOnOpen && !greetedThisSession) {
     greetedThisSession = true;
     setTimeout(() => {
       if (!state.panelOpen && !state.liteOpen && !uiCtx.isApiMonitorBubbleOpen?.()) {
+        const line = pickLocalLine(getTimeBucket());
         lastAutoBubbleAt = Date.now();
-        showCompanionBubble(pickLocalLine(getTimeBucket()), 7500, false);
+        recordCompanionProactiveMessage(line);
+        showCompanionBubble(line, 7500, false);
       }
     }, 3500);
   }
@@ -832,28 +886,23 @@ export function initCompanion() {
       if (!curCfg.enabled || !curCfg.careLongPlay) return;
       if (Date.now() - lastAutoBubbleAt < COMPANION_BUBBLE_COOLDOWN_MS) return;
       if (!state.panelOpen && !state.liteOpen && !uiCtx.isApiMonitorBubbleOpen?.()) {
+        const line = pickLocalLine('care');
         lastAutoBubbleAt = Date.now();
-        showCompanionBubble(pickLocalLine('care'), 8500, false);
+        recordCompanionProactiveMessage(line);
+        showCompanionBubble(line, 8500, false);
       }
     }, intervalMs);
   }
 
   if (cfg.proactive) {
-    const proMs = Math.max(3, cfg.proactiveIntervalMin) * 60 * 1000;
-    proactiveTimer = setInterval(() => {
-      const curCfg = getCompanionConfig();
-      if (!curCfg.enabled || !curCfg.proactive) return;
-      const minCooldown = Math.max(2 * 60 * 1000, proMs * 0.7);
-      if (Date.now() - lastAutoBubbleAt < minCooldown) return;
-      runProactiveCheckIn(false);
-    }, proMs);
+    scheduleNextProactiveTick();
   }
 }
 
 export function destroyCompanion() {
   stopCompanionGen();
   if (careTimer) { clearInterval(careTimer); careTimer = null; }
-  if (proactiveTimer) { clearInterval(proactiveTimer); proactiveTimer = null; }
+  if (proactiveTimer) { clearTimeout(proactiveTimer); proactiveTimer = null; }
   hideCompanionBubble();
   bubbleEl?.remove();
   bubbleEl = null;
@@ -871,6 +920,7 @@ export const companionUiModule = {
       ? mem.messages.map((m, idx) => `
           <div class='td-comp-msg ${m.role === 'user' ? 'is-user' : 'is-ai'}'>
             <div class='td-comp-bubble'>
+              ${m.proactive ? `<div><span class='td-mode-tag multi' style='font-size:10px;padding:1px 5px;'>主动</span></div>` : ''}
               <div class='td-comp-text'>${escapeHtml(m.text)}</div>
               ${Array.isArray(m.actions) && m.actions.length > 0
                 ? `<div class='td-comp-actions'>${m.actions.map((a) => `<span class='td-mode-tag ok'>✓ ${escapeHtml(a)}</span>`).join('')}</div>`

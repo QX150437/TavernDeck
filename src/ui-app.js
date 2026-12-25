@@ -204,7 +204,6 @@ export function applyThemeAttributes() {
   else rootEl.style.removeProperty('--td-group-color');
   if (s.entryTextColor) rootEl.style.setProperty('--td-entry-color', s.entryTextColor);
   else rootEl.style.removeProperty('--td-entry-color');
-  rootEl.setAttribute('data-ui-anim', s.enableUiAnimations === false ? 'off' : (s.uiAnimStyle || 'smooth'));
   syncNotifyRuntimeConfig(s);
 }
 

@@ -170,15 +170,13 @@ export const assistUiModule = {
               </div>
               <div class='td-size-box' data-role='assist-comp-proactive-box' style='display:${comp.proactive ? 'flex' : 'none'};'>
                 <div class='td-size-box-head'>
-                  <span class='td-setting-title'>主动搭话频率 (分钟)</span>
+                  <span class='td-setting-title'>主动意愿（随机节律 · 深夜自动放缓）</span>
                   <button type='button' class='td-chip sm' data-action='assist-comp-test-proactive'>试一句</button>
                 </div>
-                <div class='td-size-inputs'>
-                  <div class='td-size-input-col'>
-                    <span class='td-label'>间隔时长 (3 ~ 120 分钟)</span>
-                    <input class='td-input' id='td-assist-comp-proactive-min' type='number' min='3' max='120' value='${comp.proactiveIntervalMin}' />
-                  </div>
-                  <button type='button' class='td-btn primary' data-action='assist-comp-apply-proactive' style='height:38px;align-self:flex-end;'>应用</button>
+                <div class='td-pv-seg' style='width:100%;display:grid;grid-template-columns:1fr 1fr 1fr;'>
+                  <button type='button' class='td-pv-seg-btn ${comp.proactiveLevel === 'soft' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='soft'>轻柔</button>
+                  <button type='button' class='td-pv-seg-btn ${(comp.proactiveLevel || 'normal') === 'normal' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='normal'>适中</button>
+                  <button type='button' class='td-pv-seg-btn ${comp.proactiveLevel === 'lively' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='lively'>活跃</button>
                 </div>
               </div>
             </div>
@@ -392,23 +390,20 @@ export const assistUiModule = {
         if (key === 'proactive') {
           const box = modalLayerEl?.querySelector("[data-role='assist-comp-proactive-box']");
           if (box) box.style.display = nextVal ? 'flex' : 'none';
-          notify('info', nextVal ? `已开启主动搭话（每 ${cfg.proactiveIntervalMin} 分钟）` : '已关闭主动搭话');
+          notify('info', nextVal ? '已开启自然主动搭话（主动消息会同步写入聊天记录）' : '已关闭主动搭话');
         }
         initCompanion();
       }
       return true;
     }
-    if (action === 'assist-comp-apply-proactive') {
-      const raw = Number(modalLayerEl?.querySelector('#td-assist-comp-proactive-min')?.value);
-      if (Number.isNaN(raw)) { notify('warning', '请输入有效的分钟数'); return true; }
-      const mins = Math.max(3, Math.min(120, Math.round(raw)));
+    if (action === 'assist-comp-proactive-level') {
+      const rawLevel = actionEl.getAttribute('data-level');
+      const level = ['soft', 'normal', 'lively'].includes(rawLevel) ? rawLevel : 'normal';
       const cfg = getCompanionConfig();
-      state.store.settings.companionConfig = Object.assign({}, cfg, { proactiveIntervalMin: mins });
+      state.store.settings.companionConfig = Object.assign({}, cfg, { proactiveLevel: level });
       saveStore(state.store);
-      const inp = modalLayerEl?.querySelector('#td-assist-comp-proactive-min');
-      if (inp) inp.value = String(mins);
       initCompanion();
-      notify('success', `已更新主动搭话频率为每 ${mins} 分钟`);
+      uiCtx.renderModal();
       return true;
     }
     if (action === 'assist-comp-test-proactive') {
