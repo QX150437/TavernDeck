@@ -7,7 +7,7 @@ import {
   ICONS, TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS, uiCtx,
 } from './ui-common.js';
 import {
-  COMPANION_PERSONAS, getCompanionConfig, initCompanion, destroyCompanion,
+  COMPANION_PERSONAS, getCompanionConfig, getActivePersonaPrompt, initCompanion, destroyCompanion,
 } from './ui-companion.js';
 
 function getBrowserFullscreenEl() {
@@ -137,11 +137,15 @@ export const assistUiModule = {
                   </select>
                 </div>
               </div>
-              ${curPersona.id === 'custom' ? `
-                <div class='td-field'>
-                  <label class='td-label'>自定义人格设定（AI 模式生效）</label>
-                  <textarea class='td-textarea td-scroll' id='td-assist-comp-custom-persona' style='min-height:76px;height:86px;font-family:inherit;font-size:12.5px;' placeholder='描述TA的性格、说话方式、对你的称呼...'>${escapeHtml(comp.customPersona)}</textarea>
-                </div>` : ''}
+              <div class='td-field'>
+                <div class='td-ai-sec-row'>
+                  <label class='td-label' style='margin:0;'>${curPersona.id === 'custom' ? '自定义人格设定（AI 模式生效）' : `${escapeHtml(curPersona.name)} · 人格提示词（可自定义）`}</label>
+                  ${curPersona.id !== 'custom' && comp.personaOverrides?.[curPersona.id]
+                    ? `<button type='button' class='td-chip sm' data-action='assist-comp-reset-persona'>恢复默认</button>`
+                    : ''}
+                </div>
+                <textarea class='td-textarea td-scroll' id='td-assist-comp-persona-prompt' style='min-height:76px;height:88px;font-family:inherit;font-size:12.5px;' placeholder='描述TA的性格、说话方式、对你的称呼...'>${escapeHtml(curPersona.id === 'custom' ? comp.customPersona : getActivePersonaPrompt(comp))}</textarea>
+              </div>
               <div class='td-dual-btn-row'>
                 <button type='button' class='td-btn sm' data-action='comp-open-lines'>自定义本地台词 (${comp.customLines.length})</button>
                 <button type='button' class='td-btn sm primary' data-action='assist-comp-save'>${ICONS.save} 保存助手设定</button>
@@ -367,13 +371,33 @@ export const assistUiModule = {
       }
       return true;
     }
+    if (action === 'assist-comp-reset-persona') {
+      const cfg = getCompanionConfig();
+      if (cfg.personaId === 'custom') return true;
+      const nextOverrides = Object.assign({}, cfg.personaOverrides || {});
+      delete nextOverrides[cfg.personaId];
+      state.store.settings.companionConfig = Object.assign({}, cfg, { personaOverrides: nextOverrides });
+      saveStore(state.store);
+      uiCtx.renderModal();
+      notify('info', '已恢复该内置人格的默认设定');
+      return true;
+    }
     if (action === 'assist-comp-save') {
       const cfg = getCompanionConfig();
       const nick = (modalLayerEl?.querySelector('#td-assist-comp-nick')?.value || '').trim() || '小酒';
       const personaId = modalLayerEl?.querySelector('#td-assist-comp-persona')?.value || cfg.personaId;
-      const customEl = modalLayerEl?.querySelector('#td-assist-comp-custom-persona');
-      const customPersona = customEl ? customEl.value : cfg.customPersona;
-      state.store.settings.companionConfig = Object.assign({}, cfg, { nickname: nick, personaId, customPersona });
+      const promptEl = modalLayerEl?.querySelector('#td-assist-comp-persona-prompt');
+      const promptVal = promptEl ? promptEl.value.trim() : '';
+      let customPersona = cfg.customPersona;
+      const personaOverrides = Object.assign({}, cfg.personaOverrides || {});
+      if (personaId === 'custom') {
+        customPersona = promptVal;
+      } else {
+        const defPrompt = (COMPANION_PERSONAS.find((p) => p.id === personaId)?.prompt || '').trim();
+        if (!promptVal || promptVal === defPrompt) delete personaOverrides[personaId];
+        else personaOverrides[personaId] = promptVal;
+      }
+      state.store.settings.companionConfig = Object.assign({}, cfg, { nickname: nick, personaId, customPersona, personaOverrides });
       saveStore(state.store);
       uiCtx.renderModal();
       notify('success', `已保存「${nick}」的陪伴设定`);

@@ -897,6 +897,7 @@ function handleRootClick(e) {
         && state.modal.session?.v === 3) {
         updateDualMergeBody(state.modal.session.kind);
       }
+      if (!state.panelOpen && !state.liteOpen) scheduleOrbIdle();
     };
     const pc = state.previewCtx;
     const hasAiReview = pc && !pc.loading && (
@@ -1312,7 +1313,14 @@ function getTopActiveLayer() {
 }
 
 function handleRootKeydown(e) {
-  if (!e.isComposing && (state.panelOpen || state.liteOpen || state.selectPopup?.type === 'apiMonitorDetail')) {
+  if (!e.isComposing && (
+    state.panelOpen
+    || state.liteOpen
+    || state.previewCtx?.type === 'companionChat'
+    || state.selectPopup?.type === 'apiMonitorDetail'
+    || state.selectPopup?.type === 'companionMemory'
+    || state.selectPopup?.type === 'companionLines'
+  )) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -1526,7 +1534,12 @@ export function mountUI() {
     syncEntryStatesUI,
     syncLiteEntryStatesUI,
     renderModal: () => renderPreservingFocus(modalLayerEl, renderModal),
-    renderPreviewModal: () => renderPreservingFocus(previewLayerEl, renderPreviewModal),
+    renderPreviewModal: () => renderPreservingFocus(previewLayerEl, () => {
+      if (!state.panelOpen && state.previewCtx?.type === 'companionChat') {
+        if (companionUiModule.renderPreview(previewLayerEl)) return;
+      }
+      renderPreviewModal();
+    }),
     renderSelectPopup,
     renderConfirmModal,
     renderHelpModal,

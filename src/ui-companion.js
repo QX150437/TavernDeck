@@ -15,7 +15,7 @@ import {
 import {
   renderCollapsibleAiApiBoxHtml, saveSharedAiApiFieldsFromPreview, syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
-import { getViewportRect, getOrbPosition, wakeOrb } from './ui-drag.js';
+import { getViewportRect, getOrbPosition, wakeOrb, scheduleOrbIdle } from './ui-drag.js';
 
 const COMPANION_MEM_FILE = 'taverndeck_companion_memory.json';
 const COMPANION_LS_KEY = 'TavernDeck_companionMemory_v1';
@@ -127,6 +127,9 @@ export function getCompanionConfig() {
     nickname: typeof raw.nickname === 'string' && raw.nickname.trim() ? raw.nickname.trim() : '小酒',
     personaId: ['caring', 'tsundere', 'concise', 'custom'].includes(raw.personaId) ? raw.personaId : 'caring',
     customPersona: typeof raw.customPersona === 'string' ? raw.customPersona : '',
+    personaOverrides: (raw.personaOverrides && typeof raw.personaOverrides === 'object' && !Array.isArray(raw.personaOverrides))
+      ? raw.personaOverrides
+      : {},
     greetOnOpen: raw.greetOnOpen !== false,
     careLongPlay: raw.careLongPlay !== false,
     careLongPlayMin: Number(raw.careLongPlayMin) >= 15 ? Math.round(Number(raw.careLongPlayMin)) : 60,
@@ -142,10 +145,14 @@ function updateCompanionConfig(patch) {
   return state.store.settings.companionConfig;
 }
 
-function getActivePersonaPrompt(cfg) {
-  if (cfg.personaId === 'custom' && cfg.customPersona.trim()) {
-    return cfg.customPersona.trim();
+export function getActivePersonaPrompt(cfg) {
+  if (cfg.personaId === 'custom') {
+    return (cfg.customPersona || '').trim() || COMPANION_PERSONAS[0].prompt;
   }
+  const override = cfg.personaOverrides && typeof cfg.personaOverrides[cfg.personaId] === 'string'
+    ? cfg.personaOverrides[cfg.personaId].trim()
+    : '';
+  if (override) return override;
   const found = COMPANION_PERSONAS.find((p) => p.id === cfg.personaId) || COMPANION_PERSONAS[0];
   return found.prompt || COMPANION_PERSONAS[0].prompt;
 }
@@ -292,6 +299,7 @@ export function hideCompanionBubble() {
     bubbleEl.classList.remove('is-open');
     bubbleEl.innerHTML = '';
   }
+  if (!state.panelOpen && !state.liteOpen) scheduleOrbIdle();
 }
 
 export function positionCompanionBubble() {
@@ -786,7 +794,7 @@ export const companionUiModule = {
     const persona = COMPANION_PERSONAS.find((p) => p.id === cfg.personaId) || COMPANION_PERSONAS[0];
 
     const msgsHtml = mem.messages.length > 0
-      ? mem.messages.map((m) => `
+      ? mem.messages.map((m, idx) => `
           <div class='td-comp-msg ${m.role === 'user' ? 'is-user' : 'is-ai'}'>
             <div class='td-comp-bubble'>
               <div class='td-comp-text'>${escapeHtml(m.text)}</div>
@@ -794,6 +802,7 @@ export const companionUiModule = {
                 ? `<div class='td-comp-actions'>${m.actions.map((a) => `<span class='td-mode-tag ok'>✓ ${escapeHtml(a)}</span>`).join('')}</div>`
                 : ''}
             </div>
+            <button type='button' class='td-comp-msg-del' data-action='comp-msg-del' data-idx='${idx}' title='删除此条消息'>${ICONS.trash}</button>
           </div>`).join('')
       : `<div class='td-group-empty' style='padding:24px 12px;'>我是${escapeHtml(cfg.nickname)}（${escapeHtml(persona.name)}）${cfg.mode === 'ai' ? '，可以直接问我插件怎么用、让我帮你换主题，或者随便聊聊～' : '（当前为纯本地模式，可在辅助中心切换为 AI 驱动获得记忆与自由对话）。'}</div>`;
 
@@ -971,6 +980,26 @@ export const companionUiModule = {
       const cfg = getCompanionConfig();
       updateCompanionConfig({ customLines: [val, ...cfg.customLines] });
       uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'comp-msg-del' && state.previewCtx?.type === 'companionChat') {
+      const idx = Number(actionEl.getAttribute('data-idx'));
+      if (Number.isNaN(idx) || idx < 0) return true;
+      confirmBySetting('deleteData', {
+        title: '删除消息确认',
+        message: '确定要删除这条陪伴对话消息吗？',
+        confirmText: '确认删除',
+        confirmClass: 'danger',
+        onConfirm: () => {
+          ensureCompanionMemoryLoaded().then((mem) => {
+            if (idx >= mem.messages.length) return;
+            mem.messages.splice(idx, 1);
+            return saveCompanionMemory(mem);
+          }).then(() => {
+            if (state.previewCtx?.type === 'companionChat') uiCtx.renderPreviewModal();
+          });
+        },
+      });
       return true;
     }
     if (action === 'comp-line-del' && state.selectPopup?.type === 'companionLines') {

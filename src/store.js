@@ -357,6 +357,7 @@ export function createDefaultStore() {
         nickname: '小酒',
         personaId: 'caring',
         customPersona: '',
+        personaOverrides: {},
         greetOnOpen: true,
         careLongPlay: true,
         careLongPlayMin: 60,
@@ -492,6 +493,13 @@ export function loadStore() {
       nickname: typeof rawComp.nickname === 'string' && rawComp.nickname.trim() ? rawComp.nickname.trim() : '小酒',
       personaId: ['caring', 'tsundere', 'concise', 'custom'].includes(rawComp.personaId) ? rawComp.personaId : 'caring',
       customPersona: typeof rawComp.customPersona === 'string' ? rawComp.customPersona : '',
+      personaOverrides: (rawComp.personaOverrides && typeof rawComp.personaOverrides === 'object' && !Array.isArray(rawComp.personaOverrides))
+        ? Object.fromEntries(
+          Object.entries(rawComp.personaOverrides)
+            .filter(([k, v]) => ['caring', 'tsundere', 'concise'].includes(k) && typeof v === 'string' && v.trim())
+            .map(([k, v]) => [k, v.trim()]),
+        )
+        : {},
       greetOnOpen: rawComp.greetOnOpen !== false,
       careLongPlay: rawComp.careLongPlay !== false,
       careLongPlayMin: (!Number.isNaN(compPlayMin) && compPlayMin >= 15 && compPlayMin <= 360) ? Math.round(compPlayMin) : 60,

@@ -315,7 +315,7 @@ export function renderSelectPopup() {
   const layer = uiCtx.getSelectLayer();
   if (!layer) return;
   const sp = state.selectPopup;
-  if (!sp || (!state.panelOpen && !state.liteOpen && sp.type !== 'apiMonitorDetail')) {
+  if (!sp || (!state.panelOpen && !state.liteOpen && sp.type !== 'apiMonitorDetail' && sp.type !== 'companionMemory' && sp.type !== 'companionLines')) {
     layer.classList.remove('is-open');
     layer.innerHTML = '';
     return;
@@ -709,14 +709,6 @@ export const settingsUiModule = {
               </div>
             </div>
           </details>
-
-          <div class='td-setting-row' style='background:var(--td-bg-solid);'>
-            <div>
-              <div class='td-setting-title'>辅助功能已迁至「辅助中心」</div>
-              <div class='td-setting-desc'>包含陪伴助手、酒馆原生界面辅助、通知主题/静默与 API 监控气泡设置</div>
-            </div>
-            <button type='button' class='td-btn sm primary' data-action='open-assist-center'>${ICONS.sparkles} 前往</button>
-          </div>
 
           <details class='td-storage-card td-storage-module' ${m.secEntryOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='settings-toggle-sec' data-sec='secEntryOpen'>
