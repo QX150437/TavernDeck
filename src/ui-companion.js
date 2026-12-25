@@ -984,8 +984,26 @@ export const companionUiModule = {
     const mem = memoryCache || emptyMemory();
     const persona = COMPANION_PERSONAS.find((p) => p.id === cfg.personaId) || COMPANION_PERSONAS[0];
 
+    const formatCompTime = (ts) => {
+      const n = Number(ts);
+      if (!n) return '';
+      const d = new Date(n);
+      const now = new Date();
+      const pad = (v) => (v < 10 ? `0${v}` : String(v));
+      const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+        return hm;
+      }
+      if (d.getFullYear() === now.getFullYear()) {
+        return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+      }
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+    };
+
     const msgsHtml = mem.messages.length > 0
-      ? mem.messages.map((m, idx) => `
+      ? mem.messages.map((m, idx) => {
+          const timeStr = formatCompTime(m.ts);
+          return `
           <div class='td-comp-msg ${m.role === 'user' ? 'is-user' : 'is-ai'}'>
             <div class='td-comp-bubble'>
               ${m.proactive ? `<div><span class='td-mode-tag multi' style='font-size:10px;padding:1px 5px;'>主动</span></div>` : ''}
@@ -993,9 +1011,11 @@ export const companionUiModule = {
               ${Array.isArray(m.actions) && m.actions.length > 0
                 ? `<div class='td-comp-actions'>${m.actions.map((a) => `<span class='td-mode-tag ok'>✓ ${escapeHtml(a)}</span>`).join('')}</div>`
                 : ''}
+              ${timeStr ? `<div style='font-size:10px;line-height:1.2;opacity:0.65;text-align:${m.role === 'user' ? 'right' : 'left'};'>${escapeHtml(timeStr)}</div>` : ''}
             </div>
             <button type='button' class='td-comp-msg-del' data-action='comp-msg-del' data-idx='${idx}' title='删除此条消息'>${ICONS.trash}</button>
-          </div>`).join('')
+          </div>`;
+        }).join('')
       : `<div class='td-group-empty' style='padding:24px 12px;'>我是${escapeHtml(cfg.nickname)}（${escapeHtml(persona.name)}）${cfg.mode === 'ai' ? '，可以直接问我插件怎么用、让我帮你换主题，或者随便聊聊～' : '（当前为纯本地模式，可在辅助中心切换为 AI 驱动获得记忆与自由对话）。'}</div>`;
 
     previewLayerEl.classList.add('is-open');
