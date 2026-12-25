@@ -5,12 +5,15 @@ import {
 } from './utils.js';
 import {
   state, saveStore,
-  getSnapshotPayload, setSnapshotPayload, deleteSnapshotPayload, serializeRegExpDeep,
+  getSnapshotPayload, setSnapshotPayload, deleteSnapshotPayload, serializeRegExpDeep, reviveRegExpDeep,
   readBackendJsonFile, writeBackendJsonFile,
 } from './store.js';
 import { recordOpStep } from './dev-tools.js';
 import { refreshAllCatalogs, refreshWorldbookCatalog } from './catalog.js';
-import { PRESET_SETTING_FIELDS, getPresetRegexes, savePresetRegexes, tavernRegexToRawScript, sanitizePresetForExport } from './preset-manager.js';
+import {
+  PRESET_SETTING_FIELDS, getPresetRegexes, savePresetRegexes,
+  normalizePresetRegexList, tavernRegexToRawScript, sanitizePresetForExport,
+} from './preset-manager.js';
 
 const MAX_AUTO_SNAPSHOTS = 10;
 
@@ -1331,4 +1334,160 @@ export async function exportSingleSnapshotAsStandardJson(snap) {
   }
   downloadJsonFile({ app: 'TavernDeck', schemaVersion: 3, exportedAt: Date.now(), scope: 'partial', snapshots: [copy] }, `${safeName}-快照.json`);
   notify('success', `已导出快照「${snap.name}」`);
+}
+
+export async function importSnapshotsFromFile(rawText, fileName = '', fallbackKind = 'preset') {
+  const cleanFileBase = String(fileName || '导入快照')
+    .replace(/\.(jsonl|json)$/i, '')
+    .replace(/-(?:快照|预设|世界书)$/i, '')
+    .trim() || '导入快照';
+  const text = String(rawText || '').trim();
+  if (!text) throw new Error('文件内容为空');
+
+  const added = [];
+  const existingIds = new Set((state.store.snapshots || []).map((s) => s.id));
+  const allocId = (cand) => {
+    let next = cand && typeof cand === 'string' ? cand : genId();
+    if (existingIds.has(next)) next = genId();
+    existingIds.add(next);
+    return next;
+  };
+
+  if (/\.jsonl$/i.test(fileName) || (!text.startsWith('{') && !text.startsWith('[') && text.includes('\n'))) {
+    const lines = text.split(/\r?\n/).map((ln) => ln.trim()).filter(Boolean);
+    const objs = [];
+    for (let i = 0; i < lines.length; i++) {
+      try { objs.push(JSON.parse(lines[i])); } catch (e) { throw new Error(`第 ${i + 1} 行 JSONL 解析失败`); }
+    }
+    if (objs.length === 0) throw new Error('未在 JSONL 文件中找到有效聊天记录');
+    const snap = await captureHistoryChatSnapshotData(
+      { chatId: `${cleanFileBase}-${Date.now().toString(36)}` },
+      objs,
+      `${cleanFileBase} (导入)`,
+    );
+    snap.id = allocId(snap.id);
+    added.push(snap);
+  } else {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (e) { throw new Error('JSON 文件解析失败'); }
+
+    const importOneSnapshotObj = async (rawSnap) => {
+      if (!rawSnap || typeof rawSnap !== 'object') return null;
+      const copy = JSON.parse(JSON.stringify(rawSnap));
+      copy.id = allocId(copy.id);
+      copy.kind = ['worldbook', 'chat', 'favorites', 'notes'].includes(copy.kind) ? copy.kind : 'preset';
+      copy.targetName = copy.targetName || copy.presetName || cleanFileBase;
+      copy.presetName = copy.presetName || copy.targetName;
+      copy.note = typeof copy.note === 'string' ? copy.note : '';
+      copy.pinned = !!copy.pinned;
+      copy.auto = false;
+      copy.createdAt = Number(copy.createdAt) || Date.now();
+      copy.updatedAt = Date.now();
+      delete copy.payloadFile;
+
+      const heavy = {};
+      if (copy.fullPresetData) heavy.fullPresetData = copy.fullPresetData;
+      if (copy.fullWorldbookData) heavy.fullWorldbookData = reviveRegExpDeep(copy.fullWorldbookData);
+      if (copy.fullChatData) heavy.fullChatData = copy.fullChatData;
+      if (copy.favoritesData) heavy.favoritesData = copy.favoritesData;
+      if (copy.notesData) heavy.notesData = copy.notesData;
+      if (Object.keys(heavy).length > 0) {
+        const saved = await setSnapshotPayload(copy.id, heavy);
+        copy.mode = 'full';
+        copy.payloadBytes = saved.bytes;
+        if (saved.fileName) copy.payloadFile = saved.fileName;
+      } else {
+        copy.mode = 'state';
+        copy.payloadBytes = 0;
+      }
+      delete copy.fullPresetData;
+      delete copy.fullWorldbookData;
+      delete copy.fullChatData;
+      delete copy.favoritesData;
+      delete copy.notesData;
+      return copy;
+    };
+
+    if (parsed && parsed.app === 'TavernDeck' && Array.isArray(parsed.snapshots)) {
+      for (let i = 0; i < parsed.snapshots.length; i++) {
+        const s = await importOneSnapshotObj(parsed.snapshots[i]);
+        if (s) added.push(s);
+      }
+      if (added.length === 0) throw new Error('备份文件中不包含任何快照');
+    } else if (parsed && typeof parsed === 'object' && (Array.isArray(parsed.promptStates) || Array.isArray(parsed.entryStates) || parsed.fullPresetData || parsed.fullWorldbookData || parsed.fullChatData || parsed.favoritesData || parsed.notesData)) {
+      const s = await importOneSnapshotObj(parsed);
+      if (s) added.push(s);
+    } else if (Array.isArray(parsed) || (parsed && Array.isArray(parsed.entries))) {
+      const rawArr = Array.isArray(parsed) ? parsed : parsed.entries;
+      const entries = cloneWorldbookEntries(reviveRegExpDeep(rawArr));
+      let enabledCount = 0;
+      const entryStates = entries.map((e) => {
+        const en = !!e.enabled;
+        if (en) enabledCount++;
+        return { uid: Number(e.uid), name: String(e.name || `条目 #${e.uid}`), enabled: en };
+      });
+      const snapId = allocId('');
+      const saved = await setSnapshotPayload(snapId, { fullWorldbookData: entries });
+      added.push({
+        id: snapId,
+        kind: 'worldbook',
+        name: `${cleanFileBase} (导入)`,
+        note: '',
+        pinned: false,
+        auto: false,
+        targetName: cleanFileBase,
+        presetName: cleanFileBase,
+        mode: 'full',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payloadBytes: saved.bytes,
+        ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
+        stats: { enabledCount, totalCount: entryStates.length },
+        entryStates,
+      });
+    } else if (parsed && Array.isArray(parsed.prompts)) {
+      const prompts = JSON.parse(JSON.stringify(parsed.prompts));
+      const promptsUnused = Array.isArray(parsed.prompts_unused) ? JSON.parse(JSON.stringify(parsed.prompts_unused)) : [];
+      const regexes = normalizePresetRegexList(parsed?.extensions?.regex_scripts || parsed?.regexes);
+      let enabledCount = 0;
+      const promptStates = prompts.map((p) => {
+        const en = !!p.enabled;
+        if (en) enabledCount++;
+        return { id: String(p.id || p.identifier || genId()), name: String(p.name || p.id || '未命名'), enabled: en };
+      });
+      const snapId = allocId('');
+      const saved = await setSnapshotPayload(snapId, {
+        fullPresetData: {
+          settings: JSON.parse(JSON.stringify(parsed.settings || {})),
+          prompts,
+          prompts_unused: promptsUnused,
+          regexes,
+        },
+      });
+      added.push({
+        id: snapId,
+        kind: 'preset',
+        name: `${cleanFileBase} (导入)`,
+        note: '',
+        pinned: false,
+        auto: false,
+        targetName: cleanFileBase,
+        presetName: cleanFileBase,
+        mode: 'full',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        payloadBytes: saved.bytes,
+        ...(saved.fileName ? { payloadFile: saved.fileName } : {}),
+        stats: { enabledCount, totalCount: promptStates.length, unusedCount: promptsUnused.length, regexCount: regexes.length },
+        promptStates,
+      });
+    } else {
+      throw new Error(`无法识别的快照文件格式（当前分类：${fallbackKind}）`);
+    }
+  }
+
+  state.store.snapshots = state.store.snapshots || [];
+  state.store.snapshots.unshift(...added);
+  saveStore(state.store);
+  return { count: added.length, primaryKind: added[0]?.kind || fallbackKind };
 }

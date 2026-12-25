@@ -430,6 +430,15 @@ export function renderSelectPopup() {
 
   if (sp.type === 'theme') {
     const curVal = state.store.settings.theme || 'dark';
+    const customThemes = Array.isArray(state.store.settings.customThemes) ? state.store.settings.customThemes : [];
+    const customHtml = customThemes.map((t) => `
+      <div style='display:flex;gap:5px;align-items:center;'>
+        <button type='button' class='td-select-option ${t.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(t.id)}' style='flex:1;min-width:0;'>
+          <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(t.vars?.['--td-accent'] || '#6366f1')};'></span><span class='td-select-option-name'>${escapeHtml(t.name || '自定义主题')}</span></span>
+          <span class='td-mode-tag ${t.id === curVal ? 'multi' : 'ok'}'>${t.id === curVal ? '当前' : 'AI生成'}</span>
+        </button>
+        <button type='button' class='td-btn sm icon-only danger' data-action='delete-custom-theme' data-id='${escapeHtml(t.id)}' title='删除自定义主题'>${ICONS.trash}</button>
+      </div>`).join('');
     const itemsHtml = THEME_OPTIONS.map((o) => `
       <button type='button' class='td-select-option ${o.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(o.id)}'>
         <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(o.swatch)};'></span><span class='td-select-option-name'>${escapeHtml(o.name)}</span></span>
@@ -439,7 +448,10 @@ export function renderSelectPopup() {
     layer.innerHTML = `
       <div class='td-modal td-modal-sm'>
         <div class='td-modal-head'><div class='td-modal-title'>选择界面主题</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
-        <div class='td-modal-body'><div class='td-select-list'>${itemsHtml}</div></div>
+        <div class='td-modal-body' style='gap:8px;'>
+          <button type='button' class='td-btn primary' data-action='comp-gen-theme' style='width:100%;'>${ICONS.sparkles} 让陪伴助手生成新主题</button>
+          <div class='td-select-list td-scroll' style='max-height:360px;overflow-y:auto;'>${customHtml}${itemsHtml}</div>
+        </div>
       </div>`;
     uiCtx.syncOverlayBounds();
     return;
@@ -447,9 +459,19 @@ export function renderSelectPopup() {
 
   if (sp.type === 'orbStyle') {
     const curVal = state.store.settings.orbStyle || 'indigo';
+    const customOrbs = Array.isArray(state.store.settings.customOrbStyles) ? state.store.settings.customOrbStyles : [];
     const isPreset = ORB_STYLE_OPTIONS.some((o) => o.id === curVal);
-    const customVal = isPreset ? '' : curVal;
+    const isCustomOrb = customOrbs.some((o) => o.id === curVal);
+    const customVal = (isPreset || isCustomOrb) ? '' : curVal;
     const nativeVal = /^#[0-9a-fA-F]{6}$/.test(customVal) ? customVal : '#6366f1';
+    const customHtml = customOrbs.map((o) => `
+      <div style='display:flex;gap:5px;align-items:center;'>
+        <button type='button' class='td-select-option ${o.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(o.id)}' style='flex:1;min-width:0;'>
+          <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(o.bg || '#6366f1')};'></span><span class='td-select-option-name'>${escapeHtml(o.name || '自定义悬浮球')}</span></span>
+          <span class='td-mode-tag ${o.id === curVal ? 'multi' : 'ok'}'>${o.id === curVal ? '当前' : 'AI生成'}</span>
+        </button>
+        <button type='button' class='td-btn sm icon-only danger' data-action='delete-custom-orb' data-id='${escapeHtml(o.id)}' title='删除自定义样式'>${ICONS.trash}</button>
+      </div>`).join('');
     const itemsHtml = ORB_STYLE_OPTIONS.map((o) => `
       <button type='button' class='td-select-option ${o.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(o.id)}'>
         <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(o.swatch)};'></span><span class='td-select-option-name'>${escapeHtml(o.name)}</span></span>
@@ -459,7 +481,8 @@ export function renderSelectPopup() {
     layer.innerHTML = `
       <div class='td-modal td-modal-sm'>
         <div class='td-modal-head'><div class='td-modal-title'>选择悬浮球颜色样式</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
-        <div class='td-modal-body'>
+        <div class='td-modal-body' style='gap:8px;'>
+          <button type='button' class='td-btn primary' data-action='comp-gen-orb' style='width:100%;'>${ICONS.sparkles} 让陪伴助手生成悬浮球样式</button>
           <div class='td-field' style='padding:10px;border-radius:11px;background:var(--td-surface);border:1px solid var(--td-border-strong);'>
             <label class='td-label'>自定义颜色（支持粘贴 #RRGGBB / rgb(...) / 颜色名）</label>
             <div style='display:flex;align-items:center;gap:6px;'>
@@ -468,7 +491,7 @@ export function renderSelectPopup() {
               <button type='button' class='td-btn primary' data-action='select-popup-apply-color'>应用</button>
             </div>
           </div>
-          <div class='td-select-list td-scroll' style='max-height:310px;overflow-y:auto;'>${itemsHtml}</div>
+          <div class='td-select-list td-scroll' style='max-height:310px;overflow-y:auto;'>${customHtml}${itemsHtml}</div>
         </div>
       </div>`;
     uiCtx.syncOverlayBounds();
@@ -641,11 +664,15 @@ export const settingsUiModule = {
     if (m.type !== 'settings') return false;
     const prevScroll = modalLayerEl.querySelector('.td-modal-body')?.scrollTop || 0;
     const s = state.store.settings;
-    const themeObj = THEME_OPTIONS.find((t) => t.id === (s.theme || 'dark')) || THEME_OPTIONS[0];
+    const customThemeHit = (Array.isArray(s.customThemes) ? s.customThemes : []).find((t) => t && t.id === s.theme);
+    const themeObj = customThemeHit
+      ? { name: `${customThemeHit.name} (AI)`, swatch: customThemeHit.vars?.['--td-accent'] || '#6366f1' }
+      : (THEME_OPTIONS.find((t) => t.id === (s.theme || 'dark')) || THEME_OPTIONS[0]);
     const orbStyleVal = s.orbStyle || 'indigo';
     const orbStylePreset = ORB_STYLE_OPTIONS.find((o) => o.id === orbStyleVal);
-    const orbSwatch = orbStylePreset ? orbStylePreset.swatch : orbStyleVal;
-    const orbStyleLabel = orbStylePreset ? orbStylePreset.name : `自定义 (${orbStyleVal})`;
+    const customOrbHit = (Array.isArray(s.customOrbStyles) ? s.customOrbStyles : []).find((o) => o && o.id === orbStyleVal);
+    const orbSwatch = orbStylePreset ? orbStylePreset.swatch : (customOrbHit ? customOrbHit.bg : orbStyleVal);
+    const orbStyleLabel = orbStylePreset ? orbStylePreset.name : (customOrbHit ? `${customOrbHit.name} (AI)` : `自定义 (${orbStyleVal})`);
     const topPosOpts = getTopBarPositionOptions();
     const topPosName = (topPosOpts.find((o) => o.id === (s.topBarPosition || 'after_extensions')) || topPosOpts[0]).name;
     const gColor = s.groupTextColor || '';
@@ -931,6 +958,46 @@ export const settingsUiModule = {
     if (action === 'settings-toggle-sec' && state.modal?.type === 'settings') {
       const sec = actionEl.getAttribute('data-sec');
       if (sec) state.modal[sec] = !state.modal[sec];
+      return true;
+    }
+    if (action === 'delete-custom-theme') {
+      const tid = actionEl.getAttribute('data-id') || '';
+      const target = (state.store.settings.customThemes || []).find((t) => t && t.id === tid);
+      if (!target) return true;
+      confirmBySetting('deleteData', {
+        title: '删除自定义主题确认',
+        message: `确定要删除主题「${target.name}」吗？`,
+        confirmText: '确认删除',
+        onConfirm: () => {
+          state.store.settings.customThemes = (state.store.settings.customThemes || []).filter((t) => t && t.id !== tid);
+          if (state.store.settings.theme === tid) state.store.settings.theme = 'dark';
+          saveStore(state.store);
+          uiCtx.applyThemeAttributes();
+          renderSelectPopup();
+          if (state.modal?.type === 'settings') uiCtx.renderModal();
+          notify('info', `已删除自定义主题「${target.name}」`);
+        },
+      });
+      return true;
+    }
+    if (action === 'delete-custom-orb') {
+      const oid = actionEl.getAttribute('data-id') || '';
+      const target = (state.store.settings.customOrbStyles || []).find((o) => o && o.id === oid);
+      if (!target) return true;
+      confirmBySetting('deleteData', {
+        title: '删除自定义悬浮球样式确认',
+        message: `确定要删除悬浮球样式「${target.name}」吗？`,
+        confirmText: '确认删除',
+        onConfirm: () => {
+          state.store.settings.customOrbStyles = (state.store.settings.customOrbStyles || []).filter((o) => o && o.id !== oid);
+          if (state.store.settings.orbStyle === oid) state.store.settings.orbStyle = 'indigo';
+          saveStore(state.store);
+          uiCtx.applyThemeAttributes();
+          renderSelectPopup();
+          if (state.modal?.type === 'settings') uiCtx.renderModal();
+          notify('info', `已删除悬浮球样式「${target.name}」`);
+        },
+      });
       return true;
     }
     if (action === 'trigger-orb-upload') { modalLayerEl?.querySelector('#td-orb-img-input')?.click(); return true; }

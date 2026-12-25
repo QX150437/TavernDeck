@@ -19,6 +19,7 @@ import {
   mountUI, renderOrb, renderMain, renderLitePanel, syncExtensionButton, syncTopBarUI, mountExtensionSettingsPanel,
 } from './src/ui-app.js';
 import { onApiMonitorGenStarted, onApiMonitorGenEnded } from './src/ui-api-monitor.js';
+import { initCompanion } from './src/ui-companion.js';
 
 let booted = false;
 let initialSynced = false;
@@ -47,6 +48,7 @@ async function syncAndRefresh() {
     await refreshAllCatalogs();
     if (!initialSynced) {
       initialSynced = true;
+      initCompanion();
       logInfo(`已连接 TavernHelper 并完成首次同步（当前预设：${state.presetName || '未知'}）`);
       const st = getST();
       if (st?.getCurrentChatId?.() || st?.chatId) {

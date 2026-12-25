@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, hasTH, callTH, getST, logWarn, logError,
+  escapeHtml, genId, notify, hasTH, callTH, getST, logWarn, logError,
   normalizeColorInput, syncNotifyRuntimeConfig,
 } from './utils.js';
 import {
@@ -466,8 +466,56 @@ function executeCompanionAction(act) {
   const type = String(act.type);
   const val = act.value;
 
+  if (type === 'createTheme') {
+    const rawVars = act.vars && typeof act.vars === 'object' ? act.vars : null;
+    if (!rawVars) return '';
+    const allowed = [
+      '--td-accent', '--td-accent-hover', '--td-accent-soft',
+      '--td-single', '--td-single-soft',
+      '--td-bg', '--td-bg-solid', '--td-surface', '--td-surface-hover',
+      '--td-border', '--td-border-strong',
+      '--td-text', '--td-text-muted', '--td-text-dim',
+      '--td-switch-off', '--td-code-bg',
+    ];
+    const vars = {};
+    allowed.forEach((k) => {
+      const v = String(rawVars[k] || '').trim();
+      if (v && !/[;{}<>]|url\s*\(/i.test(v)) vars[k] = v;
+    });
+    if (Object.keys(vars).length < 3) return '';
+    const themeObj = {
+      id: `ct_${genId().slice(0, 8)}`,
+      name: String(act.name || 'AI 定制主题').trim().slice(0, 18) || 'AI 定制主题',
+      base: act.base === 'light' ? 'light' : 'dark',
+      vars,
+    };
+    s.customThemes = Array.isArray(s.customThemes) ? s.customThemes : [];
+    s.customThemes.unshift(themeObj);
+    s.theme = themeObj.id;
+    saveStore(state.store);
+    uiCtx.applyThemeAttributes?.();
+    return `新建并应用主题「${themeObj.name}」`;
+  }
+  if (type === 'createOrbStyle') {
+    const bg = String(act.bg || act.value || '').trim();
+    if (!bg || /[;{}<>]|url\s*\(/i.test(bg)) return '';
+    const orbObj = {
+      id: `co_${genId().slice(0, 8)}`,
+      name: String(act.name || 'AI 定制悬浮球').trim().slice(0, 18) || 'AI 定制悬浮球',
+      bg,
+      color: (typeof act.color === 'string' && act.color.trim() && !/[;{}<>]|url\s*\(/i.test(act.color)) ? act.color.trim() : '#ffffff',
+      shadow: (typeof act.shadow === 'string' && act.shadow.trim() && !/[;{}<>]|url\s*\(/i.test(act.shadow)) ? act.shadow.trim() : '0 10px 28px rgba(0,0,0,0.38), 0 0 0 1px rgba(255,255,255,0.28) inset',
+    };
+    s.customOrbStyles = Array.isArray(s.customOrbStyles) ? s.customOrbStyles : [];
+    s.customOrbStyles.unshift(orbObj);
+    s.orbStyle = orbObj.id;
+    saveStore(state.store);
+    uiCtx.applyThemeAttributes?.();
+    return `新建并应用悬浮球「${orbObj.name}」`;
+  }
   if (type === 'setTheme') {
-    const hit = THEME_OPTIONS.find((t) => t.id === val);
+    const hit = THEME_OPTIONS.find((t) => t.id === val || t.name === val)
+      || (Array.isArray(s.customThemes) ? s.customThemes.find((t) => t.id === val || t.name === val) : null);
     if (!hit) return '';
     s.theme = hit.id;
     saveStore(state.store);
@@ -475,7 +523,8 @@ function executeCompanionAction(act) {
     return `主题 → ${hit.name}`;
   }
   if (type === 'setOrbStyle') {
-    const preset = ORB_STYLE_OPTIONS.find((o) => o.id === val);
+    const preset = ORB_STYLE_OPTIONS.find((o) => o.id === val || o.name === val)
+      || (Array.isArray(s.customOrbStyles) ? s.customOrbStyles.find((o) => o.id === val || o.name === val) : null);
     if (preset) {
       s.orbStyle = preset.id;
       saveStore(state.store);
@@ -583,52 +632,70 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
   const promptTokens = estimateTokens(`${systemPrompt}\n${(messages || []).map((m) => m.content || '').join('\n')}`);
   let reply = '';
 
-  if (apiVal.startsWith(CUSTOM_API_PREFIX)) {
-    const fullMsgs = [
-      ...jbPrompts,
-      { role: 'system', content: systemPrompt },
-      ...messages,
-    ];
-    reply = await sendCustomApiRequest({
-      apiId: apiVal.slice(CUSTOM_API_PREFIX.length),
-      messages: fullMsgs,
-      modelOverride: overrideModel,
-      maxTokens: 1024,
-      signal,
+  try {
+    if (apiVal.startsWith(CUSTOM_API_PREFIX)) {
+      const fullMsgs = [
+        ...jbPrompts,
+        { role: 'system', content: systemPrompt },
+        ...messages,
+      ];
+      reply = await sendCustomApiRequest({
+        apiId: apiVal.slice(CUSTOM_API_PREFIX.length),
+        messages: fullMsgs,
+        modelOverride: overrideModel,
+        maxTokens: 1200,
+        signal,
+      });
+    } else {
+      if (!hasTH('generateRaw')) throw new Error('当前环境不支持 generateRaw 接口，请先配置插件自有 API');
+      const ordered = [
+        ...jbPrompts,
+        { role: 'system', content: systemPrompt },
+        ...messages.slice(0, -1),
+        'user_input',
+      ];
+      const lastUser = messages[messages.length - 1]?.content || '';
+      const raw = await callTH('generateRaw', {
+        user_input: lastUser,
+        should_stream: false,
+        should_silence: true,
+        max_chat_history: 0,
+        ...(generationId ? { generation_id: generationId } : {}),
+        custom_api: overrideModel ? { model: overrideModel } : undefined,
+        ordered_prompts: ordered,
+      });
+      reply = typeof raw === 'string' ? raw : (raw?.content || '');
+    }
+    recordAiCall({
+      source: 'companion',
+      targetName: getCompanionConfig().nickname,
+      channelKey: ch.channelKey,
+      apiName: customApi ? customApi.name : ch.label,
+      model: overrideModel || customApi?.model || '',
+      durationMs: Date.now() - startedAt,
+      status: 'ok',
+      promptTokens,
+      completionTokens: estimateTokens(reply),
+      rawReply: reply,
     });
-  } else {
-    if (!hasTH('generateRaw')) throw new Error('当前环境不支持 generateRaw 接口，请先配置插件自有 API');
-    const ordered = [
-      ...jbPrompts,
-      { role: 'system', content: systemPrompt },
-      ...messages.slice(0, -1),
-      'user_input',
-    ];
-    const lastUser = messages[messages.length - 1]?.content || '';
-    const raw = await callTH('generateRaw', {
-      user_input: lastUser,
-      should_stream: false,
-      should_silence: true,
-      max_chat_history: 0,
-      ...(generationId ? { generation_id: generationId } : {}),
-      custom_api: overrideModel ? { model: overrideModel } : undefined,
-      ordered_prompts: ordered,
-    });
-    reply = typeof raw === 'string' ? raw : (raw?.content || '');
+    return reply;
+  } catch (err) {
+    if (!err?.isAiAborted && err?.name !== 'AbortError') {
+      recordAiCall({
+        source: 'companion',
+        targetName: getCompanionConfig().nickname,
+        channelKey: ch.channelKey,
+        apiName: customApi ? customApi.name : ch.label,
+        model: overrideModel || customApi?.model || '',
+        durationMs: Date.now() - startedAt,
+        status: 'error',
+        promptTokens,
+        errorText: err?.message || String(err),
+        rawReply: err?.rawReply || '',
+      });
+    }
+    throw err;
   }
-  recordAiCall({
-    source: 'companion',
-    targetName: getCompanionConfig().nickname,
-    channelKey: ch.channelKey,
-    apiName: customApi ? customApi.name : ch.label,
-    model: overrideModel || customApi?.model || '',
-    durationMs: Date.now() - startedAt,
-    status: 'ok',
-    promptTokens,
-    completionTokens: estimateTokens(reply),
-    rawReply: reply,
-  });
-  return reply;
 }
 
 function parseCompanionAiResponse(rawText) {
@@ -681,8 +748,10 @@ function buildCompanionSystemPrompt(cfg, memory) {
     PLUGIN_GUIDE_BRIEF,
     '当用户想了解功能怎么用、想换主题/颜色、开关插件功能或打开某个页面时，你可以在 reply 中自然回应，并在 actions 数组中附带要执行的动作。',
     '可用 actions：',
-    '- {"type":"setTheme","value":"dark|light|parchment|forest|cyber"}',
-    '- {"type":"setOrbStyle","value":"indigo|amber|emerald|crimson|glass|#RRGGBB"}',
+    '- {"type":"setTheme","value":"dark|light|parchment|forest|cyber或已保存主题名"}',
+    '- {"type":"createTheme","name":"简短中文名","base":"dark|light","vars":{"--td-accent":"#...","--td-accent-hover":"#...","--td-accent-soft":"rgba(...,0.16)","--td-bg":"rgba(...,0.96)","--td-bg-solid":"#...","--td-surface":"#...","--td-surface-hover":"#...","--td-border":"rgba(...,0.14)","--td-border-strong":"rgba(...,0.24)","--td-text":"#...","--td-text-muted":"#...","--td-text-dim":"#...","--td-code-bg":"#..."}}（按用户描述生成高对比度美观配色）',
+    '- {"type":"createOrbStyle","name":"简短中文名","bg":"linear-gradient(135deg, #... 0%, #... 100%)","color":"#ffffff","shadow":"0 10px 28px rgba(...,0.45), 0 0 0 1px rgba(255,255,255,0.25) inset"}',
+    '- {"type":"setOrbStyle","value":"indigo|amber|emerald|crimson|glass|#RRGGBB或已保存样式名"}',
     '- {"type":"setGroupTextColor","value":"#RRGGBB或空串"}',
     '- {"type":"setEntryTextColor","value":"#RRGGBB或空串"}',
     '- {"type":"setToastTheme","value":"panel|glass|pill|card|neon|ink"}',
@@ -851,33 +920,28 @@ async function recordCompanionProactiveMessage(text) {
 
 function getNextProactiveDelayMs(cfg) {
   const level = cfg.proactiveLevel || 'normal';
-  const [minM, maxM] = level === 'lively' ? [4, 11] : (level === 'soft' ? [18, 40] : [8, 22]);
+  const [minM, maxM] = level === 'lively' ? [2, 6] : (level === 'soft' ? [12, 25] : [5, 12]);
   const hour = new Date().getHours();
-  const nightScale = (hour >= 0 && hour < 6) ? 1.55 : 1;
+  const nightScale = (hour >= 0 && hour < 6) ? 1.45 : 1;
   const mins = (minM + Math.random() * (maxM - minM)) * nightScale;
   return Math.round(mins * 60 * 1000);
 }
 
-function getProactiveChance(cfg) {
-  const level = cfg.proactiveLevel || 'normal';
-  if (level === 'lively') return 0.85;
-  if (level === 'soft') return 0.55;
-  return 0.7;
-}
-
-function scheduleNextProactiveTick() {
+function scheduleNextProactiveTick(customDelayMs = 0) {
   if (proactiveTimer) { clearTimeout(proactiveTimer); proactiveTimer = null; }
   const cfg = getCompanionConfig();
   if (!cfg.enabled || !cfg.proactive) return;
 
-  const delayMs = getNextProactiveDelayMs(cfg);
+  const delayMs = customDelayMs > 0 ? customDelayMs : getNextProactiveDelayMs(cfg);
   proactiveTimer = setTimeout(async () => {
     proactiveTimer = null;
     const curCfg = getCompanionConfig();
     if (!curCfg.enabled || !curCfg.proactive) return;
-    if (Math.random() <= getProactiveChance(curCfg)) {
-      await runProactiveCheckIn(false);
+    if (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.()) {
+      scheduleNextProactiveTick(90 * 1000);
+      return;
     }
+    await runProactiveCheckIn(false);
     scheduleNextProactiveTick();
   }, delayMs);
 }
@@ -1047,7 +1111,7 @@ export const companionUiModule = {
                   <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我打开快照中心，我拍个快照准备睡了'>拍快照收工</button>`;
               }
               return `
-                <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我换成羊皮纸主题'>换羊皮纸主题</button>
+                <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我设计一套独一无二的新主题和配套悬浮球样式'>设计新主题</button>
                 <button type='button' class='td-chip sm' data-action='comp-quick' data-text='教我怎么用预设对比缝合'>教我用缝合</button>`;
             })()}
             <button type='button' class='td-chip sm' data-action='comp-quick' data-text='帮我打开快照中心'>快照中心</button>
@@ -1140,6 +1204,19 @@ export const companionUiModule = {
   handleClick(e, actionEl, action) {
     if (action === 'comp-bubble-close') { hideCompanionBubble(); return true; }
     if (action === 'comp-open-chat') { openCompanionChat(); return true; }
+    if (action === 'comp-gen-theme' || action === 'comp-gen-orb') {
+      state.selectPopup = null;
+      uiCtx.renderSelectPopup();
+      openCompanionChat();
+      if (state.previewCtx?.type === 'companionChat') {
+        state.previewCtx.draft = action === 'comp-gen-theme'
+          ? '帮我生成一套新主题（如：雾蓝雨夜 / 樱花茶馆 / 复古暗金），配色要和谐清晰并直接应用：'
+          : '帮我生成一个好看的悬浮球渐变样式并直接应用（描述想要的质感与颜色）：';
+        uiCtx.renderPreviewModal();
+        uiCtx.getPreviewLayer()?.querySelector('#td-comp-input')?.focus();
+      }
+      return true;
+    }
     if (action === 'comp-open-memory') {
       ensureCompanionMemoryLoaded().then(() => {
         state.selectPopup = { type: 'companionMemory' };

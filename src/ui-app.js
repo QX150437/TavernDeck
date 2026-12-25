@@ -176,17 +176,44 @@ export function mountExtensionSettingsPanel() {
   }
 }
 
+const CUSTOM_THEME_CSS_VARS = [
+  '--td-accent', '--td-accent-hover', '--td-accent-soft',
+  '--td-single', '--td-single-soft',
+  '--td-bg', '--td-bg-solid', '--td-surface', '--td-surface-hover',
+  '--td-border', '--td-border-strong',
+  '--td-text', '--td-text-muted', '--td-text-dim',
+  '--td-switch-off', '--td-code-bg',
+];
+
 export function applyThemeAttributes() {
   if (!rootEl) return;
   const s = state.store.settings;
-  rootEl.setAttribute('data-theme', s.theme || 'dark');
+  CUSTOM_THEME_CSS_VARS.forEach((k) => rootEl.style.removeProperty(k));
+  const customThemes = Array.isArray(s.customThemes) ? s.customThemes : [];
+  const customTheme = customThemes.find((t) => t && t.id === s.theme) || null;
+  if (customTheme && customTheme.vars && typeof customTheme.vars === 'object') {
+    rootEl.setAttribute('data-theme', customTheme.base === 'light' ? 'light' : 'dark');
+    CUSTOM_THEME_CSS_VARS.forEach((k) => {
+      const v = String(customTheme.vars[k] || '').trim();
+      if (v && !/[;{}<>]|url\s*\(/i.test(v)) rootEl.style.setProperty(k, v);
+    });
+  } else {
+    rootEl.setAttribute('data-theme', s.theme || 'dark');
+  }
+
   const orbVal = s.orbStyle || 'indigo';
   const isPresetOrb = ORB_STYLE_OPTIONS.some((o) => o.id === orbVal);
+  const customOrb = (Array.isArray(s.customOrbStyles) ? s.customOrbStyles : []).find((o) => o && o.id === orbVal) || null;
   if (isPresetOrb) {
     rootEl.setAttribute('data-orb-style', orbVal);
     rootEl.style.removeProperty('--td-orb-bg');
     rootEl.style.removeProperty('--td-orb-shadow');
     rootEl.style.removeProperty('--td-orb-color');
+  } else if (customOrb && customOrb.bg && !/[;{}<>]|url\s*\(/i.test(customOrb.bg)) {
+    rootEl.setAttribute('data-orb-style', 'custom');
+    rootEl.style.setProperty('--td-orb-bg', customOrb.bg);
+    rootEl.style.setProperty('--td-orb-shadow', (customOrb.shadow && !/[;{}<>]|url\s*\(/i.test(customOrb.shadow)) ? customOrb.shadow : '0 10px 28px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.25) inset');
+    rootEl.style.setProperty('--td-orb-color', (customOrb.color && !/[;{}<>]|url\s*\(/i.test(customOrb.color)) ? customOrb.color : '#ffffff');
   } else {
     rootEl.setAttribute('data-orb-style', 'custom');
     rootEl.style.setProperty('--td-orb-bg', orbVal);

@@ -306,6 +306,8 @@ export function createDefaultStore() {
       orbImageFit: 'cover',
       groupTextColor: '',
       entryTextColor: '',
+      customThemes: [],
+      customOrbStyles: [],
       collapseNativePresetSettings: false,
       renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
@@ -456,6 +458,12 @@ export function loadStore() {
       settings.orbImage = '';
     }
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
+    settings.customThemes = Array.isArray(raw.settings?.customThemes)
+      ? raw.settings.customThemes.filter((t) => t && typeof t === 'object' && t.id && t.vars && typeof t.vars === 'object')
+      : [];
+    settings.customOrbStyles = Array.isArray(raw.settings?.customOrbStyles)
+      ? raw.settings.customOrbStyles.filter((o) => o && typeof o === 'object' && o.id && o.bg)
+      : [];
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;
     settings.orbAutoEdge = raw.settings?.orbAutoEdge !== false;
