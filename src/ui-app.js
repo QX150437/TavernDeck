@@ -52,8 +52,12 @@ import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
 import { mvuUiModule } from './ui-mvu.js';
 import { apiManagerUiModule } from './ui-api-manager.js';
 import {
-  apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing,
+  apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing, isApiMonitorBubbleOpen,
 } from './ui-api-monitor.js';
+import { assistUiModule } from './ui-assist.js';
+import {
+  companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, triggerCompanionOrbInteraction,
+} from './ui-companion.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
 import { toolsUiModule } from './ui-tools.js';
 import { helpUiModule, renderHelpModal } from './ui-help.js';
@@ -80,6 +84,8 @@ const UI_MODULES = [
   notesUiModule,
   apiManagerUiModule,
   apiMonitorUiModule,
+  assistUiModule,
+  companionUiModule,
   settingsUiModule,
   toolsUiModule,
 ];
@@ -450,6 +456,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     mvuViewer: { action: 'open-mvu-viewer', icon: ICONS.eye, label: 'MVU 变量查看', visible: inCharChat },
     favorites: { action: 'open-favorites', icon: ICONS.bookmark, label: '收藏夹' },
     notes: { action: 'open-notes', icon: ICONS.note, label: '聊天笔记' },
+    assistCenter: { action: 'open-assist-center', icon: ICONS.sparkles, label: '辅助中心' },
     snapshots: { action: 'open-snapshots', icon: ICONS.camera, label: '快照中心', badge: snapCount > 0 ? ` (${snapCount})` : '' },
     presetMerge: { action: 'open-preset-merge', icon: ICONS.gitMerge, label: '预设对比缝合' },
     wbMerge: { action: 'open-wb-merge', icon: ICONS.gitMerge, label: '世界书对比缝合' },
@@ -699,6 +706,7 @@ function describeCurrentUiLocation() {
       mvuViewer: 'MVU变量查看',
       regexManager: '正则管理',
       apiManager: 'API 管理',
+      assistCenter: '辅助中心',
       settings: '设置',
       storageManager: '存储空间',
       logs: '运行日志',
@@ -1425,10 +1433,17 @@ function handleRootKeydown(e) {
     else if (e.target.id === 'td-api-unlock-pwd') {
       selectLayerEl.querySelector("[data-action='api-unlock-submit']")?.click();
     }
+    else if (e.target.id === 'td-comp-line-input') {
+      selectLayerEl.querySelector("[data-action='comp-line-add']")?.click();
+    }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {
     e.preventDefault();
     modalLayerEl?.querySelector("[data-action='note-quick-save']")?.click();
+  }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-comp-input') {
+    e.preventDefault();
+    previewLayerEl?.querySelector("[data-action='comp-send']")?.click();
   }
 }
 
@@ -1497,6 +1512,9 @@ export function mountUI() {
     repositionUI,
     positionLitePanel,
     positionOrbBubble,
+    positionCompanionBubble,
+    isApiMonitorBubbleOpen,
+    triggerCompanionOrbInteraction,
     triggerTestApiBubble,
     syncOrbStatusRing,
     applyOrbVisualState,
@@ -1523,6 +1541,7 @@ export function mountUI() {
   bindDragListeners();
   initSelectionQuickBar();
   initApiMonitor();
+  initCompanion();
   rootEl.addEventListener('click', handleRootClickCapture, true);
   rootEl.addEventListener('click', handleRootClick);
   rootEl.addEventListener('input', handleRootInput);
@@ -1538,6 +1557,7 @@ export function cleanupDOM() {
   unbindDragListeners();
   destroySelectionQuickBar();
   destroyApiMonitor();
+  destroyCompanion();
   cleanupNativeUiHooks();
   if (editHistory.timer) clearTimeout(editHistory.timer);
   if (state.previewCtx?.type === 'charDetail' && state.previewCtx.pendingAvatarUrl) {

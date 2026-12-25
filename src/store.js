@@ -248,7 +248,7 @@ export function clearMergeDraft(kind) {
 }
 
 export const DEFAULT_TOOLS_LAYOUT = {
-  common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes'],
+  common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes', 'assistCenter'],
   tools: ['snapshots', 'presetMerge', 'wbMerge', 'regexManager', 'apiManager'],
   system: ['storageManager', 'logs'],
 };
@@ -351,6 +351,18 @@ export function createDefaultStore() {
       enableApiMonitorRing: true,
       apiMonitorSlowSec: 45,
       apiMonitorStallSec: 30,
+      companionConfig: {
+        enabled: true,
+        mode: 'local',
+        nickname: '小酒',
+        personaId: 'caring',
+        customPersona: '',
+        greetOnOpen: true,
+        careLongPlay: true,
+        careLongPlayMin: 60,
+        autoCompressThreshold: 16,
+        customLines: [],
+      },
       captureHostLogs: true,
       confirmOptions: Object.assign({}, DEFAULT_CONFIRM_OPTIONS),
       unlockOrbSliders: false,
@@ -471,6 +483,21 @@ export function loadStore() {
     settings.apiMonitorSlowSec = (!Number.isNaN(rawSlowSec) && rawSlowSec >= 10 && rawSlowSec <= 300) ? Math.round(rawSlowSec) : 45;
     const rawStallSec = Number(raw.settings?.apiMonitorStallSec);
     settings.apiMonitorStallSec = (!Number.isNaN(rawStallSec) && rawStallSec >= 10 && rawStallSec <= 300) ? Math.round(rawStallSec) : 30;
+    const rawComp = (raw.settings && raw.settings.companionConfig) || {};
+    const compPlayMin = Number(rawComp.careLongPlayMin);
+    const compThr = Number(rawComp.autoCompressThreshold);
+    settings.companionConfig = {
+      enabled: rawComp.enabled !== false,
+      mode: rawComp.mode === 'ai' ? 'ai' : 'local',
+      nickname: typeof rawComp.nickname === 'string' && rawComp.nickname.trim() ? rawComp.nickname.trim() : '小酒',
+      personaId: ['caring', 'tsundere', 'concise', 'custom'].includes(rawComp.personaId) ? rawComp.personaId : 'caring',
+      customPersona: typeof rawComp.customPersona === 'string' ? rawComp.customPersona : '',
+      greetOnOpen: rawComp.greetOnOpen !== false,
+      careLongPlay: rawComp.careLongPlay !== false,
+      careLongPlayMin: (!Number.isNaN(compPlayMin) && compPlayMin >= 15 && compPlayMin <= 360) ? Math.round(compPlayMin) : 60,
+      autoCompressThreshold: (!Number.isNaN(compThr) && compThr >= 8 && compThr <= 60) ? Math.round(compThr) : 16,
+      customLines: Array.isArray(rawComp.customLines) ? rawComp.customLines.filter((x) => typeof x === 'string' && x.trim()) : [],
+    };
     settings.captureHostLogs = raw.settings?.captureHostLogs !== false;
     settings.confirmOptions = Object.assign(
       {},
@@ -1187,6 +1214,7 @@ export function getStorageDiagnostics() {
     'customApis', 'apiSecretsMeta', 'apiSecurity',
     'entryAliases',
     'personaTemplates', 'ignoredLocalStorageKeys', 'lsTrashMeta', 'favBodyExtractTags',
+    'companionMeta',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(

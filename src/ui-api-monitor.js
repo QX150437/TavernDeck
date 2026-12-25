@@ -238,6 +238,10 @@ function ensureBubbleEl() {
   return bubbleEl;
 }
 
+export function isApiMonitorBubbleOpen() {
+  return !!(currentBubble && bubbleEl && bubbleEl.classList.contains('is-open'));
+}
+
 export function hideOrbBubble() {
   clearBubbleAutoHide();
   currentBubble = null;
