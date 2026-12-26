@@ -52,7 +52,7 @@ import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
 import { mvuUiModule } from './ui-mvu.js';
 import { apiManagerUiModule } from './ui-api-manager.js';
 import {
-  apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing, isApiMonitorBubbleOpen,
+  apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing, isApiMonitorBubbleOpen, flushPendingMonitorBubble,
 } from './ui-api-monitor.js';
 import { assistUiModule, initBrowserFullscreenGuard, destroyBrowserFullscreenGuard } from './ui-assist.js';
 import { tagRepairUiModule, flushTagRepairDraft } from './ui-tag-repair.js';
@@ -1561,6 +1561,7 @@ export function mountUI() {
     positionCompanionBubble,
     hideCompanionBubble,
     isApiMonitorBubbleOpen,
+    flushPendingMonitorBubble,
     triggerCompanionOrbInteraction,
     triggerTestApiBubble,
     syncOrbStatusRing,

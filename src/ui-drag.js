@@ -428,6 +428,9 @@ function onOrbPointerUp(e) {
   } else {
     setSuppressClickUntil(Date.now() + 450);
     setTimeout(() => {
+      if (uiCtx.flushPendingMonitorBubble?.()) {
+        return;
+      }
       if (state.store?.settings?.liteMode && !state.panelOpen) {
         uiCtx.setLiteOpen(!state.liteOpen);
       } else {
