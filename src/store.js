@@ -316,6 +316,9 @@ export function createDefaultStore() {
       enableSelectionQuickBar: true,
       browserFullscreenLockPortrait: true,
       browserFullscreenNotchSafe: false,
+      browserFullscreenNotchTop: 28,
+      browserFullscreenNotchBottom: 12,
+      browserFullscreenNotchSide: 0,
       previewFontSize: 13,
       takeoverNativeToast: false,
       nativeToastTheme: 'glass',
@@ -482,6 +485,12 @@ export function loadStore() {
     settings.enableSelectionQuickBar = settings.enableSelectionQuickBar !== false;
     settings.browserFullscreenLockPortrait = raw.settings?.browserFullscreenLockPortrait !== false;
     settings.browserFullscreenNotchSafe = !!raw.settings?.browserFullscreenNotchSafe;
+    const rawNt = Number(raw.settings?.browserFullscreenNotchTop);
+    settings.browserFullscreenNotchTop = (!Number.isNaN(rawNt) && rawNt >= 0 && rawNt <= 80) ? Math.round(rawNt) : 28;
+    const rawNb = Number(raw.settings?.browserFullscreenNotchBottom);
+    settings.browserFullscreenNotchBottom = (!Number.isNaN(rawNb) && rawNb >= 0 && rawNb <= 60) ? Math.round(rawNb) : 12;
+    const rawNs = Number(raw.settings?.browserFullscreenNotchSide);
+    settings.browserFullscreenNotchSide = (!Number.isNaN(rawNs) && rawNs >= 0 && rawNs <= 60) ? Math.round(rawNs) : 0;
     const rawFs = Number(settings.previewFontSize);
     settings.previewFontSize = (!Number.isNaN(rawFs) && rawFs >= 11 && rawFs <= 24) ? Math.round(rawFs) : 13;
     settings.takeoverNativeToast = !!settings.takeoverNativeToast;

@@ -10,7 +10,8 @@ import { renderAssistTagRepairSectionHtml } from './ui-tag-repair.js';
 
 let fsGuardBound = false;
 let origViewportContent = null;
-let fsWasPortrait = false;
+let fsLockStatusMsg = '';
+let lastLockWarnAt = 0;
 
 function getBrowserFullscreenEl() {
   if (typeof document === 'undefined') return null;
@@ -29,47 +30,98 @@ function isBrowserFullscreenSupported() {
   );
 }
 
-function isPortraitViewport() {
-  try {
-    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.type === 'string') {
-      return screen.orientation.type.startsWith('portrait');
-    }
-  } catch (e) {}
-  return typeof window !== 'undefined' ? window.innerHeight >= window.innerWidth : true;
+function syncFsLockStatusDom() {
+  const el = uiCtx.getModalLayer()?.querySelector("[data-role='browser-fs-lock-status']");
+  if (!el) return;
+  if (fsLockStatusMsg) {
+    el.textContent = fsLockStatusMsg;
+    el.style.display = 'block';
+  } else {
+    el.textContent = '';
+    el.style.display = 'none';
+  }
+}
+
+function setFsLockStatus(msg) {
+  fsLockStatusMsg = String(msg || '');
+  syncFsLockStatusDom();
 }
 
 function tryLockPortraitOrientation() {
+  if (typeof screen === 'undefined') return;
+  if (state.store?.settings?.browserFullscreenLockPortrait === false) {
+    setFsLockStatus('');
+    return;
+  }
+  const onFail = (err) => {
+    const msg = `当前浏览器拒绝或不支持竖屏锁定（${err?.name || err?.message || '未知限制'}），建议开启系统竖屏锁定`;
+    setFsLockStatus(msg);
+    if (Date.now() - lastLockWarnAt > 15000) {
+      lastLockWarnAt = Date.now();
+      logWarn('网页全屏竖屏锁定未生效', err);
+    }
+  };
   try {
-    if (typeof screen === 'undefined' || !screen.orientation || typeof screen.orientation.lock !== 'function') return;
-    if (state.store?.settings?.browserFullscreenLockPortrait === false) return;
-    if (!fsWasPortrait) return;
-    Promise.resolve(screen.orientation.lock('portrait-primary')).catch(() => {
-      try {
-        Promise.resolve(screen.orientation.lock('portrait')).catch(() => {});
-      } catch (e) {}
-    });
-  } catch (e) {}
+    if (screen.orientation && typeof screen.orientation.lock === 'function') {
+      Promise.resolve(screen.orientation.lock('portrait'))
+        .then(() => setFsLockStatus(''))
+        .catch(() => {
+          try {
+            Promise.resolve(screen.orientation.lock('portrait-primary'))
+              .then(() => setFsLockStatus(''))
+              .catch(onFail);
+          } catch (e2) {
+            onFail(e2);
+          }
+        });
+      return;
+    }
+    const legacyLock = screen.lockOrientation || screen.mozLockOrientation || screen.msLockOrientation;
+    if (typeof legacyLock === 'function') {
+      const ok = legacyLock.call(screen, 'portrait');
+      if (ok) setFsLockStatus('');
+      else onFail(new Error('lockOrientation returned false'));
+      return;
+    }
+    onFail(new Error('不支持 ScreenOrientation.lock'));
+  } catch (e) {
+    onFail(e);
+  }
 }
 
 function tryUnlockOrientation() {
+  setFsLockStatus('');
   try {
-    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.unlock === 'function') {
-      screen.orientation.unlock();
+    if (typeof screen !== 'undefined') {
+      if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+        screen.orientation.unlock();
+      } else if (typeof screen.unlockOrientation === 'function') {
+        screen.unlockOrientation();
+      }
     }
   } catch (e) {}
 }
 
 function syncViewportFitCover(enabled) {
   if (typeof document === 'undefined') return;
-  const meta = document.querySelector('meta[name="viewport"]');
-  if (!meta) return;
+  let meta = document.querySelector('meta[name="viewport"]');
   if (enabled) {
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.setAttribute('name', 'viewport');
+      meta.setAttribute('content', 'width=device-width, initial-scale=1, viewport-fit=cover');
+      document.head?.appendChild(meta);
+      origViewportContent = '';
+      return;
+    }
     if (origViewportContent === null) origViewportContent = meta.getAttribute('content') || '';
     const cur = meta.getAttribute('content') || '';
-    if (!/viewport-fit\s*=/i.test(cur)) {
+    if (/viewport-fit\s*=\s*[^,\s]+/i.test(cur)) {
+      meta.setAttribute('content', cur.replace(/viewport-fit\s*=\s*[^,\s]+/i, 'viewport-fit=cover'));
+    } else {
       meta.setAttribute('content', cur ? `${cur}, viewport-fit=cover` : 'width=device-width, initial-scale=1, viewport-fit=cover');
     }
-  } else if (origViewportContent !== null) {
+  } else if (meta && origViewportContent !== null) {
     meta.setAttribute('content', origViewportContent);
     origViewportContent = null;
   }
@@ -77,16 +129,44 @@ function syncViewportFitCover(enabled) {
 
 function syncBrowserFullscreenEffects() {
   if (typeof document === 'undefined') return;
+  const s = state.store?.settings || {};
   const inFs = !!getBrowserFullscreenEl();
-  const notchSafe = !!state.store?.settings?.browserFullscreenNotchSafe;
+  const notchSafe = !!s.browserFullscreenNotchSafe;
   const applyNotch = inFs && notchSafe;
-  document.documentElement.classList.toggle('td-browser-fs-notch-safe', applyNotch);
+  const docEl = document.documentElement;
+  docEl.classList.toggle('td-browser-fs-notch-safe', applyNotch);
+  if (applyNotch) {
+    const topPx = Math.max(0, Math.min(80, Math.round(Number(s.browserFullscreenNotchTop ?? 28))));
+    const botPx = Math.max(0, Math.min(60, Math.round(Number(s.browserFullscreenNotchBottom ?? 12))));
+    const sidePx = Math.max(0, Math.min(60, Math.round(Number(s.browserFullscreenNotchSide ?? 0))));
+    docEl.style.setProperty('--td-fs-notch-top', `${topPx}px`);
+    docEl.style.setProperty('--td-fs-notch-bottom', `${botPx}px`);
+    docEl.style.setProperty('--td-fs-notch-side', `${sidePx}px`);
+  } else {
+    docEl.style.removeProperty('--td-fs-notch-top');
+    docEl.style.removeProperty('--td-fs-notch-bottom');
+    docEl.style.removeProperty('--td-fs-notch-side');
+  }
   syncViewportFitCover(applyNotch);
   if (inFs) {
     tryLockPortraitOrientation();
   } else {
     tryUnlockOrientation();
   }
+}
+
+function schedulePortraitRelock() {
+  if (!getBrowserFullscreenEl()) return;
+  syncBrowserFullscreenEffects();
+  [0, 80, 220, 500, 900].forEach((ms) => {
+    setTimeout(() => {
+      if (!getBrowserFullscreenEl()) return;
+      if (state.store?.settings?.browserFullscreenLockPortrait !== false) {
+        tryLockPortraitOrientation();
+      }
+      uiCtx.repositionUI?.();
+    }, ms);
+  });
 }
 
 function onBrowserFsChange() {
@@ -97,21 +177,25 @@ function onBrowserFsChange() {
     btn.classList.toggle('primary', inFs);
     btn.innerHTML = inFs ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`;
   }
-  setTimeout(() => uiCtx.repositionUI?.(), 100);
+  if (getBrowserFullscreenEl()) schedulePortraitRelock();
+  else setTimeout(() => uiCtx.repositionUI?.(), 100);
 }
 
-function onBrowserFsVisibilityChange() {
-  if (document.visibilityState !== 'visible') return;
+function onBrowserFsResume() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   if (!getBrowserFullscreenEl()) return;
-  syncBrowserFullscreenEffects();
-  [120, 400].forEach((ms) => {
-    setTimeout(() => {
-      if (getBrowserFullscreenEl()) {
-        tryLockPortraitOrientation();
-        uiCtx.repositionUI?.();
-      }
-    }, ms);
-  });
+  schedulePortraitRelock();
+}
+
+function onOrientationChanged() {
+  if (!getBrowserFullscreenEl()) return;
+  if (state.store?.settings?.browserFullscreenLockPortrait === false) return;
+  const isLand = typeof window !== 'undefined' && window.innerWidth > window.innerHeight;
+  const typeIsLand = typeof screen !== 'undefined' && screen.orientation?.type?.startsWith('landscape');
+  if (isLand || typeIsLand) {
+    tryLockPortraitOrientation();
+  }
+  setTimeout(() => uiCtx.repositionUI?.(), 120);
 }
 
 export function initBrowserFullscreenGuard() {
@@ -119,7 +203,15 @@ export function initBrowserFullscreenGuard() {
   fsGuardBound = true;
   document.addEventListener('fullscreenchange', onBrowserFsChange);
   document.addEventListener('webkitfullscreenchange', onBrowserFsChange);
-  document.addEventListener('visibilitychange', onBrowserFsVisibilityChange);
+  document.addEventListener('visibilitychange', onBrowserFsResume);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', onBrowserFsResume);
+    window.addEventListener('pageshow', onBrowserFsResume);
+    window.addEventListener('orientationchange', onOrientationChanged);
+  }
+  try {
+    screen?.orientation?.addEventListener?.('change', onOrientationChanged);
+  } catch (e) {}
 }
 
 export function destroyBrowserFullscreenGuard() {
@@ -127,8 +219,20 @@ export function destroyBrowserFullscreenGuard() {
   fsGuardBound = false;
   document.removeEventListener('fullscreenchange', onBrowserFsChange);
   document.removeEventListener('webkitfullscreenchange', onBrowserFsChange);
-  document.removeEventListener('visibilitychange', onBrowserFsVisibilityChange);
-  document.documentElement.classList.remove('td-browser-fs-notch-safe');
+  document.removeEventListener('visibilitychange', onBrowserFsResume);
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', onBrowserFsResume);
+    window.removeEventListener('pageshow', onBrowserFsResume);
+    window.removeEventListener('orientationchange', onOrientationChanged);
+  }
+  try {
+    screen?.orientation?.removeEventListener?.('change', onOrientationChanged);
+  } catch (e) {}
+  const docEl = document.documentElement;
+  docEl.classList.remove('td-browser-fs-notch-safe');
+  docEl.style.removeProperty('--td-fs-notch-top');
+  docEl.style.removeProperty('--td-fs-notch-bottom');
+  docEl.style.removeProperty('--td-fs-notch-side');
   syncViewportFitCover(false);
 }
 
@@ -139,11 +243,9 @@ async function toggleBrowserFullscreen() {
     if (typeof document.exitFullscreen === 'function') await document.exitFullscreen();
     else if (typeof document.webkitExitFullscreen === 'function') await document.webkitExitFullscreen();
     else if (typeof document.msExitFullscreen === 'function') await document.msExitFullscreen();
-    document.documentElement.classList.remove('td-browser-fs-notch-safe');
-    syncViewportFitCover(false);
+    syncBrowserFullscreenEffects();
     return false;
   }
-  fsWasPortrait = isPortraitViewport();
   const el = document.documentElement;
   if (typeof el.requestFullscreen === 'function') {
     try {
@@ -158,7 +260,7 @@ async function toggleBrowserFullscreen() {
   } else {
     throw new Error('当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”使用）');
   }
-  syncBrowserFullscreenEffects();
+  schedulePortraitRelock();
   return true;
 }
 
@@ -195,6 +297,9 @@ export const assistUiModule = {
     const enableSelQuickBar = s.enableSelectionQuickBar !== false;
     const lockPortrait = s.browserFullscreenLockPortrait !== false;
     const notchSafe = !!s.browserFullscreenNotchSafe;
+    const notchTop = Number(s.browserFullscreenNotchTop ?? 28);
+    const notchBottom = Number(s.browserFullscreenNotchBottom ?? 12);
+    const notchSide = Number(s.browserFullscreenNotchSide ?? 0);
     const takeoverNativeToast = !!s.takeoverNativeToast;
     const nativeToastThemeObj = NATIVE_TOAST_THEME_OPTIONS.find((o) => o.id === (s.nativeToastTheme || 'glass')) || NATIVE_TOAST_THEME_OPTIONS[0];
     const nativeToastPosObj = NATIVE_TOAST_POS_OPTIONS.find((o) => o.id === (s.nativeToastPosition || 'top-right')) || NATIVE_TOAST_POS_OPTIONS[0];
@@ -240,6 +345,25 @@ export const assistUiModule = {
                     <input type='checkbox' class='td-checkbox sm' data-action='toggle-browser-fs-notch-safe' ${notchSafe ? 'checked' : ''} />
                     <span>刘海屏 / 安全区留白适配</span>
                   </span>
+                </div>
+                <div data-role='browser-fs-lock-status' style='display:${fsLockStatusMsg ? 'block' : 'none'};font-size:11px;color:var(--td-single);line-height:1.4;'>${escapeHtml(fsLockStatusMsg)}</div>
+                <div data-role='browser-fs-notch-box' style='display:${notchSafe ? 'flex' : 'none'};flex-direction:column;gap:5px;padding-top:4px;'>
+                  <div style='font-size:11px;color:var(--td-text-muted);'>安卓部分浏览器全屏下返回 0px 安全区，可按机身刘海/手势条手动微调最小留白 (px)：</div>
+                  <div style='display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:5px;align-items:end;'>
+                    <div class='td-field' style='gap:2px;'>
+                      <span class='td-label' style='font-size:10.5px;'>顶部</span>
+                      <input class='td-input' id='td-fs-notch-top' type='number' min='0' max='80' value='${notchTop}' style='height:30px;font-size:12px;padding:0 6px;' />
+                    </div>
+                    <div class='td-field' style='gap:2px;'>
+                      <span class='td-label' style='font-size:10.5px;'>底部</span>
+                      <input class='td-input' id='td-fs-notch-bottom' type='number' min='0' max='60' value='${notchBottom}' style='height:30px;font-size:12px;padding:0 6px;' />
+                    </div>
+                    <div class='td-field' style='gap:2px;'>
+                      <span class='td-label' style='font-size:10.5px;'>左右</span>
+                      <input class='td-input' id='td-fs-notch-side' type='number' min='0' max='60' value='${notchSide}' style='height:30px;font-size:12px;padding:0 6px;' />
+                    </div>
+                    <button type='button' class='td-btn sm primary' data-action='apply-browser-fs-notch' style='height:30px;'>应用</button>
+                  </div>
                 </div>
               </div>
               <div class='td-setting-row'>
@@ -433,8 +557,22 @@ export const assistUiModule = {
       const nextVal = !!actionEl.checked;
       state.store.settings.browserFullscreenNotchSafe = nextVal;
       saveStore(state.store);
+      const box = modalLayerEl?.querySelector("[data-role='browser-fs-notch-box']");
+      if (box) box.style.display = nextVal ? 'flex' : 'none';
       syncBrowserFullscreenEffects();
       notify('info', nextVal ? '已开启：全屏刘海屏安全区留白适配' : '已关闭：全屏刘海屏安全区留白适配');
+      return true;
+    }
+    if (action === 'apply-browser-fs-notch') {
+      const topPx = Math.max(0, Math.min(80, Math.round(Number(modalLayerEl?.querySelector('#td-fs-notch-top')?.value) || 0)));
+      const botPx = Math.max(0, Math.min(60, Math.round(Number(modalLayerEl?.querySelector('#td-fs-notch-bottom')?.value) || 0)));
+      const sidePx = Math.max(0, Math.min(60, Math.round(Number(modalLayerEl?.querySelector('#td-fs-notch-side')?.value) || 0)));
+      state.store.settings.browserFullscreenNotchTop = topPx;
+      state.store.settings.browserFullscreenNotchBottom = botPx;
+      state.store.settings.browserFullscreenNotchSide = sidePx;
+      saveStore(state.store);
+      syncBrowserFullscreenEffects();
+      notify('success', `已更新安全区最小留白：顶 ${topPx}px / 底 ${botPx}px / 侧 ${sidePx}px`);
       return true;
     }
     if (action === 'toggle-td-silent-toast') {

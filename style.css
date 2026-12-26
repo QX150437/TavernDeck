@@ -2955,9 +2955,37 @@
   white-space: nowrap;
 }
 html.td-browser-fs-notch-safe {
+  --td-fs-safe-top: max(env(safe-area-inset-top, 0px), var(--td-fs-notch-top, 28px));
+  --td-fs-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--td-fs-notch-bottom, 12px));
+  --td-fs-safe-left: max(env(safe-area-inset-left, 0px), var(--td-fs-notch-side, 0px));
+  --td-fs-safe-right: max(env(safe-area-inset-right, 0px), var(--td-fs-notch-side, 0px));
   box-sizing: border-box;
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  padding-left: env(safe-area-inset-left, 0px);
+  background: #0b0d14;
+}
+html.td-browser-fs-notch-safe body {
+  box-sizing: border-box !important;
+  padding-top: var(--td-fs-safe-top) !important;
+  padding-right: var(--td-fs-safe-right) !important;
+  padding-bottom: var(--td-fs-safe-bottom) !important;
+  padding-left: var(--td-fs-safe-left) !important;
+}
+html.td-browser-fs-notch-safe #top-bar,
+html.td-browser-fs-notch-safe #top-settings-holder {
+  top: var(--td-fs-safe-top) !important;
+  left: var(--td-fs-safe-left) !important;
+  right: var(--td-fs-safe-right) !important;
+}
+html.td-browser-fs-notch-safe #sheld {
+  top: calc(var(--topBarBlockSize, 38px) + var(--td-fs-safe-top)) !important;
+  height: calc(100% - var(--topBarBlockSize, 38px) - var(--td-fs-safe-top) - var(--td-fs-safe-bottom)) !important;
+}
+html.td-browser-fs-notch-safe #tavern-deck-root .td-modal-layer,
+html.td-browser-fs-notch-safe #tavern-deck-root .td-preview-layer,
+html.td-browser-fs-notch-safe #tavern-deck-root .td-select-layer,
+html.td-browser-fs-notch-safe #tavern-deck-root .td-confirm-layer,
+html.td-browser-fs-notch-safe #tavern-deck-root .td-help-layer {
+  padding-top: calc(10px + var(--td-fs-safe-top)) !important;
+  padding-right: calc(10px + var(--td-fs-safe-right)) !important;
+  padding-bottom: calc(10px + var(--td-fs-safe-bottom)) !important;
+  padding-left: calc(10px + var(--td-fs-safe-left)) !important;
 }
