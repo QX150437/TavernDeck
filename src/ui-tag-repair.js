@@ -329,7 +329,9 @@ function startTagRepairExecution(ctx) {
     if (!ctx.loading) { stopTagRepairJobTimer(job); return; }
     if (state.panelOpen && state.previewCtx === ctx) syncTrRunButtonDom(ctx);
   }, 1000);
-  uiCtx.renderPreviewModal();
+  if (state.panelOpen && state.previewCtx === ctx) {
+    uiCtx.renderPreviewModal();
+  }
 
   runAiTagRepair({
     originalText: ctx.originalText,
@@ -414,12 +416,7 @@ export function openTagRepairSetup() {
 export function triggerQuickTagRepairLatestAi() {
   const existingCtx = state.tagRepairJob?.ctx;
   if (existingCtx?.loading) {
-    state.previewKey = null;
-    state.snapshotDetailId = null;
-    state.previewCtx = existingCtx;
-    if (!state.panelOpen) uiCtx.setPanelOpen(true);
-    else uiCtx.renderPreviewModal();
-    notify('info', '已有标签修复任务正在后台运行，如需取消请点击「停止修复」');
+    notify('info', '已有标签修复任务正在后台运行，可在「辅助中心 → 正文标签修复」中查看或停止');
     return;
   }
   const { latest: latestMsg } = getRecentAiMessagesSafe();
@@ -429,17 +426,19 @@ export function triggerQuickTagRepairLatestAi() {
   }
   const ctx = createTagRepairCtx();
   const validSelected = ctx.candidates.filter((c) => ctx.selectedKeys.has(c.key));
-  state.previewKey = null;
-  state.snapshotDetailId = null;
-  state.previewCtx = ctx;
-  if (!state.panelOpen) uiCtx.setPanelOpen(true);
-  else uiCtx.renderPreviewModal();
 
   if (validSelected.length === 0) {
+    state.previewKey = null;
+    state.snapshotDetailId = null;
+    state.previewCtx = ctx;
+    if (!state.panelOpen) uiCtx.setPanelOpen(true);
+    else uiCtx.renderPreviewModal();
     notify('warning', '尚未勾选当前场景可用的标签规则，请先勾选并保存规则');
     return;
   }
-  startTagRepairExecution(ctx);
+  if (startTagRepairExecution(ctx)) {
+    notify('info', `已后台发起楼层 #${latestMsg.message_id} 标签修复，完成后自动弹出检视`);
+  }
 }
 
 export function renderAssistTagRepairSectionHtml(m) {
