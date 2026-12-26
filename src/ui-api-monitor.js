@@ -27,6 +27,13 @@ let bubbleEl = null;
 let currentBubble = null;
 let lastAlertRecord = null;
 let reqSeq = 0;
+let autoRetryCount = 0;
+let autoRetryTimer = null;
+let autoRetryTickTimer = null;
+let autoRetryDeadline = 0;
+let autoRetryReason = '';
+let autoRetryInProgress = false;
+let lastManualStopAt = 0;
 
 function isMonitorEnabled() {
   return state.store?.settings?.enableApiMonitorBubble !== false;
@@ -40,6 +47,119 @@ function getThresholds() {
     slowSec: (!Number.isNaN(slowRaw) && slowRaw >= 10 && slowRaw <= 300) ? Math.round(slowRaw) : DEFAULT_SLOW_SEC,
     stallSec: (!Number.isNaN(stallRaw) && stallRaw >= 10 && stallRaw <= 300) ? Math.round(stallRaw) : DEFAULT_STALL_SEC,
   };
+}
+
+function getAutoRetryConfig() {
+  const s = state.store?.settings || {};
+  const maxRaw = Number(s.apiAutoRetryMax);
+  const delayRaw = Number(s.apiAutoRetryDelaySec);
+  return {
+    enabled: !!s.apiAutoRetryEnabled,
+    maxRetries: (!Number.isNaN(maxRaw) && maxRaw >= 1 && maxRaw <= 5) ? Math.round(maxRaw) : 2,
+    baseDelaySec: (!Number.isNaN(delayRaw) && delayRaw >= 2 && delayRaw <= 60) ? Math.round(delayRaw) : 4,
+    onNetwork: s.apiAutoRetryOnNetwork !== false,
+    onEmpty: s.apiAutoRetryOnEmpty !== false,
+    on429: !!s.apiAutoRetryOn429,
+    onTimeout: !!s.apiAutoRetryOnTimeout,
+  };
+}
+
+function clearAutoRetryTimers() {
+  if (autoRetryTimer) {
+    clearTimeout(autoRetryTimer);
+    autoRetryTimer = null;
+  }
+  if (autoRetryTickTimer) {
+    clearInterval(autoRetryTickTimer);
+    autoRetryTickTimer = null;
+  }
+  autoRetryDeadline = 0;
+}
+
+function cancelAutoRetry(resetCounter = true) {
+  clearAutoRetryTimers();
+  autoRetryReason = '';
+  if (resetCounter) {
+    autoRetryCount = 0;
+    autoRetryInProgress = false;
+  }
+}
+
+function classifyRetryKind(rec, errDetail = '') {
+  const code = Number(rec?.status) || 0;
+  if (code === 400 || code === 401 || code === 403 || code === 404 || code === 413) return 'fatal';
+  if (code === 429) return '429';
+  if (code === 408 || code >= 500) return 'network';
+  const low = String(errDetail || '').toLowerCase();
+  if (/invalid.?api.?key|unauthorized|forbidden|context.?length|max.?tokens.?exceed|model.?not.?found|content.?filter|safety/.test(low)) {
+    return 'fatal';
+  }
+  if (/429|rate.?limit|too many requests|quota/.test(low)) return '429';
+  return 'network';
+}
+
+function executeAutoRetryNow() {
+  clearAutoRetryTimers();
+  autoRetryInProgress = true;
+  retryMainChatRequest();
+}
+
+function scheduleAutoRetry(rec, reason, kind) {
+  if (!rec || !rec.isMainChat || rec.isMock || rec.aborted) return false;
+  if (Date.now() - lastManualStopAt < 3000) return false;
+  const cfg = getAutoRetryConfig();
+  if (!cfg.enabled) return false;
+  if (kind === 'fatal') return false;
+  if (kind === 'network' && !cfg.onNetwork) return false;
+  if (kind === '429' && !cfg.on429) return false;
+  if (kind === 'empty' && !cfg.onEmpty) return false;
+  if (kind === 'timeout' && !cfg.onTimeout) return false;
+  if (autoRetryCount >= cfg.maxRetries) return false;
+
+  clearAutoRetryTimers();
+  autoRetryCount++;
+  const baseWait = Math.min(60, Math.round(cfg.baseDelaySec * Math.pow(2, autoRetryCount - 1)));
+  const delaySec = kind === '429' ? Math.max(10, baseWait) : baseWait;
+  autoRetryReason = reason || '请求异常';
+  autoRetryDeadline = Date.now() + delaySec * 1000;
+
+  const msg = `${autoRetryReason}，将在 ${delaySec}s 后自动重试…`;
+  showOrbBubble({
+    reqId: rec.id,
+    level: 'warn',
+    title: `主对话 · 自动重试 (${autoRetryCount}/${cfg.maxRetries})`,
+    message: msg,
+    sub: rec.urlDisplay,
+    canCancelRetry: true,
+    canRetryNow: true,
+    record: snapshotRecord(rec),
+    forceShow: true,
+  }, 0);
+
+  autoRetryTickTimer = setInterval(() => {
+    const remain = Math.max(0, Math.ceil((autoRetryDeadline - Date.now()) / 1000));
+    if (remain <= 0) {
+      if (autoRetryTickTimer) { clearInterval(autoRetryTickTimer); autoRetryTickTimer = null; }
+      return;
+    }
+    updateActiveBubbleText(rec.id, `${autoRetryReason}，将在 ${remain}s 后自动重试…`);
+  }, 500);
+
+  autoRetryTimer = setTimeout(() => {
+    executeAutoRetryNow();
+  }, delaySec * 1000);
+  return true;
+}
+
+function stopMainChatForTimeoutRetry() {
+  try {
+    const st = getST();
+    if (typeof st?.stopGeneration === 'function') st.stopGeneration();
+  } catch (e) {}
+  try {
+    const stopBtn = document.getElementById('mes_stop');
+    if (stopBtn && stopBtn.offsetParent !== null) stopBtn.click();
+  } catch (e) {}
 }
 
 function sanitizeUrlForDisplay(rawUrl) {
@@ -339,6 +459,8 @@ function renderOrbBubble() {
   const canStop = !!b.canStop;
   const canSnooze = !!b.canSnooze;
   const canRetry = !!b.canRetry;
+  const canCancelRetry = !!b.canCancelRetry;
+  const canRetryNow = !!b.canRetryNow;
   const hasDetail = !!b.record || requestHistory.length > 0;
 
   el.innerHTML = `
@@ -349,8 +471,10 @@ function renderOrbBubble() {
     </div>
     <div class='td-orb-bubble-msg' data-role='apimon-msg'>${escapeHtml(b.message || '')}</div>
     ${b.sub ? `<div class='td-orb-bubble-sub' data-role='apimon-sub' title='${escapeHtml(b.sub)}'>${escapeHtml(b.sub)}</div>` : ''}
-    ${(canStop || canSnooze || canRetry || hasDetail) ? `
+    ${(canStop || canSnooze || canRetry || canCancelRetry || canRetryNow || hasDetail) ? `
       <div class='td-orb-bubble-actions'>
+        ${canCancelRetry ? `<button type='button' class='td-btn xs danger' data-action='apimon-cancel-retry'>取消重试</button>` : ''}
+        ${canRetryNow ? `<button type='button' class='td-btn xs primary' data-action='apimon-retry-now'>立即重试</button>` : ''}
         ${canSnooze ? `<button type='button' class='td-btn xs' data-action='apimon-snooze'>再等60s</button>` : ''}
         ${canStop ? `<button type='button' class='td-btn xs ${b.level === 'error' ? 'danger' : 'warn'}' data-action='apimon-stop'>停止生成</button>` : ''}
         ${canRetry ? `<button type='button' class='td-btn xs primary' data-action='apimon-retry'>重试</button>` : ''}
@@ -378,6 +502,8 @@ function showOrbBubble(payload, autoHideMs = 0) {
     canStop: !!payload.canStop,
     canSnooze: !!payload.canSnooze,
     canRetry: !!payload.canRetry,
+    canCancelRetry: !!payload.canCancelRetry,
+    canRetryNow: !!payload.canRetryNow,
     record: payload.record || null,
   };
   if (payload.record) lastAlertRecord = payload.record;
@@ -446,6 +572,10 @@ function reportRequestError(rec, title, message, sub) {
   rec.errorText = sub || message;
   upsertHistoryRecord(rec);
   logWarn(`API 监控异常 [${rec.label}] HTTP ${rec.status || 0}: ${redactSecrets(sub || message)}`);
+  const retryKind = classifyRetryKind(rec, `${message} ${sub || ''}`);
+  if (scheduleAutoRetry(rec, rec.status ? `HTTP ${rec.status} 异常` : '网络连接或流式中断', retryKind)) {
+    return;
+  }
   try { notifyCompanionEvent('apiError', { status: rec.status || 0, label: rec.label }); } catch (e) {}
   showOrbBubble({
     reqId: rec.id,
@@ -501,6 +631,17 @@ function runWatchdogTick() {
 
     if (!rec.firstByteAt) {
       if (elapsedSec >= effectiveSlowSec) {
+        const retryCfg = getAutoRetryConfig();
+        if (rec.isMainChat && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
+          rec.slowWarned = true;
+          rec.outcome = 'warn';
+          stopMainChatForTimeoutRetry();
+          rec.aborted = true;
+          finishRequest(rec, true);
+          rec.aborted = false;
+          scheduleAutoRetry(rec, `首响超时 (${elapsedSec}s)`, 'timeout');
+          return;
+        }
         const modeTip = rec.expectStream === false ? '（非流式，阈值已放宽2倍）' : '';
         const msg = `等了 ${elapsedSec}s 还没回音${modeTip}，渠道可能卡住了，要及时止损吗？`;
         if (!rec.slowWarned) {
@@ -527,6 +668,17 @@ function runWatchdogTick() {
     if (rec.isStream && rec.lastChunkAt) {
       const idleSec = Math.floor((now - rec.lastChunkAt) / 1000);
       if (idleSec >= stallSec) {
+        const retryCfg = getAutoRetryConfig();
+        if (rec.isMainChat && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
+          rec.stallWarned = true;
+          rec.outcome = 'warn';
+          stopMainChatForTimeoutRetry();
+          rec.aborted = true;
+          finishRequest(rec, true);
+          rec.aborted = false;
+          scheduleAutoRetry(rec, `流式停滞 (${idleSec}s)`, 'timeout');
+          return;
+        }
         const msg = `已经停在原地 ${idleSec}s 没新字了，要不要先停下来重试？`;
         if (!rec.stallWarned) {
           rec.stallWarned = true;
@@ -580,6 +732,12 @@ function checkCompletionSignals(rec) {
     return;
   }
   if (rec.status >= 200 && rec.status < 300 && rec.parsedChunkCount > 0 && !rec.hasToolCall && rec.textLen === 0 && rec.reasoningLen === 0) {
+    rec.contentWarned = true;
+    if (!rec.outcome || rec.outcome === 'ok') rec.outcome = 'warn';
+    upsertHistoryRecord(rec);
+    if (scheduleAutoRetry(rec, '接口返回空回复 (假200)', 'empty')) {
+      return;
+    }
     reportRequestWarning(
       rec,
       `${rec.label} · 空回复 (假200)`,
@@ -602,6 +760,9 @@ function finishRequest(rec, wasAbort = false) {
   stopWatchdogIfIdle();
 
   if (!wasAbort) checkCompletionSignals(rec);
+  if (rec.isMainChat && !wasAbort && !rec.errorAlerted && !rec.contentWarned && rec.status >= 200 && rec.status < 300) {
+    cancelAutoRetry(true);
+  }
   if (!rec.outcome) {
     rec.outcome = rec.errorAlerted ? 'error' : ((rec.slowWarned || rec.stallWarned || rec.contentWarned) ? 'warn' : 'ok');
   }
@@ -620,7 +781,9 @@ function finishRequest(rec, wasAbort = false) {
   upsertHistoryRecord(rec);
 
   if (currentBubble && currentBubble.reqId === rec.id) {
-    if (rec.errorAlerted || rec.contentWarned) {
+    if (currentBubble.canCancelRetry) {
+      // 保留自动重试倒计时气泡，不被 finishRequest 覆盖
+    } else if (rec.errorAlerted || rec.contentWarned) {
       currentBubble.canStop = false;
       currentBubble.canSnooze = false;
       currentBubble.canRetry = !!rec.isMainChat;
@@ -825,6 +988,8 @@ function handleInterceptedResponse(rec, res) {
 }
 
 function stopAllActiveGenerations() {
+  lastManualStopAt = Date.now();
+  cancelAutoRetry(true);
   let stopped = false;
   try {
     const st = getST();
@@ -901,6 +1066,11 @@ function retryMainChatRequest() {
 }
 
 export function onApiMonitorGenStarted() {
+  if (autoRetryInProgress) {
+    autoRetryInProgress = false;
+  } else if (autoRetryTimer) {
+    cancelAutoRetry(true);
+  }
   syncOrbStatusRing();
 }
 
@@ -1050,6 +1220,7 @@ export function initApiMonitor() {
 }
 
 export function destroyApiMonitor() {
+  cancelAutoRetry(true);
   if (watchdogTimer) {
     clearInterval(watchdogTimer);
     watchdogTimer = null;
@@ -1168,6 +1339,16 @@ export const apiMonitorUiModule = {
     }
     if (action === 'apimon-stop') {
       stopAllActiveGenerations();
+      return true;
+    }
+    if (action === 'apimon-cancel-retry') {
+      cancelAutoRetry(true);
+      hideOrbBubble();
+      notify('info', '已取消自动重试', { skipLog: true });
+      return true;
+    }
+    if (action === 'apimon-retry-now') {
+      executeAutoRetryNow();
       return true;
     }
     if (action === 'apimon-snooze') {

@@ -360,6 +360,13 @@ export function createDefaultStore() {
       enableApiMonitorRing: true,
       apiMonitorSlowSec: 45,
       apiMonitorStallSec: 30,
+      apiAutoRetryEnabled: false,
+      apiAutoRetryMax: 2,
+      apiAutoRetryDelaySec: 4,
+      apiAutoRetryOnNetwork: true,
+      apiAutoRetryOnEmpty: true,
+      apiAutoRetryOn429: false,
+      apiAutoRetryOnTimeout: false,
       apiChannelQuotas: {},
       companionConfig: {
         enabled: true,
@@ -519,6 +526,15 @@ export function loadStore() {
     settings.apiMonitorSlowSec = (!Number.isNaN(rawSlowSec) && rawSlowSec >= 10 && rawSlowSec <= 300) ? Math.round(rawSlowSec) : 45;
     const rawStallSec = Number(raw.settings?.apiMonitorStallSec);
     settings.apiMonitorStallSec = (!Number.isNaN(rawStallSec) && rawStallSec >= 10 && rawStallSec <= 300) ? Math.round(rawStallSec) : 30;
+    settings.apiAutoRetryEnabled = !!raw.settings?.apiAutoRetryEnabled;
+    const rawRetryMax = Number(raw.settings?.apiAutoRetryMax);
+    settings.apiAutoRetryMax = (!Number.isNaN(rawRetryMax) && rawRetryMax >= 1 && rawRetryMax <= 5) ? Math.round(rawRetryMax) : 2;
+    const rawRetryDelay = Number(raw.settings?.apiAutoRetryDelaySec);
+    settings.apiAutoRetryDelaySec = (!Number.isNaN(rawRetryDelay) && rawRetryDelay >= 2 && rawRetryDelay <= 60) ? Math.round(rawRetryDelay) : 4;
+    settings.apiAutoRetryOnNetwork = raw.settings?.apiAutoRetryOnNetwork !== false;
+    settings.apiAutoRetryOnEmpty = raw.settings?.apiAutoRetryOnEmpty !== false;
+    settings.apiAutoRetryOn429 = !!raw.settings?.apiAutoRetryOn429;
+    settings.apiAutoRetryOnTimeout = !!raw.settings?.apiAutoRetryOnTimeout;
     const rawComp = (raw.settings && raw.settings.companionConfig) || {};
     const compPlayMin = Number(rawComp.careLongPlayMin);
     const compThr = Number(rawComp.autoCompressThreshold);

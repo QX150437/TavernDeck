@@ -351,6 +351,13 @@ export const assistUiModule = {
     const apiMonRingOn = s.enableApiMonitorRing !== false;
     const apiMonSlow = Number(s.apiMonitorSlowSec) || 45;
     const apiMonStall = Number(s.apiMonitorStallSec) || 30;
+    const autoRetryOn = !!s.apiAutoRetryEnabled;
+    const autoRetryMax = Number(s.apiAutoRetryMax) || 2;
+    const autoRetryDelay = Number(s.apiAutoRetryDelaySec) || 4;
+    const retryOnNet = s.apiAutoRetryOnNetwork !== false;
+    const retryOnEmpty = s.apiAutoRetryOnEmpty !== false;
+    const retryOn429 = !!s.apiAutoRetryOn429;
+    const retryOnTimeout = !!s.apiAutoRetryOnTimeout;
 
     modalLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
@@ -542,6 +549,44 @@ export const assistUiModule = {
                     <input class='td-input' id='td-apimon-stall-input' type='number' min='10' max='300' value='${apiMonStall}' />
                   </div>
                   <button type='button' class='td-btn primary' data-action='apply-api-monitor-thresholds' style='height:38px;align-self:flex-end;'>应用</button>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>正文请求错误自动重试</div>
+                  <div class='td-setting-desc'>仅作用于酒馆主对话；触发前弹倒计时气泡（可随时取消），400/401/403/404/413 与风控拦截绝不重试</div>
+                </div>
+                <button type='button' class='td-switch ${autoRetryOn ? 'on' : ''}' data-action='toggle-api-auto-retry'></button>
+              </div>
+              <div class='td-size-box' data-role='apimon-retry-cfg-box' style='display:${autoRetryOn ? 'flex' : 'none'};'>
+                <div style='display:flex;flex-wrap:wrap;gap:8px 12px;font-size:12px;'>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnNetwork' ${retryOnNet ? 'checked' : ''} />
+                    <span>5xx / 断网 / 流式中断</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnEmpty' ${retryOnEmpty ? 'checked' : ''} />
+                    <span>空回复 (假200)</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOn429' ${retryOn429 ? 'checked' : ''} />
+                    <span>429 限流（至少等10s）</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnTimeout' ${retryOnTimeout ? 'checked' : ''} />
+                    <span>超时 / 停滞</span>
+                  </span>
+                </div>
+                <div class='td-size-inputs'>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>最大次数 (1 ~ 5)</span>
+                    <input class='td-input' id='td-apimon-retry-max' type='number' min='1' max='5' value='${autoRetryMax}' />
+                  </div>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>基础间隔 (2 ~ 60s)</span>
+                    <input class='td-input' id='td-apimon-retry-delay' type='number' min='2' max='60' value='${autoRetryDelay}' />
+                  </div>
+                  <button type='button' class='td-btn primary' data-action='apply-api-auto-retry-cfg' style='height:38px;align-self:flex-end;'>应用</button>
                 </div>
               </div>
             </div>
@@ -781,6 +826,43 @@ export const assistUiModule = {
     if (action === 'test-api-monitor-bubble') {
       const kind = actionEl.getAttribute('data-kind') === 'warn' ? 'warn' : 'error';
       uiCtx.triggerTestApiBubble?.(kind);
+      return true;
+    }
+    if (action === 'toggle-api-auto-retry') {
+      const nextVal = !state.store.settings.apiAutoRetryEnabled;
+      state.store.settings.apiAutoRetryEnabled = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      const box = modalLayerEl?.querySelector("[data-role='apimon-retry-cfg-box']");
+      if (box) box.style.display = nextVal ? 'flex' : 'none';
+      notify('info', nextVal ? '已开启酒馆正文请求智能自动重试' : '已关闭正文请求自动重试');
+      return true;
+    }
+    if (action === 'toggle-api-auto-retry-flag') {
+      const key = actionEl.getAttribute('data-key');
+      if (['apiAutoRetryOnNetwork', 'apiAutoRetryOnEmpty', 'apiAutoRetryOn429', 'apiAutoRetryOnTimeout'].includes(key)) {
+        state.store.settings[key] = !!actionEl.checked;
+        saveStore(state.store);
+      }
+      return true;
+    }
+    if (action === 'apply-api-auto-retry-cfg') {
+      const maxRaw = Number(modalLayerEl?.querySelector('#td-apimon-retry-max')?.value);
+      const delayRaw = Number(modalLayerEl?.querySelector('#td-apimon-retry-delay')?.value);
+      if (Number.isNaN(maxRaw) || Number.isNaN(delayRaw)) {
+        notify('warning', '请输入有效的数值');
+        return true;
+      }
+      const maxRetries = Math.max(1, Math.min(5, Math.round(maxRaw)));
+      const baseDelaySec = Math.max(2, Math.min(60, Math.round(delayRaw)));
+      state.store.settings.apiAutoRetryMax = maxRetries;
+      state.store.settings.apiAutoRetryDelaySec = baseDelaySec;
+      saveStore(state.store);
+      const maxEl = modalLayerEl?.querySelector('#td-apimon-retry-max');
+      const delayEl = modalLayerEl?.querySelector('#td-apimon-retry-delay');
+      if (maxEl) maxEl.value = String(maxRetries);
+      if (delayEl) delayEl.value = String(baseDelaySec);
+      notify('success', `已更新自动重试参数：最多 ${maxRetries} 次 / 基础间隔 ${baseDelaySec}s`);
       return true;
     }
     return false;
