@@ -681,7 +681,7 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
   const userPrompt = blocks.join('\n\n');
 
   const apiMeta = resolveApiMetaForLog(apiCfg);
-  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName, apiMeta.model, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   recordOpStep('发送 AI 预设编辑请求', `待编辑 ${inputPayload.length} 项 / 参考 ${refPayload.length} 项`);
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
@@ -693,7 +693,7 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
     replyText = await runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal });
   } catch (err) {
     if (err?.isAiAborted || err?.name === 'AbortError') {
-      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
+      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, model: apiMeta.model, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
     } else {
       recordAiCall({
         source: 'preset', targetName, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
@@ -899,7 +899,7 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
   const userPrompt = blocks.join('\n\n');
 
   const apiMeta = resolveApiMetaForLog(apiCfg);
-  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName, apiMeta.model, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   recordOpStep('发送 AI 世界书编辑请求', `待编辑 ${inputPayload.length} 项 / 参考 ${refPayload.length} 项`);
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
@@ -911,7 +911,7 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
     replyText = await runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal });
   } catch (err) {
     if (err?.isAiAborted || err?.name === 'AbortError') {
-      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
+      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, model: apiMeta.model, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
     } else {
       recordAiCall({
         source: 'worldbook', targetName, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
@@ -1071,7 +1071,7 @@ export async function runAiMvuUpdate({
   }
 
   const apiMeta = resolveApiMetaForLog(apiCfg);
-  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName, apiMeta.model, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   const userPromptStr = blocks.join('\n\n');
   recordOpStep('发送 AI MVU 更新请求', `消息 ${messages?.length || 0} 条 / 规则 ${ruleEntries?.length || 0} 条`);
@@ -1091,7 +1091,7 @@ export async function runAiMvuUpdate({
     });
   } catch (err) {
     if (err?.isAiAborted || err?.name === 'AbortError') {
-      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
+      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, model: apiMeta.model, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
     } else {
       recordAiCall({
         source: 'mvu', targetName: targetLabel, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
@@ -1220,7 +1220,7 @@ export async function runAiPersonaEdit({
 
   const userPrompt = blocks.join('\n\n');
   const apiMeta = resolveApiMetaForLog(apiCfg);
-  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName, apiMeta.model, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   const targetLabel = persona?.name || '新建/生成人设';
   recordOpStep('发送 AI User人设编辑请求', targetLabel);
@@ -1232,7 +1232,7 @@ export async function runAiPersonaEdit({
     replyText = await runConfiguredAiRequest({ jbPrompts, systemPrompt, userPrompt, apiCfg, generationId, signal });
   } catch (err) {
     if (err?.isAiAborted || err?.name === 'AbortError') {
-      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
+      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, model: apiMeta.model, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
     } else {
       recordAiCall({
         source: 'persona', targetName: targetLabel, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
@@ -1398,7 +1398,7 @@ export async function runAiRegexEdit({
     : '【待编辑正则列表 JSON】\n[]（请根据需求生成 action: "add" 的新正则）');
 
   const apiMeta = resolveApiMetaForLog(apiCfg);
-  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName, apiMeta.model, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   const userPromptStr = blocks.join('\n\n');
   recordOpStep('发送 AI 正则编辑请求', `待编辑 ${inputPayload.length} 项 / 参考 ${refPayload.length} 项`);
@@ -1419,7 +1419,7 @@ export async function runAiRegexEdit({
     });
   } catch (err) {
     if (err?.isAiAborted || err?.name === 'AbortError') {
-      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
+      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, model: apiMeta.model, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
     } else {
       recordAiCall({
         source: 'regex', targetName: scopeLabel || scopeType, scopeType, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
@@ -1582,7 +1582,7 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
 
   const userPrompt = JSON.stringify(cleanItems, null, 2);
   const apiMeta = resolveApiMetaForLog(apiCfg);
-  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName, apiMeta.model, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   recordOpStep('发送 AI 短别名精简请求', `条目 ${cleanItems.length} 个（仅名称）`);
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
@@ -1691,7 +1691,7 @@ export async function runAiTagRepair({
   const userPrompt = blocks.join('\n\n');
 
   const apiMeta = resolveApiMetaForLog(apiCfg);
-  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName, apiMeta.model, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   recordOpStep('发送 AI 正文标签修复请求', `规则 ${ruleList.length} 条`);
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
@@ -1709,7 +1709,7 @@ export async function runAiTagRepair({
     });
   } catch (err) {
     if (err?.isAiAborted || err?.name === 'AbortError') {
-      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
+      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, model: apiMeta.model, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
     } else {
       recordAiCall({
         source: 'tagRepair', targetName: floorId !== null ? `楼层 #${floorId}` : '最新 AI 楼层', channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,

@@ -22,7 +22,7 @@ import {
 } from './api-manager.js';
 import {
   ensureAiHistoryLoaded, getAiHistoryListSync,
-  getChannelQuotaConfig, saveChannelQuotaConfig,
+  getChannelQuotaConfig, saveChannelQuotaConfig, saveModelQuotaConfig,
   getChannelTodayStats, getAllTodayChannelStats,
   deleteAiHistoryItem, deleteAiHistoryItemsBatch, clearAiHistoryErrors, clearAllAiHistory,
 } from './ai-usage-store.js';
@@ -237,26 +237,52 @@ function renderApiRecordsTabHtml(m) {
   const channelSummaryHtml = channelStats.length === 0
     ? "<div style='font-size:11.5px;color:var(--td-text-muted);'>当前周期暂无渠道调用记录</div>"
     : channelStats.map((ch) => {
-        const qCfg = ch.quota || { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0 };
+        const qCfg = ch.quota || { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0, warnPercent: 0 };
         const overCall = qCfg.dailyCallLimit > 0 && ch.calls >= qCfg.dailyCallLimit;
         const overTok = qCfg.dailyTokenLimit > 0 && ch.tokens >= qCfg.dailyTokenLimit;
         const isOver = overCall || overTok;
+        const isWarn = !isOver && qCfg.warnPercent > 0 && (
+          (qCfg.dailyCallLimit > 0 && ch.calls >= Math.ceil((qCfg.dailyCallLimit * qCfg.warnPercent) / 100))
+          || (qCfg.dailyTokenLimit > 0 && ch.tokens >= Math.ceil((qCfg.dailyTokenLimit * qCfg.warnPercent) / 100))
+        );
         const parts = [];
         if (ch.pluginCalls > 0) parts.push(`插件 ${ch.pluginCalls}`);
         if (ch.hostCalls > 0) parts.push(`酒馆 ${ch.hostCalls}`);
         if (ch.extCalls > 0) parts.push(`外部 ${ch.extCalls}`);
+        const modelsHtml = Array.isArray(ch.models) && ch.models.length > 0
+          ? `<div style='display:flex;flex-direction:column;gap:3px;padding-top:4px;margin-top:2px;border-top:1px dashed var(--td-border);'>
+              ${ch.models.map((ms) => {
+                const mq = ms.quota || {};
+                const mOver = (mq.dailyCallLimit > 0 && ms.calls >= mq.dailyCallLimit)
+                  || (mq.dailyTokenLimit > 0 && ms.tokens >= mq.dailyTokenLimit);
+                const mWarn = !mOver && mq.warnPercent > 0 && (
+                  (mq.dailyCallLimit > 0 && ms.calls >= Math.ceil((mq.dailyCallLimit * mq.warnPercent) / 100))
+                  || (mq.dailyTokenLimit > 0 && ms.tokens >= Math.ceil((mq.dailyTokenLimit * mq.warnPercent) / 100))
+                );
+                return `
+                  <div style='display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--td-text-muted);'>
+                    <span style='min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;' title='${escapeHtml(ms.displayModel)}'>↳ ${escapeHtml(ms.displayModel)}</span>
+                    <span style='flex-shrink:0;white-space:nowrap;'>
+                      ${ms.calls}${mq.dailyCallLimit > 0 ? `/${mq.dailyCallLimit}` : ''} 次 · ~${formatCompactTokens(ms.tokens)}${mq.dailyTokenLimit > 0 ? `/${formatCompactTokens(mq.dailyTokenLimit)}` : ''} tok
+                      ${mq.resetHourOverride !== null && mq.resetHourOverride !== undefined ? ` · ${mq.resetHour}:00` : ''}
+                      ${mOver ? " <span class='td-mode-tag del' style='font-size:9px;padding:0 4px;'>超</span>" : (mWarn ? " <span class='td-mode-tag single' style='font-size:9px;padding:0 4px;'>警</span>" : '')}
+                    </span>
+                  </div>`;
+              }).join('')}
+             </div>`
+          : '';
         return `
-          <div style='display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:8px;background:var(--td-bg-solid);border:1px solid ${isOver ? 'rgba(239,68,68,0.5)' : 'var(--td-border)'};'>
-            <div style='min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;'>
-              <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
-                <span style='font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(ch.label)}</span>
-                <span class='td-src-badge'>${qCfg.resetHour}:00 重置</span>
-                ${isOver ? "<span class='td-mode-tag del'>已超额</span>" : ''}
-              </div>
-              <div style='font-size:11px;color:var(--td-text-muted);'>
-                ${ch.calls}${qCfg.dailyCallLimit > 0 ? `/${qCfg.dailyCallLimit}` : ''} 次 · ~${formatCompactTokens(ch.tokens)}${qCfg.dailyTokenLimit > 0 ? `/${formatCompactTokens(qCfg.dailyTokenLimit)}` : ''} tok${parts.length ? ` (${parts.join(' · ')})` : ''}
-              </div>
+          <div style='display:flex;flex-direction:column;gap:2px;padding:6px 8px;border-radius:8px;background:var(--td-bg-solid);border:1px solid ${isOver ? 'rgba(239,68,68,0.5)' : (isWarn ? 'rgba(245,158,11,0.48)' : 'var(--td-border)')};'>
+            <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+              <span style='font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(ch.label)}</span>
+              <span class='td-src-badge'>${qCfg.resetHour}:00 重置</span>
+              ${qCfg.warnPercent > 0 ? `<span class='td-src-badge'>预警 ${qCfg.warnPercent}%</span>` : ''}
+              ${isOver ? "<span class='td-mode-tag del'>已超额</span>" : (isWarn ? "<span class='td-mode-tag single'>预警</span>" : '')}
             </div>
+            <div style='font-size:11px;color:var(--td-text-muted);'>
+              ${ch.calls}${qCfg.dailyCallLimit > 0 ? `/${qCfg.dailyCallLimit}` : ''} 次 · ~${formatCompactTokens(ch.tokens)}${qCfg.dailyTokenLimit > 0 ? `/${formatCompactTokens(qCfg.dailyTokenLimit)}` : ''} tok${parts.length ? ` (${parts.join(' · ')})` : ''}
+            </div>
+            ${modelsHtml}
           </div>`;
       }).join('');
 
@@ -448,9 +474,15 @@ function renderApiEditPopup(sp, selectLayerEl) {
             <input class='td-input' id='td-api-limit-tokens' type='number' min='0' value='${Number(sp.dailyTokenLimit) || 0}' />
           </div>
         </div>
-        <div class='td-field'>
-          <label class='td-label'>每日额度重置时间 (0 ~ 23 点)</label>
-          <input class='td-input' id='td-api-reset-hour' type='number' min='0' max='23' value='${Number(sp.resetHour) || 0}' />
+        <div class='td-form-grid'>
+          <div class='td-field'>
+            <label class='td-label'>每日额度重置时间 (0 ~ 23 点)</label>
+            <input class='td-input' id='td-api-reset-hour' type='number' min='0' max='23' value='${Number(sp.resetHour) || 0}' />
+          </div>
+          <div class='td-field'>
+            <label class='td-label'>预警阈值 % (可选，0关闭)</label>
+            <input class='td-input' id='td-api-warn-percent' type='number' min='0' max='99' value='${Number(sp.warnPercent) || 0}' />
+          </div>
         </div>
       </div>
       <div class='td-modal-foot'>
@@ -567,6 +599,10 @@ function syncFormFromDom(sp, selectLayerEl) {
   if (q('#td-api-limit-calls')) sp.dailyCallLimit = Math.max(0, Math.round(Number(q('#td-api-limit-calls').value) || 0));
   if (q('#td-api-limit-tokens')) sp.dailyTokenLimit = Math.max(0, Math.round(Number(q('#td-api-limit-tokens').value) || 0));
   if (q('#td-api-reset-hour')) sp.resetHour = Math.max(0, Math.min(23, Math.floor(Number(q('#td-api-reset-hour').value) || 0)));
+  if (q('#td-api-warn-percent')) {
+    const wp = Number(q('#td-api-warn-percent').value);
+    sp.warnPercent = (!Number.isNaN(wp) && wp > 0) ? Math.max(1, Math.min(99, Math.round(wp))) : 0;
+  }
 }
 
 export const apiManagerUiModule = {
@@ -581,41 +617,93 @@ export const apiManagerUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
     if (sp.type === 'apiQuotaManager') {
       const stats = getAllTodayChannelStats();
+      const expandedMap = (sp.expandedChannels && typeof sp.expandedChannels === 'object')
+        ? sp.expandedChannels
+        : (sp.expandedChannels = {});
       const rows = stats.length === 0
         ? "<div class='td-group-empty'>暂无可配置的渠道（请先新增插件 API 或发起过一次请求）</div>"
         : stats.map((ch) => {
-            const q = ch.quota || { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0 };
+            const q = ch.quota || { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0, warnPercent: 0, models: {} };
+            const isOpen = !!expandedMap[ch.channelKey];
+            const modelStats = Array.isArray(ch.models) ? ch.models : [];
+            const modelRowsHtml = modelStats.map((ms) => {
+              const mq = ms.quota || {};
+              const hasOverride = mq.dailyCallLimit > 0 || mq.dailyTokenLimit > 0 || mq.resetHourOverride !== null || mq.warnPercentOverride !== null;
+              return `
+                <div class='td-storage-row' data-mq-row='1' data-key='${escapeHtml(ch.channelKey)}' data-model='${escapeHtml(ms.model)}' style='padding:6px 8px;gap:5px;flex-direction:column;align-items:stretch;'>
+                  <div style='display:flex;align-items:center;justify-content:space-between;gap:6px;'>
+                    <span style='font-size:11.5px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(ms.displayModel)}'>${escapeHtml(ms.displayModel)}</span>
+                    <span class='td-src-badge'>今日 ${ms.calls} 次 / ~${formatCompactTokens(ms.tokens)} tok</span>
+                  </div>
+                  <div style='display:grid;grid-template-columns:1fr 1fr 0.78fr 0.78fr auto auto;gap:4px;align-items:end;'>
+                    <div class='td-field' style='gap:2px;'>
+                      <span class='td-label' style='font-size:10px;'>次数</span>
+                      <input class='td-input' data-mq-field='calls' type='number' min='0' value='${mq.dailyCallLimit || 0}' style='height:27px;font-size:11.5px;padding:0 5px;' />
+                    </div>
+                    <div class='td-field' style='gap:2px;'>
+                      <span class='td-label' style='font-size:10px;'>Token</span>
+                      <input class='td-input' data-mq-field='tokens' type='number' min='0' value='${mq.dailyTokenLimit || 0}' style='height:27px;font-size:11.5px;padding:0 5px;' />
+                    </div>
+                    <div class='td-field' style='gap:2px;'>
+                      <span class='td-label' style='font-size:10px;'>重置点</span>
+                      <input class='td-input' data-mq-field='resetHour' type='number' min='0' max='23' placeholder='继承' value='${mq.resetHourOverride !== null && mq.resetHourOverride !== undefined ? mq.resetHourOverride : ''}' style='height:27px;font-size:11.5px;padding:0 5px;' />
+                    </div>
+                    <div class='td-field' style='gap:2px;'>
+                      <span class='td-label' style='font-size:10px;'>预警%</span>
+                      <input class='td-input' data-mq-field='warnPercent' type='number' min='0' max='99' placeholder='继承' value='${mq.warnPercentOverride !== null && mq.warnPercentOverride !== undefined ? mq.warnPercentOverride : ''}' style='height:27px;font-size:11.5px;padding:0 5px;' />
+                    </div>
+                    <button type='button' class='td-btn xs primary' data-action='api-mq-save' data-key='${escapeHtml(ch.channelKey)}' data-model='${escapeHtml(ms.model)}' style='height:27px;'>保存</button>
+                    ${hasOverride ? `<button type='button' class='td-btn xs danger icon-only' data-action='api-mq-del' data-key='${escapeHtml(ch.channelKey)}' data-model='${escapeHtml(ms.model)}' title='清除模型独立限制' style='height:27px;width:27px;'>${ICONS.trash}</button>` : ''}
+                  </div>
+                </div>`;
+            }).join('');
+
             return `
               <div class='td-mgr-row' style='padding:8px 10px;gap:6px;'>
-                <div class='td-mgr-row-head'>
-                  <span class='td-mgr-row-title'>${escapeHtml(ch.label)}</span>
-                  <span class='td-src-badge'>周期 ${ch.cycleKey || ''} · ${q.resetHour}:00 重置</span>
+                <div class='td-mgr-row-head is-wrap-head'>
+                  <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;align-items:center;'>
+                    <span class='td-mgr-row-title is-wrap'>${escapeHtml(ch.label)}</span>
+                    <span class='td-src-badge'>周期 ${ch.cycleKey || ''} · ${q.resetHour}:00 重置</span>
+                  </div>
+                  <button type='button' class='td-chip sm ${isOpen ? 'active' : ''}' data-action='api-chq-toggle-models' data-key='${escapeHtml(ch.channelKey)}'>模型额度 (${modelStats.length}) ${isOpen ? '▴' : '▾'}</button>
                 </div>
-                <div style='display:grid;grid-template-columns:1fr 1fr 0.85fr auto;gap:5px;align-items:end;'>
+                <div style='display:grid;grid-template-columns:1fr 1fr 0.78fr 0.78fr auto;gap:5px;align-items:end;'>
                   <div class='td-field' style='gap:3px;'>
                     <span class='td-label' style='font-size:10.5px;'>次数上限</span>
-                    <input class='td-input' data-chq-field='calls' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' value='${q.dailyCallLimit}' style='height:30px;font-size:12px;padding:0 7px;' />
+                    <input class='td-input' data-chq-field='calls' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' value='${q.dailyCallLimit}' style='height:29px;font-size:12px;padding:0 6px;' />
                   </div>
                   <div class='td-field' style='gap:3px;'>
                     <span class='td-label' style='font-size:10.5px;'>Token 上限</span>
-                    <input class='td-input' data-chq-field='tokens' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' value='${q.dailyTokenLimit}' style='height:30px;font-size:12px;padding:0 7px;' />
+                    <input class='td-input' data-chq-field='tokens' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' value='${q.dailyTokenLimit}' style='height:29px;font-size:12px;padding:0 6px;' />
                   </div>
                   <div class='td-field' style='gap:3px;'>
-                    <span class='td-label' style='font-size:10.5px;'>重置点(0-23)</span>
-                    <input class='td-input' data-chq-field='resetHour' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' max='23' value='${q.resetHour}' style='height:30px;font-size:12px;padding:0 7px;' />
+                    <span class='td-label' style='font-size:10.5px;'>重置(0-23)</span>
+                    <input class='td-input' data-chq-field='resetHour' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' max='23' value='${q.resetHour}' style='height:29px;font-size:12px;padding:0 6px;' />
                   </div>
-                  <button type='button' class='td-btn sm primary' data-action='api-chq-row-save' data-key='${escapeHtml(ch.channelKey)}' data-label='${escapeHtml(ch.label)}' style='height:30px;'>保存</button>
+                  <div class='td-field' style='gap:3px;'>
+                    <span class='td-label' style='font-size:10.5px;'>预警%(可选)</span>
+                    <input class='td-input' data-chq-field='warnPercent' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' max='99' value='${q.warnPercent || 0}' style='height:29px;font-size:12px;padding:0 6px;' />
+                  </div>
+                  <button type='button' class='td-btn sm primary' data-action='api-chq-row-save' data-key='${escapeHtml(ch.channelKey)}' data-label='${escapeHtml(ch.label)}' style='height:29px;'>保存</button>
                 </div>
+                ${isOpen ? `
+                  <div style='display:flex;flex-direction:column;gap:5px;padding-top:6px;border-top:1px dashed var(--td-border-strong);'>
+                    <div style='display:flex;gap:5px;align-items:center;'>
+                      <input class='td-input' data-mq-add-input='1' data-key='${escapeHtml(ch.channelKey)}' type='text' placeholder='手动添加模型名（如 gemini-2.5-pro）...' style='flex:1;height:28px;font-size:12px;' />
+                      <button type='button' class='td-btn xs primary' data-action='api-mq-add' data-key='${escapeHtml(ch.channelKey)}' style='height:28px;'>+ 添加模型</button>
+                    </div>
+                    ${modelRowsHtml || "<div style='font-size:11px;color:var(--td-text-dim);padding:2px 4px;'>暂无已统计或已配置的模型，可手动添加或在发起请求后自动出现</div>"}
+                  </div>` : ''}
               </div>`;
           }).join('');
       selectLayerEl.innerHTML = `
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'>
-            <div class='td-modal-title'>${ICONS.sliders} 渠道额度阈值与重置时间管理</div>
+            <div class='td-modal-title'>${ICONS.sliders} 渠道与模型额度管理</div>
             <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
           </div>
           <div class='td-modal-body td-picker-body' style='gap:8px;'>
-            <div class='td-setting-desc'>每个渠道可独立设置每日重置小时（例如 16 表示每天 16:00 自动开启新统计周期，0 表示每天 0:00 重置）。0 表示不限制额度。</div>
+            <div class='td-setting-desc'>支持渠道总上限 + 各模型独立上限。<strong>重置点</strong>：0~23（如 16 表示每天 16:00 自动重置）。<strong>预警%（可选）</strong>：0 为关闭提前预警，填如 80 表示达到上限 80% 时提醒一次。模型的重置点/预警%留空表示继承渠道设置。</div>
             <div class='td-picker-list td-scroll'>${rows}</div>
           </div>
           <div class='td-modal-foot'>
@@ -703,6 +791,14 @@ export const apiManagerUiModule = {
       uiCtx.renderSelectPopup();
       return true;
     }
+    if (action === 'api-chq-toggle-models' && state.selectPopup?.type === 'apiQuotaManager') {
+      const key = actionEl.getAttribute('data-key') || '';
+      if (!key) return true;
+      state.selectPopup.expandedChannels = state.selectPopup.expandedChannels || {};
+      state.selectPopup.expandedChannels[key] = !state.selectPopup.expandedChannels[key];
+      uiCtx.renderSelectPopup();
+      return true;
+    }
     if (action === 'api-chq-row-save' && state.selectPopup?.type === 'apiQuotaManager') {
       const key = actionEl.getAttribute('data-key') || '';
       const label = actionEl.getAttribute('data-label') || key;
@@ -711,10 +807,63 @@ export const apiManagerUiModule = {
       const calls = Number(row.querySelector("[data-chq-field='calls']")?.value) || 0;
       const tokens = Number(row.querySelector("[data-chq-field='tokens']")?.value) || 0;
       const resetHour = Math.max(0, Math.min(23, Math.floor(Number(row.querySelector("[data-chq-field='resetHour']")?.value) || 0)));
-      saveChannelQuotaConfig(key, { dailyCallLimit: calls, dailyTokenLimit: tokens, resetHour });
+      const wpRaw = Number(row.querySelector("[data-chq-field='warnPercent']")?.value);
+      const warnPercent = (!Number.isNaN(wpRaw) && wpRaw > 0) ? Math.max(1, Math.min(99, Math.round(wpRaw))) : 0;
+      saveChannelQuotaConfig(key, { dailyCallLimit: calls, dailyTokenLimit: tokens, resetHour, warnPercent });
       uiCtx.renderSelectPopup();
       if (state.modal?.type === 'apiManager') uiCtx.renderModal();
-      notify('success', `已保存「${label}」额度设置（每日 ${resetHour}:00 重置）`);
+      notify('success', `已保存「${label}」渠道设置（${resetHour}:00 重置${warnPercent > 0 ? ` · 预警 ${warnPercent}%` : ' · 预警关闭'}）`);
+      return true;
+    }
+    if (action === 'api-mq-add' && state.selectPopup?.type === 'apiQuotaManager') {
+      const key = actionEl.getAttribute('data-key') || '';
+      const inp = actionEl.parentElement?.querySelector("[data-mq-add-input='1']");
+      const modelName = String(inp?.value || '').trim();
+      if (!key || !modelName) { notify('warning', '请输入要配置额度的模型名称'); inp?.focus(); return true; }
+      saveModelQuotaConfig(key, modelName, { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: null, warnPercent: null });
+      // 确保空覆写也能先出现在列表里供编辑
+      const chCfg = getChannelQuotaConfig(key);
+      if (!chCfg.models[modelName]) {
+        const nextModels = Object.assign({}, chCfg.models, {
+          [modelName]: { dailyCallLimit: 100, dailyTokenLimit: 0, resetHour: null, warnPercent: null },
+        });
+        saveChannelQuotaConfig(key, { models: nextModels });
+      }
+      state.selectPopup.expandedChannels = state.selectPopup.expandedChannels || {};
+      state.selectPopup.expandedChannels[key] = true;
+      uiCtx.renderSelectPopup();
+      if (state.modal?.type === 'apiManager') uiCtx.renderModal();
+      notify('success', `已添加模型「${modelName}」，请调整后点击保存`);
+      return true;
+    }
+    if (action === 'api-mq-save' && state.selectPopup?.type === 'apiQuotaManager') {
+      const key = actionEl.getAttribute('data-key') || '';
+      const model = actionEl.getAttribute('data-model') || '';
+      const row = actionEl.closest("[data-mq-row='1']");
+      if (!key || !model || !row) return true;
+      const calls = Number(row.querySelector("[data-mq-field='calls']")?.value) || 0;
+      const tokens = Number(row.querySelector("[data-mq-field='tokens']")?.value) || 0;
+      const rhRaw = String(row.querySelector("[data-mq-field='resetHour']")?.value ?? '').trim();
+      const wpRaw = String(row.querySelector("[data-mq-field='warnPercent']")?.value ?? '').trim();
+      saveModelQuotaConfig(key, model, {
+        dailyCallLimit: calls,
+        dailyTokenLimit: tokens,
+        resetHour: rhRaw === '' ? null : rhRaw,
+        warnPercent: wpRaw === '' ? null : wpRaw,
+      });
+      uiCtx.renderSelectPopup();
+      if (state.modal?.type === 'apiManager') uiCtx.renderModal();
+      notify('success', `已保存模型「${model}」额度设置`);
+      return true;
+    }
+    if (action === 'api-mq-del' && state.selectPopup?.type === 'apiQuotaManager') {
+      const key = actionEl.getAttribute('data-key') || '';
+      const model = actionEl.getAttribute('data-model') || '';
+      if (!key || !model) return true;
+      saveModelQuotaConfig(key, model, null);
+      uiCtx.renderSelectPopup();
+      if (state.modal?.type === 'apiManager') uiCtx.renderModal();
+      notify('info', `已移除模型「${model}」的独立额度设置`);
       return true;
     }
     if (action === 'api-rec-revert') {
@@ -1041,6 +1190,7 @@ export const apiManagerUiModule = {
           dailyCallLimit: 0,
           dailyTokenLimit: 0,
           resetHour: 0,
+          warnPercent: 0,
           fetchedModels: [],
         };
         uiCtx.renderSelectPopup();
@@ -1065,6 +1215,7 @@ export const apiManagerUiModule = {
           dailyCallLimit: qCfg.dailyCallLimit,
           dailyTokenLimit: qCfg.dailyTokenLimit,
           resetHour: qCfg.resetHour || 0,
+          warnPercent: qCfg.warnPercent || 0,
           fetchedModels: [],
         };
         uiCtx.renderSelectPopup();
@@ -1145,6 +1296,7 @@ export const apiManagerUiModule = {
             dailyCallLimit: sp.dailyCallLimit,
             dailyTokenLimit: sp.dailyTokenLimit,
             resetHour: sp.resetHour,
+            warnPercent: sp.warnPercent,
           });
           state.selectPopup = null;
           uiCtx.renderSelectPopup();

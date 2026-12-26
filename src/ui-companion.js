@@ -6,7 +6,10 @@ import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile, deleteBackendJsonFile,
 } from './store.js';
 import { CUSTOM_API_PREFIX, getCustomApiById, sendCustomApiRequest } from './api-manager.js';
-import { estimateTokens, resolveChannelInfo, getChannelQuotaWarningText, recordAiCall } from './ai-usage-store.js';
+import {
+  estimateTokens, resolveChannelInfo, getChannelQuotaWarningText,
+  recordAiCall, recordChannelUsage, getModelQuotaConfig, getChannelCycleKey,
+} from './ai-usage-store.js';
 import { extractJailbreakPrompts, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { syncNativePresetCollapse } from './native-ui.js';
 import {
@@ -260,13 +263,18 @@ export function notifyCompanionEvent(eventType, detail = {}) {
     return;
   }
   if (eventType === 'quotaWarn') {
-    const key = `${getTodayDateStr()}::${detail.channelKey || 'default'}`;
+    const mCfg = getModelQuotaConfig(detail.channelKey || '', detail.model || '');
+    const cycleKey = getChannelCycleKey(mCfg.resetHour);
+    const key = `${cycleKey}::${detail.channelKey || 'default'}::${detail.model || ''}`;
     if (remindedQuotaKeys.has(key) || isInCompanionDnd(cfg) || uiCtx.isApiMonitorBubbleOpen?.()) return;
     remindedQuotaKeys.add(key);
     lastAutoBubbleAt = Date.now();
+    const targetName = detail.model
+      ? `${detail.label || '当前渠道'} / ${detail.model}`
+      : (detail.label || '当前渠道');
     const msg = cfg.personaId === 'tsundere'
-      ? `提醒你一下！${detail.label || '这个渠道'}今日额度快见底了，别一不小心烧光啦。`
-      : `${detail.label || '当前渠道'}今日用量已达到你设的提醒上限，要不要看一眼？`;
+      ? `提醒你一下！${targetName} 今日额度达到提醒线了，别一不小心烧光啦。`
+      : (detail.warningText || `${targetName} 今日用量已达到你设的提醒阈值，要不要看一眼？`);
     showCompanionBubble(msg, 9500, false, 'local', { label: '查看额度', target: 'apiRecords' });
     return;
   }
@@ -733,7 +741,12 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
     bodyMeta: !customApi ? { source: stSrc || 'tavern' } : null,
     isMainChat: !customApi,
   });
-  const quotaWarn = getChannelQuotaWarningText(ch.channelKey, customApi ? customApi.name : ch.label);
+  let effectiveModel = overrideModel || customApi?.model || '';
+  if (!effectiveModel && !customApi) {
+    try { effectiveModel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
+  }
+  const chDisplayName = customApi ? customApi.name : ch.label;
+  const quotaWarn = getChannelQuotaWarningText(ch.channelKey, chDisplayName, effectiveModel, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   const startedAt = Date.now();
   const promptTokens = estimateTokens(`${systemPrompt}\n${(messages || []).map((m) => m.content || '').join('\n')}`);
@@ -778,8 +791,8 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
       source: 'companion',
       targetName: getCompanionConfig().nickname,
       channelKey: ch.channelKey,
-      apiName: customApi ? customApi.name : ch.label,
-      model: overrideModel || customApi?.model || '',
+      apiName: chDisplayName,
+      model: effectiveModel,
       durationMs: Date.now() - startedAt,
       status: 'ok',
       promptTokens,
@@ -790,13 +803,22 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
     return reply;
   } catch (err) {
     setCompanionMood('comfort', 4500);
-    if (!err?.isAiAborted && err?.name !== 'AbortError') {
+    if (err?.isAiAborted || err?.name === 'AbortError') {
+      recordChannelUsage({
+        channelKey: ch.channelKey,
+        label: chDisplayName,
+        model: effectiveModel,
+        originKind: 'plugin',
+        status: 'abort',
+        totalTokens: promptTokens,
+      });
+    } else {
       recordAiCall({
         source: 'companion',
         targetName: getCompanionConfig().nickname,
         channelKey: ch.channelKey,
-        apiName: customApi ? customApi.name : ch.label,
-        model: overrideModel || customApi?.model || '',
+        apiName: chDisplayName,
+        model: effectiveModel,
         durationMs: Date.now() - startedAt,
         status: 'error',
         promptTokens,
