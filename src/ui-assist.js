@@ -11,6 +11,7 @@ import {
   COMPANION_PERSONAS, getCompanionConfig, getActivePersonaPrompt, getProactiveAiTodayCount,
   initCompanion, destroyCompanion, triggerProactiveCompanionNow,
 } from './ui-companion.js';
+import { renderAssistTagRepairSectionHtml } from './ui-tag-repair.js';
 
 let compModelSaveTimer = null;
 
@@ -387,6 +388,8 @@ export const assistUiModule = {
               </div>
             </div>
           </details>
+
+          ${renderAssistTagRepairSectionHtml(m)}
 
           <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
             <div>

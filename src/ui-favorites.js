@@ -19,6 +19,7 @@ import {
   renderTagCheckboxesHtml, renderTagManagerPopupHtml,
 } from './ui-common.js';
 import { appendNoteFromExternal } from './ui-notes.js';
+import { triggerQuickTagRepairLatestAi } from './ui-tag-repair.js';
 
 const FAV_FILE_NAME = 'taverndeck_favorites.json';
 
@@ -458,11 +459,12 @@ function handleChatSelectionChange() {
         <button type='button' class='td-sel-qb-btn' data-sel-act='favFloor'>${ICONS.layers} 收藏全文</button>
         <button type='button' class='td-sel-qb-btn' data-sel-act='note'>${ICONS.note} 记笔记</button>
         <button type='button' class='td-sel-qb-btn' data-sel-act='newNote'>${ICONS.plus} 新建笔记</button>
-        <button type='button' class='td-sel-qb-close' data-sel-act='close' title='关闭'>×</button>
       </div>
       <div class='td-sel-qb-row'>
+        <button type='button' class='td-sel-qb-btn accent' data-sel-act='repairTags' title='直接对最新 AI 楼层执行标签修复'>${ICONS.sparkles} 修标签</button>
         <button type='button' class='td-sel-qb-btn' data-sel-act='jumpFloor'>${ICONS.move} 楼层跳转</button>
         <button type='button' class='td-sel-qb-btn' data-sel-act='scrollBottom'>↓ 回底</button>
+        <button type='button' class='td-sel-qb-btn td-sel-qb-close' data-sel-act='close' title='关闭'>${ICONS.close}</button>
       </div>`;
     const stopEv = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
     selQuickBarEl.addEventListener('pointerdown', stopEv);
@@ -561,6 +563,8 @@ function handleChatSelectionChange() {
             jumpToChatFloor(target, '');
           },
         });
+      } else if (act === 'repairTags') {
+        triggerQuickTagRepairLatestAi();
       } else if (act === 'scrollBottom') {
         const scrollEl = getChatScrollContainerForQuickBar();
         if (scrollEl) {

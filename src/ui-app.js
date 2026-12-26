@@ -55,6 +55,7 @@ import {
   apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing, isApiMonitorBubbleOpen,
 } from './ui-api-monitor.js';
 import { assistUiModule } from './ui-assist.js';
+import { tagRepairUiModule } from './ui-tag-repair.js';
 import {
   companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, hideCompanionBubble, triggerCompanionOrbInteraction,
 } from './ui-companion.js';
@@ -87,6 +88,7 @@ const UI_MODULES = [
   apiManagerUiModule,
   apiMonitorUiModule,
   assistUiModule,
+  tagRepairUiModule,
   companionUiModule,
   diagnosticsUiModule,
   globalSearchUiModule,
@@ -911,7 +913,7 @@ function handleRootClick(e) {
         return;
       }
       const prevType = state.previewCtx?.type;
-      if (prevType === 'mvuAiUpdate' && state.previewCtx) {
+      if ((prevType === 'mvuAiUpdate' || prevType === 'tagRepair') && state.previewCtx) {
         const ai = state.previewCtx;
         ai._cancelled = true;
         ai.loading = false;
@@ -941,6 +943,7 @@ function handleRootClick(e) {
       ((pc.type === 'pmAiEdit' || pc.type === 'wbAiEdit' || pc.type === 'regexAiEdit') && (pc.step === 'review' || (Array.isArray(pc.results) && pc.results.length > 0)))
       || (pc.type === 'personaAiEdit' && (pc.step === 'review' || !!pc.result))
       || (pc.type === 'mvuAiUpdate' && (pc.step === 'review' || !!pc.replyText))
+      || (pc.type === 'tagRepair' && pc.step === 'review')
     );
     if (hasAiReview) {
       confirmBySetting('discardDraft', {
@@ -1333,6 +1336,7 @@ const EDITOR_SAVE_SELECTOR = [
   "[data-action='mvu-save-val']",
   "[data-action='mvu-save-json']",
   "[data-action='mvu-cmd-apply']",
+  "[data-action='tr-apply']",
   "[data-action='save-merge-custom']:not([data-target-side='source'])",
   "[data-action='wbm-save-merge-custom']:not([data-target-side='source'])",
   "[data-action='merge-save-entry-edit']",

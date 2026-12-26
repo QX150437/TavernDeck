@@ -1526,3 +1526,95 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
     throw err;
   }
 }
+
+export async function runAiTagRepair({
+  originalText,
+  rules = [],
+  extraInstruction = '',
+  apiCfg,
+  generationId,
+  signal,
+}) {
+  const srcText = String(originalText || '');
+  if (!srcText.trim()) throw new Error('待修复的正文为空');
+  const ruleList = Array.isArray(rules) ? rules : [];
+  if (ruleList.length === 0) throw new Error('请至少勾选一条标签规则');
+
+  const ruleText = ruleList.map((r, idx) => {
+    const head = `[${idx + 1}] (${r.sourceLabel || r.source || '规则'}) ${r.name || '未命名'}`;
+    if (r.source === 'presetRegex' || r.source === 'charRegex') {
+      const parts = [];
+      if (r.findRegex) parts.push(`查找正则: ${r.findRegex}`);
+      if (r.replaceString) parts.push(`替换参考: ${r.replaceString}`);
+      return `${head}\n${parts.join('\n') || '（空）'}`;
+    }
+    return `${head}\n${r.content || '（空）'}`;
+  }).join('\n\n');
+
+  const systemPrompt = [
+    '你是一个精准的 SillyTavern (酒馆) AI 回复标签修复助手。',
+    '你的唯一任务是：对照用户提供的「标签规则（正则与预设条目）」，补全或修正【待修复 AI 回复原文】中缺失、未闭合、拼写错误或格式不规范的结构标签（如思维链、正文、状态栏等 XML/自定义标签）。',
+    '必须严格遵守以下铁律：',
+    '1. 绝对不要改动、重写、润色、扩写、删减、翻译或重排任何原文正文内容与标点符号！仅允许插入、补全或修正标签本身。',
+    '2. 若原文中的标签已经完整规范且无需修复，请原样输出原文。',
+    '3. 直接输出修复后的完整回复文本，不要添加任何解释、前缀、后缀或多余的 Markdown 代码块包裹。',
+  ].join('\n');
+
+  const blocks = [
+    `【标签规则参考】\n${ruleText}`,
+  ];
+  if (String(extraInstruction || '').trim()) {
+    blocks.push(`【补充修复要求】\n${String(extraInstruction).trim()}`);
+  }
+  blocks.push(`【待修复 AI 回复原文】\n${srcText}`);
+  const userPrompt = blocks.join('\n\n');
+
+  const apiMeta = resolveApiMetaForLog(apiCfg);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName);
+  if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
+  recordOpStep('发送 AI 正文标签修复请求', `规则 ${ruleList.length} 条`);
+  const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
+  const startedAt = Date.now();
+  const promptTokens = estimateTokens(`${systemPrompt}\n${userPrompt}`);
+  let replyText = '';
+  try {
+    replyText = await runConfiguredAiRequest({
+      jbPrompts,
+      systemPrompt,
+      userPrompt,
+      apiCfg,
+      generationId,
+      signal,
+    });
+  } catch (err) {
+    if (!err?.isAiAborted && err?.name !== 'AbortError') {
+      recordAiCall({
+        source: 'tagRepair', targetName: '最新 AI 楼层', channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
+        durationMs: Date.now() - startedAt, status: 'error', promptTokens,
+        errorText: err?.message || String(err), rawReply: err?.rawReply || '',
+      });
+    }
+    throw err;
+  }
+
+  let repairedText = String(replyText || '');
+  // 若原文没有外层代码围栏但模型误包了一层，自动剥离
+  const srcTrim = srcText.trim();
+  if (!srcTrim.startsWith('```')) {
+    const fenced = repairedText.trim().match(/^```(?:[a-zA-Z0-9_-]*)\n([\s\S]*?)\n```$/);
+    if (fenced) repairedText = fenced[1];
+  }
+  if (!repairedText.trim()) {
+    const err = new Error('AI 返回的修复结果为空');
+    err.rawReply = replyText;
+    throw err;
+  }
+
+  recordAiCall({
+    source: 'tagRepair', targetName: '最新 AI 楼层', channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
+    durationMs: Date.now() - startedAt, status: 'ok',
+    promptTokens, completionTokens: estimateTokens(replyText),
+    resultCount: 1, rawReply: replyText,
+  });
+  return { rawReply: replyText, repairedText };
+}
