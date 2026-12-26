@@ -424,26 +424,7 @@ export const assistUiModule = {
     }
     if (action === 'assist-toggle-sec' && state.modal?.type === 'assistCenter') {
       const sec = actionEl.getAttribute('data-sec');
-      const detailsEl = actionEl.closest('details');
-      if (sec) {
-        if (detailsEl) {
-          e.preventDefault();
-          const nextOpen = !detailsEl.open;
-          detailsEl.open = nextOpen;
-          state.modal[sec] = nextOpen;
-          const bodyEl = modalLayerEl?.querySelector('.td-modal-body');
-          if (bodyEl) {
-            bodyEl.style.overflowY = 'hidden';
-            void bodyEl.offsetHeight;
-            bodyEl.style.overflowY = '';
-            const maxScroll = Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight);
-            if (bodyEl.scrollTop > maxScroll) bodyEl.scrollTop = maxScroll;
-          }
-          requestAnimationFrame(() => uiCtx.syncOverlayBounds());
-        } else {
-          state.modal[sec] = !state.modal[sec];
-        }
-      }
+      if (sec) state.modal[sec] = !state.modal[sec];
       return true;
     }
     if (action === 'assist-comp-toggle') {
