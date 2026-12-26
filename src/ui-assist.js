@@ -6,9 +6,10 @@ import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
 import {
   ICONS, TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS, uiCtx,
 } from './ui-common.js';
+import { CUSTOM_API_PREFIX, getCustomApiList } from './api-manager.js';
 import {
-  COMPANION_PERSONAS, getCompanionConfig, getActivePersonaPrompt, initCompanion, destroyCompanion,
-  triggerProactiveCompanionNow,
+  COMPANION_PERSONAS, getCompanionConfig, getActivePersonaPrompt, getProactiveAiTodayCount,
+  initCompanion, destroyCompanion, triggerProactiveCompanionNow,
 } from './ui-companion.js';
 
 function getBrowserFullscreenEl() {
@@ -177,6 +178,38 @@ export const assistUiModule = {
                   <button type='button' class='td-pv-seg-btn ${comp.proactiveLevel === 'soft' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='soft'>轻柔</button>
                   <button type='button' class='td-pv-seg-btn ${(comp.proactiveLevel || 'normal') === 'normal' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='normal'>适中</button>
                   <button type='button' class='td-pv-seg-btn ${comp.proactiveLevel === 'lively' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='lively'>活跃</button>
+                </div>
+                <div class='td-setting-row' style='padding:6px 8px;'>
+                  <div>
+                    <div class='td-setting-title' style='font-size:12px;'>允许主动搭话调用 AI（双闸门）</div>
+                    <div class='td-setting-desc'>默认关闭仅走本地台词；今日主动 AI：${getProactiveAiTodayCount()}${comp.proactiveAiDailyLimit > 0 ? ` / ${comp.proactiveAiDailyLimit}` : ''} 次</div>
+                  </div>
+                  <button type='button' class='td-switch sm ${comp.proactiveAllowAi ? 'on' : ''}' data-action='assist-comp-flag' data-key='proactiveAllowAi'></button>
+                </div>
+                ${comp.proactiveAllowAi ? `
+                  <div class='td-size-inputs'>
+                    <div class='td-size-input-col'>
+                      <span class='td-label' style='font-size:11px;'>每日主动 AI 上限 (0不限)</span>
+                      <input class='td-input' id='td-assist-comp-proactive-limit' type='number' min='0' max='50' value='${comp.proactiveAiDailyLimit}' style='height:32px;font-size:12.5px;' />
+                    </div>
+                    <button type='button' class='td-btn sm primary' data-action='assist-comp-save' style='height:32px;align-self:flex-end;'>保存</button>
+                  </div>` : ''}
+              </div>
+              <div class='td-form-grid'>
+                <div class='td-field'>
+                  <label class='td-label'>独立轻量 API（可选）</label>
+                  <select class='td-select' id='td-assist-comp-api-target' style='height:34px;font-size:12.5px;'>
+                    <option value='' ${!comp.apiTarget ? 'selected' : ''}>跟随 AI 编辑配置</option>
+                    <option value='host' ${comp.apiTarget === 'host' ? 'selected' : ''}>跟随酒馆当前连接</option>
+                    ${getCustomApiList().map((api) => {
+                      const val = `${CUSTOM_API_PREFIX}${api.id}`;
+                      return `<option value='${escapeHtml(val)}' ${comp.apiTarget === val ? 'selected' : ''}>${escapeHtml(api.name)}</option>`;
+                    }).join('')}
+                  </select>
+                </div>
+                <div class='td-field'>
+                  <label class='td-label'>轻量模型覆写（可选）</label>
+                  <input class='td-input' id='td-assist-comp-model' type='text' placeholder='留空使用默认模型' value='${escapeHtml(comp.model || '')}' style='height:34px;font-size:12.5px;' />
                 </div>
               </div>
               <div class='td-setting-row'>
@@ -410,7 +443,7 @@ export const assistUiModule = {
     }
     if (action === 'assist-comp-flag') {
       const key = actionEl.getAttribute('data-key');
-      if (key === 'greetOnOpen' || key === 'careLongPlay' || key === 'proactive' || key === 'dndEnabled') {
+      if (key === 'greetOnOpen' || key === 'careLongPlay' || key === 'proactive' || key === 'dndEnabled' || key === 'proactiveAllowAi') {
         const cfg = getCompanionConfig();
         const nextVal = !cfg[key];
         state.store.settings.companionConfig = Object.assign({}, cfg, { [key]: nextVal });
@@ -419,7 +452,11 @@ export const assistUiModule = {
         if (key === 'proactive') {
           const box = modalLayerEl?.querySelector("[data-role='assist-comp-proactive-box']");
           if (box) box.style.display = nextVal ? 'flex' : 'none';
-          notify('info', nextVal ? '已开启自然主动搭话（主动消息会同步写入聊天记录）' : '已关闭主动搭话');
+          notify('info', nextVal ? '已开启自然主动搭话' : '已关闭主动搭话');
+        }
+        if (key === 'proactiveAllowAi') {
+          uiCtx.renderModal();
+          notify('info', nextVal ? '已允许主动搭话调用 AI（受每日上限保护）' : '已切换为主动搭话仅走本地台词');
         }
         if (key === 'dndEnabled') {
           const box = modalLayerEl?.querySelector("[data-role='assist-comp-dnd-box']");
@@ -470,6 +507,10 @@ export const assistUiModule = {
       const personaId = modalLayerEl?.querySelector('#td-assist-comp-persona')?.value || cfg.personaId;
       const promptEl = modalLayerEl?.querySelector('#td-assist-comp-persona-prompt');
       const promptVal = promptEl ? promptEl.value.trim() : '';
+      const apiTarget = modalLayerEl?.querySelector('#td-assist-comp-api-target')?.value ?? cfg.apiTarget;
+      const model = (modalLayerEl?.querySelector('#td-assist-comp-model')?.value ?? cfg.model).trim();
+      const limitEl = modalLayerEl?.querySelector('#td-assist-comp-proactive-limit');
+      const proactiveAiDailyLimit = limitEl ? Math.max(0, Math.min(50, Math.floor(Number(limitEl.value) || 0))) : cfg.proactiveAiDailyLimit;
       let customPersona = cfg.customPersona;
       const personaOverrides = Object.assign({}, cfg.personaOverrides || {});
       if (personaId === 'custom') {
@@ -479,7 +520,10 @@ export const assistUiModule = {
         if (!promptVal || promptVal === defPrompt) delete personaOverrides[personaId];
         else personaOverrides[personaId] = promptVal;
       }
-      state.store.settings.companionConfig = Object.assign({}, cfg, { nickname: nick, personaId, customPersona, personaOverrides });
+      state.store.settings.companionConfig = Object.assign({}, cfg, {
+        nickname: nick, personaId, customPersona, personaOverrides,
+        apiTarget, model, proactiveAiDailyLimit,
+      });
       saveStore(state.store);
       uiCtx.renderModal();
       notify('success', `已保存「${nick}」的陪伴设定`);

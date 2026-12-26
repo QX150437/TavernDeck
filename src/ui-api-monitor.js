@@ -269,6 +269,7 @@ export function hideOrbBubble() {
     bubbleEl.innerHTML = '';
   }
   syncOrbStatusRing();
+  try { notifyCompanionEvent('apiAlertClosed'); } catch (e) {}
   scheduleOrbIdle();
 }
 
@@ -366,6 +367,8 @@ function renderOrbBubble() {
 function showOrbBubble(payload, autoHideMs = 0) {
   if (!isMonitorEnabled() && !payload?.forceShow) return;
   clearBubbleAutoHide();
+  uiCtx.hideCompanionBubble?.();
+  try { notifyCompanionEvent('apiAlertShown', { level: payload.level || 'info' }); } catch (e) {}
   currentBubble = {
     reqId: payload.reqId || '',
     level: payload.level || 'info',
@@ -908,6 +911,11 @@ export function onApiMonitorGenEnded() {
     }
   });
   syncOrbStatusRing();
+  try {
+    const st = getST();
+    const chatLen = Array.isArray(st?.chat) ? st.chat.length : 0;
+    if (chatLen >= 40) notifyCompanionEvent('chatFloorCheck', { floorCount: chatLen });
+  } catch (e) {}
 }
 
 export function triggerTestApiBubble(kind = 'error') {
@@ -959,7 +967,10 @@ export function initApiMonitor() {
     const chInfo = resolveChannelInfo({ url: rawUrl, bodyMeta, isMainChat: meta.isMainChat });
     if (!isPluginManaged) {
       const qWarn = getChannelQuotaWarningText(chInfo.channelKey, chInfo.label);
-      if (qWarn) notify('warning', qWarn);
+      if (qWarn) {
+        notify('warning', qWarn);
+        try { notifyCompanionEvent('quotaWarn', { channelKey: chInfo.channelKey, label: chInfo.label, warningText: qWarn }); } catch (e) {}
+      }
     }
 
     const rec = {

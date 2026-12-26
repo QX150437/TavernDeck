@@ -56,7 +56,7 @@ import {
 } from './ui-api-monitor.js';
 import { assistUiModule } from './ui-assist.js';
 import {
-  companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, triggerCompanionOrbInteraction,
+  companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, hideCompanionBubble, triggerCompanionOrbInteraction,
 } from './ui-companion.js';
 import { diagnosticsUiModule } from './ui-diagnostics.js';
 import { globalSearchUiModule } from './ui-global-search.js';
@@ -244,20 +244,14 @@ export function renderOrb() {
   const orbImg = state.store.settings.orbImage;
   const orbFit = state.store.settings.orbImageFit === 'contain' ? 'contain' : 'cover';
   const shapeId = state.store.settings.orbShape || 'circle';
-  const builtinShape = ORB_SHAPE_OPTIONS.find((x) => x.id === shapeId);
-  const customShape = !builtinShape
-    ? (Array.isArray(state.store.settings.customOrbShapes) ? state.store.settings.customOrbShapes.find((x) => x && x.id === shapeId) : null)
-    : null;
-  const shapeSvg = !orbImg ? (builtinShape?.svg || customShape?.svg || '') : '';
+  const validShape = ORB_SHAPE_OPTIONS.some((x) => x.id === shapeId) ? shapeId : 'circle';
 
-  orbEl.classList.toggle('is-shaped', !!shapeSvg);
-  if (orbImg) {
-    orbEl.innerHTML = `<img class='td-orb-img ${orbFit === 'contain' ? 'fit-contain' : 'fit-cover'}' src='${escapeHtml(orbImg)}' alt='orb' />`;
-  } else if (shapeSvg) {
-    orbEl.innerHTML = shapeSvg;
-  } else {
-    orbEl.innerHTML = ICONS.deck;
-  }
+  orbEl.classList.remove('is-shaped');
+  orbEl.setAttribute('data-orb-shape', validShape);
+  const innerHtml = orbImg
+    ? `<img class='td-orb-img ${orbFit === 'contain' ? 'fit-contain' : 'fit-cover'}' src='${escapeHtml(orbImg)}' alt='orb' />`
+    : ICONS.deck;
+  orbEl.innerHTML = `<div class='td-orb-core'>${innerHtml}</div>`;
   repositionUI();
   scheduleOrbIdle();
 }
@@ -1567,6 +1561,7 @@ export function mountUI() {
     positionLitePanel,
     positionOrbBubble,
     positionCompanionBubble,
+    hideCompanionBubble,
     isApiMonitorBubbleOpen,
     triggerCompanionOrbInteraction,
     triggerTestApiBubble,
