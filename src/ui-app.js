@@ -913,7 +913,7 @@ function handleRootClick(e) {
         return;
       }
       const prevType = state.previewCtx?.type;
-      if ((prevType === 'mvuAiUpdate' || prevType === 'tagRepair') && state.previewCtx) {
+      if (prevType === 'mvuAiUpdate' && state.previewCtx) {
         const ai = state.previewCtx;
         ai._cancelled = true;
         ai.loading = false;
@@ -923,6 +923,11 @@ function handleRootClick(e) {
         if (ai._generationId) stopAiGenerationRequest(ai._generationId);
         ai._abortController = null;
         ai._generationId = '';
+      }
+      if (prevType === 'tagRepair' && state.previewCtx && !state.previewCtx.loading && state.tagRepairJob?.ctx === state.previewCtx) {
+        if (state.previewCtx.step === 'review' || !!state.previewCtx.repairedText) {
+          state.tagRepairJob = null;
+        }
       }
       discardPendingCustomMergeDraft();
       clearActiveEditDraftOnCancel(previewLayerEl, selectLayerEl);
@@ -1640,6 +1645,21 @@ export function cleanupDOM() {
     try { job.abortController?.abort(); } catch (e) {}
     if (job.generationId) stopAiGenerationRequest(job.generationId);
     state.aliasAiJob = null;
+  }
+  if (state.tagRepairJob) {
+    const job = state.tagRepairJob;
+    job.cancelled = true;
+    if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
+    if (job.ctx) {
+      job.ctx.loading = false;
+      job.ctx._cancelled = true;
+      if (job.ctx._timerId) { clearInterval(job.ctx._timerId); job.ctx._timerId = null; }
+      try { job.ctx._abortController?.abort(); } catch (e) {}
+      if (job.ctx._generationId) stopAiGenerationRequest(job.ctx._generationId);
+      job.ctx._abortController = null;
+      job.ctx._generationId = '';
+    }
+    state.tagRepairJob = null;
   }
   [state.aiEditJobs, state.personaAiJobs, state.regexAiJobs].forEach((jobsMap) => {
     if (!(jobsMap instanceof Map)) return;

@@ -10,7 +10,7 @@ import {
   syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
 import {
-  ICONS, uiCtx, withBtnLoading, confirmBySetting,
+  ICONS, uiCtx, withBtnLoading, openConfirm, confirmBySetting,
 } from './ui-common.js';
 
 let trSearchTimer = null;
@@ -218,8 +218,21 @@ function getTrRunLabel(ctx) {
   return `停止修复 (${sec}s)`;
 }
 
+function stopTagRepairJobTimer(job) {
+  if (job?.timerId) {
+    clearInterval(job.timerId);
+    job.timerId = null;
+  }
+}
+
 function stopTagRepairJob(ctx) {
   if (!ctx || !ctx.loading) return;
+  const job = state.tagRepairJob?.ctx === ctx ? state.tagRepairJob : null;
+  if (job) {
+    job.cancelled = true;
+    stopTagRepairJobTimer(job);
+    state.tagRepairJob = null;
+  }
   ctx._cancelled = true;
   ctx.loading = false;
   if (ctx._timerId) { clearInterval(ctx._timerId); ctx._timerId = null; }
@@ -237,6 +250,42 @@ function syncTrRunButtonDom(ctx) {
   const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='tr-run']");
   if (!btn || !ctx) return;
   btn.textContent = getTrRunLabel(ctx);
+}
+
+function isOtherModalDirtyForTagRepair() {
+  const m = state.modal;
+  if (!m) return false;
+  if (m.type === 'presetDetail' || m.type === 'worldbookDetail') return !!m.dirty;
+  if ((m.type === 'presetMerge' || m.type === 'wbMerge') && m.session?.dirty) return true;
+  return false;
+}
+
+function presentCompletedTagRepairJob(job) {
+  const ctx = job.ctx;
+  const openReviewNow = () => {
+    state.previewKey = null;
+    state.snapshotDetailId = null;
+    state.selectPopup = null;
+    state.previewCtx = ctx;
+    if (!state.panelOpen) {
+      uiCtx.setPanelOpen(true);
+    } else {
+      uiCtx.renderPreviewModal();
+    }
+  };
+
+  if (!state.panelOpen || state.previewCtx === ctx || !isOtherModalDirtyForTagRepair()) {
+    openReviewNow();
+    return;
+  }
+
+  openConfirm({
+    title: '标签修复结果已返回',
+    message: `楼层 #${ctx.floorId ?? '-'} 的标签修复已完成，当前正在编辑其他未保存内容，是否立即打开检视界面？`,
+    confirmText: '打开检视',
+    confirmClass: 'primary',
+    onConfirm: openReviewNow,
+  });
 }
 
 function startTagRepairExecution(ctx) {
@@ -269,9 +318,15 @@ function startTagRepairExecution(ctx) {
   ctx.startedAt = Date.now();
   ctx._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   ctx._generationId = `td_tagfix_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  if (ctx._timerId) clearInterval(ctx._timerId);
-  ctx._timerId = setInterval(() => {
-    if (!ctx.loading) { clearInterval(ctx._timerId); ctx._timerId = null; return; }
+
+  const job = {
+    ctx,
+    cancelled: false,
+    timerId: null,
+  };
+  state.tagRepairJob = job;
+  job.timerId = setInterval(() => {
+    if (!ctx.loading) { stopTagRepairJobTimer(job); return; }
     if (state.panelOpen && state.previewCtx === ctx) syncTrRunButtonDom(ctx);
   }, 1000);
   uiCtx.renderPreviewModal();
@@ -285,8 +340,8 @@ function startTagRepairExecution(ctx) {
     generationId: ctx._generationId,
     signal: ctx._abortController?.signal,
   }).then(({ repairedText }) => {
-    if (ctx._timerId) { clearInterval(ctx._timerId); ctx._timerId = null; }
-    if (ctx._cancelled) return;
+    stopTagRepairJobTimer(job);
+    if (job.cancelled || ctx._cancelled) return;
     ctx.loading = false;
     ctx._abortController = null;
     ctx._generationId = '';
@@ -295,18 +350,14 @@ function startTagRepairExecution(ctx) {
     ctx.replyHistory = [repairedText];
     ctx.replyHistoryIdx = 0;
     ctx.step = 'review';
-    if (!state.panelOpen) {
-      uiCtx.setPanelOpen(true);
-    } else if (state.previewCtx === ctx) {
-      uiCtx.renderPreviewModal();
-    }
+    presentCompletedTagRepairJob(job);
     notify('success', `楼层 #${ctx.floorId} 标签修复完成，请检视后写回`);
   }).catch((err) => {
-    if (ctx._timerId) { clearInterval(ctx._timerId); ctx._timerId = null; }
+    stopTagRepairJobTimer(job);
     ctx.loading = false;
     ctx._abortController = null;
     ctx._generationId = '';
-    if (ctx._cancelled || err?.isAiAborted) {
+    if (job.cancelled || ctx._cancelled || err?.isAiAborted) {
       if (state.panelOpen && state.previewCtx === ctx) uiCtx.renderPreviewModal();
       return;
     }
@@ -351,13 +402,26 @@ function createTagRepairCtx() {
 export function openTagRepairSetup() {
   state.previewKey = null;
   state.snapshotDetailId = null;
-  const ctx = createTagRepairCtx();
+  const existingCtx = state.tagRepairJob?.ctx;
+  const ctx = (existingCtx && (existingCtx.loading || existingCtx.lastError || existingCtx.repairedText))
+    ? existingCtx
+    : createTagRepairCtx();
   state.previewCtx = ctx;
   if (!state.panelOpen) uiCtx.setPanelOpen(true);
   else uiCtx.renderPreviewModal();
 }
 
 export function triggerQuickTagRepairLatestAi() {
+  const existingCtx = state.tagRepairJob?.ctx;
+  if (existingCtx?.loading) {
+    state.previewKey = null;
+    state.snapshotDetailId = null;
+    state.previewCtx = existingCtx;
+    if (!state.panelOpen) uiCtx.setPanelOpen(true);
+    else uiCtx.renderPreviewModal();
+    notify('info', '已有标签修复任务正在后台运行，如需取消请点击「停止修复」');
+    return;
+  }
   const { latest: latestMsg } = getRecentAiMessagesSafe();
   if (!latestMsg || !String(latestMsg.message || '').trim()) {
     notify('warning', '当前聊天中未找到可修复的 AI 回复楼层');
@@ -755,6 +819,7 @@ export const tagRepairUiModule = {
         return true;
       }
       withBtnLoading(actionEl, () => applyRepairedMessageToFloor(ctx.floorId, finalText).then(() => {
+        if (state.tagRepairJob?.ctx === ctx) state.tagRepairJob = null;
         state.previewCtx = null;
         uiCtx.renderPreviewModal();
         notify('success', `已写回并刷新楼层 #${ctx.floorId}`);
