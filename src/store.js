@@ -248,7 +248,7 @@ export function clearMergeDraft(kind) {
 }
 
 export const DEFAULT_TOOLS_LAYOUT = {
-  common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes', 'assistCenter'],
+  common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes', 'companion', 'assistCenter'],
   tools: ['snapshots', 'globalSearch', 'presetMerge', 'wbMerge', 'regexManager', 'apiManager'],
   system: ['storageManager', 'logs'],
 };
@@ -314,6 +314,12 @@ export function createDefaultStore() {
       autoScrollToBottomOnChatOpen: false,
       autoScrollToNewMessageTop: false,
       enableSelectionQuickBar: true,
+      browserFullscreenLockPortrait: true,
+      browserFullscreenExitOnHide: true,
+      browserFullscreenNotchSafe: false,
+      browserFullscreenNotchTop: 28,
+      browserFullscreenNotchBottom: 12,
+      browserFullscreenNotchSide: 0,
       previewFontSize: 13,
       takeoverNativeToast: false,
       nativeToastTheme: 'glass',
@@ -478,6 +484,15 @@ export function loadStore() {
     settings.autoScrollToBottomOnChatOpen = !!settings.autoScrollToBottomOnChatOpen;
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;
     settings.enableSelectionQuickBar = settings.enableSelectionQuickBar !== false;
+    settings.browserFullscreenLockPortrait = raw.settings?.browserFullscreenLockPortrait !== false;
+    settings.browserFullscreenExitOnHide = raw.settings?.browserFullscreenExitOnHide !== false;
+    settings.browserFullscreenNotchSafe = !!raw.settings?.browserFullscreenNotchSafe;
+    const rawNt = Number(raw.settings?.browserFullscreenNotchTop);
+    settings.browserFullscreenNotchTop = (!Number.isNaN(rawNt) && rawNt >= 0 && rawNt <= 80) ? Math.round(rawNt) : 28;
+    const rawNb = Number(raw.settings?.browserFullscreenNotchBottom);
+    settings.browserFullscreenNotchBottom = (!Number.isNaN(rawNb) && rawNb >= 0 && rawNb <= 60) ? Math.round(rawNb) : 12;
+    const rawNs = Number(raw.settings?.browserFullscreenNotchSide);
+    settings.browserFullscreenNotchSide = (!Number.isNaN(rawNs) && rawNs >= 0 && rawNs <= 60) ? Math.round(rawNs) : 0;
     const rawFs = Number(settings.previewFontSize);
     settings.previewFontSize = (!Number.isNaN(rawFs) && rawFs >= 11 && rawFs <= 24) ? Math.round(rawFs) : 13;
     settings.takeoverNativeToast = !!settings.takeoverNativeToast;
@@ -544,7 +559,13 @@ export function loadStore() {
       if (!ck || !q || typeof q !== 'object') return;
       const cLim = Math.max(0, Math.round(Number(q.dailyCallLimit) || 0));
       const tLim = Math.max(0, Math.round(Number(q.dailyTokenLimit) || 0));
-      if (cLim > 0 || tLim > 0) nextQuotas[ck] = { dailyCallLimit: cLim, dailyTokenLimit: tLim };
+      const rHourRaw = Number(q.resetHour);
+      const resetHour = (!Number.isNaN(rHourRaw) && rHourRaw >= 0 && rHourRaw <= 23) ? Math.floor(rHourRaw) : 0;
+      const wpRaw = Number(q.warnPercent);
+      const warnPercent = (!Number.isNaN(wpRaw) && wpRaw > 0) ? Math.max(1, Math.min(99, Math.round(wpRaw))) : 0;
+      if (cLim > 0 || tLim > 0 || resetHour > 0 || warnPercent > 0) {
+        nextQuotas[ck] = { dailyCallLimit: cLim, dailyTokenLimit: tLim, resetHour, warnPercent };
+      }
     });
     settings.apiChannelQuotas = nextQuotas;
     settings.captureHostLogs = raw.settings?.captureHostLogs !== false;

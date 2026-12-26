@@ -54,7 +54,8 @@ import { apiManagerUiModule } from './ui-api-manager.js';
 import {
   apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing, isApiMonitorBubbleOpen,
 } from './ui-api-monitor.js';
-import { assistUiModule } from './ui-assist.js';
+import { assistUiModule, initBrowserFullscreenGuard, destroyBrowserFullscreenGuard } from './ui-assist.js';
+import { tagRepairUiModule } from './ui-tag-repair.js';
 import {
   companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, hideCompanionBubble, triggerCompanionOrbInteraction,
 } from './ui-companion.js';
@@ -87,6 +88,7 @@ const UI_MODULES = [
   apiManagerUiModule,
   apiMonitorUiModule,
   assistUiModule,
+  tagRepairUiModule,
   companionUiModule,
   diagnosticsUiModule,
   globalSearchUiModule,
@@ -491,6 +493,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     mvuViewer: { action: 'open-mvu-viewer', icon: ICONS.eye, label: 'MVU 变量查看', visible: inCharChat },
     favorites: { action: 'open-favorites', icon: ICONS.bookmark, label: '收藏夹' },
     notes: { action: 'open-notes', icon: ICONS.note, label: '聊天笔记' },
+    companion: { action: 'open-companion-center', icon: ICONS.messageSquare, label: '陪伴助手' },
     assistCenter: { action: 'open-assist-center', icon: ICONS.sparkles, label: '辅助中心' },
     snapshots: { action: 'open-snapshots', icon: ICONS.camera, label: '快照中心', badge: snapCount > 0 ? ` (${snapCount})` : '' },
     globalSearch: { action: 'open-global-search', icon: ICONS.code, label: '全局搜索' },
@@ -743,6 +746,7 @@ function describeCurrentUiLocation() {
       regexManager: '正则管理',
       globalSearch: '全局搜索',
       apiManager: 'API 管理',
+      companionCenter: '陪伴助手',
       assistCenter: '辅助中心',
       settings: '设置',
       storageManager: '存储空间',
@@ -797,16 +801,6 @@ export function setPanelOpen(open, force = false) {
     if (state.previewCtx?.type === 'charDetail' && state.previewCtx.pendingAvatarUrl) {
       try { URL.revokeObjectURL(state.previewCtx.pendingAvatarUrl); } catch (err) {}
       state.previewCtx.pendingAvatarUrl = '';
-    }
-    if (state.previewCtx?.type === 'mvuAiUpdate') {
-      const ai = state.previewCtx;
-      ai._cancelled = true;
-      ai.loading = false;
-      if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
-      try { ai._abortController?.abort(); } catch (err) {}
-      if (ai._generationId) stopAiGenerationRequest(ai._generationId);
-      ai._abortController = null;
-      ai._generationId = '';
     }
     state.modal = null;
     state.previewKey = null;
@@ -911,16 +905,15 @@ function handleRootClick(e) {
         return;
       }
       const prevType = state.previewCtx?.type;
-      if (prevType === 'mvuAiUpdate' && state.previewCtx) {
-        const ai = state.previewCtx;
-        ai._cancelled = true;
-        ai.loading = false;
-        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
-        if (ai.replyTimer) { clearTimeout(ai.replyTimer); ai.replyTimer = null; }
-        try { ai._abortController?.abort(); } catch (err) {}
-        if (ai._generationId) stopAiGenerationRequest(ai._generationId);
-        ai._abortController = null;
-        ai._generationId = '';
+      if (prevType === 'mvuAiUpdate' && state.previewCtx && !state.previewCtx.loading && state.mvuAiJob?.aiCtx === state.previewCtx) {
+        if (state.previewCtx.step === 'review' || !!state.previewCtx.replyText) {
+          state.mvuAiJob = null;
+        }
+      }
+      if (prevType === 'tagRepair' && state.previewCtx && !state.previewCtx.loading && state.tagRepairJob?.ctx === state.previewCtx) {
+        if (state.previewCtx.step === 'review' || !!state.previewCtx.repairedText) {
+          state.tagRepairJob = null;
+        }
       }
       discardPendingCustomMergeDraft();
       clearActiveEditDraftOnCancel(previewLayerEl, selectLayerEl);
@@ -941,6 +934,7 @@ function handleRootClick(e) {
       ((pc.type === 'pmAiEdit' || pc.type === 'wbAiEdit' || pc.type === 'regexAiEdit') && (pc.step === 'review' || (Array.isArray(pc.results) && pc.results.length > 0)))
       || (pc.type === 'personaAiEdit' && (pc.step === 'review' || !!pc.result))
       || (pc.type === 'mvuAiUpdate' && (pc.step === 'review' || !!pc.replyText))
+      || (pc.type === 'tagRepair' && pc.step === 'review')
     );
     if (hasAiReview) {
       confirmBySetting('discardDraft', {
@@ -1333,6 +1327,7 @@ const EDITOR_SAVE_SELECTOR = [
   "[data-action='mvu-save-val']",
   "[data-action='mvu-save-json']",
   "[data-action='mvu-cmd-apply']",
+  "[data-action='tr-apply']",
   "[data-action='save-merge-custom']:not([data-target-side='source'])",
   "[data-action='wbm-save-merge-custom']:not([data-target-side='source'])",
   "[data-action='merge-save-entry-edit']",
@@ -1593,6 +1588,7 @@ export function mountUI() {
   });
 
   bindDragListeners();
+  initBrowserFullscreenGuard();
   initSelectionQuickBar();
   initApiMonitor();
   initCompanion();
@@ -1609,6 +1605,7 @@ export function mountUI() {
 
 export function cleanupDOM() {
   unbindDragListeners();
+  destroyBrowserFullscreenGuard();
   destroySelectionQuickBar();
   destroyApiMonitor();
   destroyCompanion();
@@ -1636,6 +1633,35 @@ export function cleanupDOM() {
     try { job.abortController?.abort(); } catch (e) {}
     if (job.generationId) stopAiGenerationRequest(job.generationId);
     state.aliasAiJob = null;
+  }
+  if (state.tagRepairJob) {
+    const job = state.tagRepairJob;
+    job.cancelled = true;
+    if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
+    if (job.ctx) {
+      job.ctx.loading = false;
+      job.ctx._cancelled = true;
+      if (job.ctx._timerId) { clearInterval(job.ctx._timerId); job.ctx._timerId = null; }
+      try { job.ctx._abortController?.abort(); } catch (e) {}
+      if (job.ctx._generationId) stopAiGenerationRequest(job.ctx._generationId);
+      job.ctx._abortController = null;
+      job.ctx._generationId = '';
+    }
+    state.tagRepairJob = null;
+  }
+  if (state.mvuAiJob) {
+    const job = state.mvuAiJob;
+    job.cancelled = true;
+    if (job.aiCtx) {
+      job.aiCtx.loading = false;
+      job.aiCtx._cancelled = true;
+      if (job.aiCtx._timerId) { clearInterval(job.aiCtx._timerId); job.aiCtx._timerId = null; }
+      try { job.aiCtx._abortController?.abort(); } catch (e) {}
+      if (job.aiCtx._generationId) stopAiGenerationRequest(job.aiCtx._generationId);
+      job.aiCtx._abortController = null;
+      job.aiCtx._generationId = '';
+    }
+    state.mvuAiJob = null;
   }
   [state.aiEditJobs, state.personaAiJobs, state.regexAiJobs].forEach((jobsMap) => {
     if (!(jobsMap instanceof Map)) return;

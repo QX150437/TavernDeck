@@ -966,7 +966,7 @@ export function initApiMonitor() {
     const bodyMeta = extractBodyMetaLite(init);
     const chInfo = resolveChannelInfo({ url: rawUrl, bodyMeta, isMainChat: meta.isMainChat });
     if (!isPluginManaged) {
-      const qWarn = getChannelQuotaWarningText(chInfo.channelKey, chInfo.label);
+      const qWarn = getChannelQuotaWarningText(chInfo.channelKey, chInfo.label, { consume: true });
       if (qWarn) {
         notify('warning', qWarn);
         try { notifyCompanionEvent('quotaWarn', { channelKey: chInfo.channelKey, label: chInfo.label, warningText: qWarn }); } catch (e) {}
