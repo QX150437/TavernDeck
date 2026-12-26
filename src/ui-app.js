@@ -780,13 +780,13 @@ export function setPanelOpen(open, force = false) {
       state.liteOpen = false;
       renderLitePanel();
     }
-    wakeOrb();
     panelEl.classList.add('is-open');
+    applyThemeAttributes();
     renderMain();
     renderModal();
     renderPreviewModal();
     renderSelectPopup();
-    renderOrb();
+    repositionUI({ skipOrb: true });
     syncTopBarUI();
     refreshAllCatalogs()
       .then(() => {
@@ -818,7 +818,6 @@ export function setPanelOpen(open, force = false) {
     renderSelectPopup();
     renderConfirmModal();
     renderHelpModal();
-    renderOrb();
     syncTopBarUI();
   }
 }

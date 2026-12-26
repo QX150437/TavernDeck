@@ -89,9 +89,9 @@ export function wakeOrb() {
 
 export function scheduleOrbIdle() {
   clearOrbIdleTimer();
-  if (state.panelOpen || state.liteOpen || orbDragging || !state.store.settings.showOrb) return;
+  if (state.liteOpen || orbDragging || !state.store.settings.showOrb) return;
   orbIdleTimer = setTimeout(() => {
-    if (!state.panelOpen && !state.liteOpen && !orbDragging && state.store.settings.showOrb) {
+    if (!state.liteOpen && !orbDragging && state.store.settings.showOrb) {
       state.orbIdle = true;
       applyOrbVisualState();
     }
@@ -109,7 +109,7 @@ export function applyOrbVisualState() {
   const sz = getOrbSize();
   const basePos = getOrbPosition();
   const opacity = state.store.settings.orbOpacity ?? 0.96;
-  const isAnyOpen = !!(state.panelOpen || state.liteOpen);
+  const isAnyOpen = !!state.liteOpen;
 
   orbEl.style.width = `${sz}px`;
   orbEl.style.height = `${sz}px`;
@@ -309,13 +309,13 @@ export function syncOverlayBounds() {
   });
 }
 
-export function repositionUI() {
+export function repositionUI(opts = {}) {
   const rootEl = uiCtx.getRootEl();
   const orbEl = uiCtx.getOrbEl();
   const panelEl = uiCtx.getPanelEl();
   if (!rootEl || !orbEl || !panelEl) return;
   const vp = getViewportRect();
-  applyOrbVisualState();
+  if (!opts?.skipOrb) applyOrbVisualState();
   if (state.panelOpen) {
     const isFs = !!state.store.settings.fullscreen;
     panelEl.classList.toggle('is-fullscreen', isFs);
@@ -432,6 +432,7 @@ function onOrbPointerUp(e) {
         uiCtx.setLiteOpen(!state.liteOpen);
       } else {
         uiCtx.setPanelOpen(!state.panelOpen);
+        scheduleOrbIdle();
       }
     }, 45);
   }
