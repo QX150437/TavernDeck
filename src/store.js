@@ -309,7 +309,6 @@ export function createDefaultStore() {
       entryTextColor: '',
       customThemes: [],
       customOrbStyles: [],
-      customOrbShapes: [],
       collapseNativePresetSettings: false,
       renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
@@ -368,6 +367,10 @@ export function createDefaultStore() {
         careLongPlayMin: 60,
         proactive: false,
         proactiveLevel: 'normal',
+        proactiveAllowAi: false,
+        proactiveAiDailyLimit: 8,
+        apiTarget: '',
+        model: '',
         dndEnabled: false,
         dndStartHour: 1,
         dndEndHour: 8,
@@ -467,9 +470,6 @@ export function loadStore() {
     settings.customOrbStyles = Array.isArray(raw.settings?.customOrbStyles)
       ? raw.settings.customOrbStyles.filter((o) => o && typeof o === 'object' && o.id && o.bg)
       : [];
-    settings.customOrbShapes = Array.isArray(raw.settings?.customOrbShapes)
-      ? raw.settings.customOrbShapes.filter((o) => o && typeof o === 'object' && o.id && o.svg)
-      : [];
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;
     settings.orbAutoEdge = raw.settings?.orbAutoEdge !== false;
@@ -525,6 +525,10 @@ export function loadStore() {
       careLongPlayMin: (!Number.isNaN(compPlayMin) && compPlayMin >= 15 && compPlayMin <= 360) ? Math.round(compPlayMin) : 60,
       proactive: !!rawComp.proactive,
       proactiveLevel: ['soft', 'normal', 'lively'].includes(rawComp.proactiveLevel) ? rawComp.proactiveLevel : 'normal',
+      proactiveAllowAi: !!rawComp.proactiveAllowAi,
+      proactiveAiDailyLimit: Number.isFinite(Number(rawComp.proactiveAiDailyLimit)) ? Math.max(0, Math.min(50, Math.floor(Number(rawComp.proactiveAiDailyLimit)))) : 8,
+      apiTarget: typeof rawComp.apiTarget === 'string' ? rawComp.apiTarget.trim() : '',
+      model: typeof rawComp.model === 'string' ? rawComp.model.trim() : '',
       dndEnabled: !!rawComp.dndEnabled,
       dndStartHour: Number.isFinite(Number(rawComp.dndStartHour)) ? Math.max(0, Math.min(23, Math.floor(Number(rawComp.dndStartHour)))) : 1,
       dndEndHour: Number.isFinite(Number(rawComp.dndEndHour)) ? Math.max(0, Math.min(23, Math.floor(Number(rawComp.dndEndHour)))) : 8,
@@ -1367,7 +1371,7 @@ export function getStorageDiagnostics() {
     'customApis', 'apiSecretsMeta', 'apiSecurity',
     'entryAliases',
     'personaTemplates', 'ignoredLocalStorageKeys', 'lsTrashMeta', 'favBodyExtractTags',
-    'companionMeta', 'aiHistoryMeta',
+    'companionMeta', 'companionProactiveStats', 'aiHistoryMeta',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(

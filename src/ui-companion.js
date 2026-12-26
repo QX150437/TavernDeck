@@ -135,11 +135,53 @@ let proactiveTimer = null;
 let proactiveInFlight = false;
 let greetedThisSession = false;
 let lastAutoBubbleAt = 0;
+let lastApiAlertAt = 0;
 let consecutiveApiErrors = 0;
 let lastApiErrorAt = 0;
+let lastSnapRemindFloor = 0;
+let diagRemindedThisSession = false;
+const remindedQuotaKeys = new Set();
+let moodTimer = null;
 let compAbortCtrl = null;
 let compGenId = '';
 let compTimerId = null;
+
+function getTodayDateStr() {
+  const d = new Date();
+  const pad = (n) => (n < 10 ? `0${n}` : String(n));
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function getProactiveAiTodayCount() {
+  const st = state.store?.extensions?.companionProactiveStats;
+  const today = getTodayDateStr();
+  if (!st || st.date !== today) return 0;
+  return Math.max(0, Math.floor(Number(st.count) || 0));
+}
+
+function incProactiveAiTodayCount() {
+  const today = getTodayDateStr();
+  state.store.extensions = state.store.extensions || {};
+  const cur = getProactiveAiTodayCount();
+  state.store.extensions.companionProactiveStats = { date: today, count: cur + 1 };
+  saveStore(state.store, { silent: true });
+}
+
+export function setCompanionMood(mood, durationMs = 0) {
+  const orbEl = uiCtx.getOrbEl?.();
+  if (moodTimer) { clearTimeout(moodTimer); moodTimer = null; }
+  if (!orbEl) return;
+  orbEl.classList.remove('is-comp-thinking', 'is-comp-comfort', 'is-comp-happy');
+  if (mood === 'thinking' || mood === 'comfort' || mood === 'happy') {
+    orbEl.classList.add(`is-comp-${mood}`);
+    if (durationMs > 0) {
+      moodTimer = setTimeout(() => {
+        moodTimer = null;
+        orbEl.classList.remove(`is-comp-${mood}`);
+      }, durationMs);
+    }
+  }
+}
 
 export function getCompanionConfig() {
   const raw = state.store?.settings?.companionConfig || {};
@@ -157,6 +199,10 @@ export function getCompanionConfig() {
     careLongPlayMin: Number(raw.careLongPlayMin) >= 15 ? Math.round(Number(raw.careLongPlayMin)) : 60,
     proactive: !!raw.proactive,
     proactiveLevel: ['soft', 'normal', 'lively'].includes(raw.proactiveLevel) ? raw.proactiveLevel : 'normal',
+    proactiveAllowAi: !!raw.proactiveAllowAi,
+    proactiveAiDailyLimit: Number.isFinite(Number(raw.proactiveAiDailyLimit)) ? Math.max(0, Math.min(50, Math.floor(Number(raw.proactiveAiDailyLimit)))) : 8,
+    apiTarget: typeof raw.apiTarget === 'string' ? raw.apiTarget.trim() : '',
+    model: typeof raw.model === 'string' ? raw.model.trim() : '',
     dndEnabled: !!raw.dndEnabled,
     dndStartHour: Number.isFinite(Number(raw.dndStartHour)) ? Math.max(0, Math.min(23, Math.floor(Number(raw.dndStartHour)))) : 1,
     dndEndHour: Number.isFinite(Number(raw.dndEndHour)) ? Math.max(0, Math.min(23, Math.floor(Number(raw.dndEndHour)))) : 8,
@@ -174,11 +220,31 @@ function isInCompanionDnd(cfg = getCompanionConfig()) {
   return s < e ? (h >= s && h < e) : (h >= s || h < e);
 }
 
+function isInApiArbitrationCooldown() {
+  return Date.now() - lastApiAlertAt < 3 * 60 * 1000;
+}
+
 export function notifyCompanionEvent(eventType, detail = {}) {
   const cfg = getCompanionConfig();
+  if (eventType === 'apiAlertShown') {
+    lastApiAlertAt = Date.now();
+    hideCompanionBubble();
+    if (detail.level === 'error') setCompanionMood('comfort', 10000);
+    return;
+  }
+  if (eventType === 'apiAlertClosed') {
+    lastApiAlertAt = Date.now();
+    return;
+  }
   if (!cfg.enabled) return;
+  if (eventType === 'taskDone') {
+    setCompanionMood('happy', 2400);
+    return;
+  }
   if (eventType === 'apiError') {
     const now = Date.now();
+    lastApiAlertAt = now;
+    setCompanionMood('comfort', 12000);
     if (now - lastApiErrorAt > 8 * 60 * 1000) consecutiveApiErrors = 0;
     consecutiveApiErrors++;
     lastApiErrorAt = now;
@@ -187,8 +253,33 @@ export function notifyCompanionEvent(eventType, detail = {}) {
       const msg = cfg.personaId === 'tsundere'
         ? `喂，渠道连续抽风 ${consecutiveApiErrors} 次了，要不要去 API 管理换个备用的？`
         : `刚刚连续遇到 ${consecutiveApiErrors} 次渠道异常了，要不要先切个备用 API 试试？`;
-      if (!uiCtx.isApiMonitorBubbleOpen?.()) showCompanionBubble(msg, 8500, false, 'local');
+      if (!uiCtx.isApiMonitorBubbleOpen?.()) {
+        showCompanionBubble(msg, 8500, false, 'local', { label: '去换 API', target: 'apiManager' });
+      }
     }
+    return;
+  }
+  if (eventType === 'quotaWarn') {
+    const key = `${getTodayDateStr()}::${detail.channelKey || 'default'}`;
+    if (remindedQuotaKeys.has(key) || isInCompanionDnd(cfg) || uiCtx.isApiMonitorBubbleOpen?.()) return;
+    remindedQuotaKeys.add(key);
+    lastAutoBubbleAt = Date.now();
+    const msg = cfg.personaId === 'tsundere'
+      ? `提醒你一下！${detail.label || '这个渠道'}今日额度快见底了，别一不小心烧光啦。`
+      : `${detail.label || '当前渠道'}今日用量已达到你设的提醒上限，要不要看一眼？`;
+    showCompanionBubble(msg, 9500, false, 'local', { label: '查看额度', target: 'apiRecords' });
+    return;
+  }
+  if (eventType === 'chatFloorCheck') {
+    const cnt = Number(detail.floorCount) || 0;
+    if (cnt < 40 || cnt - lastSnapRemindFloor < 30) return;
+    if (isInCompanionDnd(cfg) || isInApiArbitrationCooldown() || uiCtx.isApiMonitorBubbleOpen?.()) return;
+    lastSnapRemindFloor = cnt;
+    lastAutoBubbleAt = Date.now();
+    const msg = cfg.personaId === 'tsundere'
+      ? `不知不觉已经聊到 ${cnt} 楼了……要不要顺手打个快照，免得等会手滑后悔？`
+      : `已经聊到 ${cnt} 楼啦，这段故事挺长的，要不要顺手给当前聊天拍个快照？`;
+    showCompanionBubble(msg, 9500, false, 'local', { label: '去打快照', target: 'chatSnapshot' });
   }
 }
 
@@ -412,7 +503,7 @@ export function positionCompanionBubble() {
   bubbleEl.style.top = `${Math.round(vp.y + top)}px`;
 }
 
-export function showCompanionBubble(text, autoHideMs = 7000, force = false, source = 'local') {
+export function showCompanionBubble(text, autoHideMs = 7000, force = false, source = 'local', cta = null) {
   const cfg = getCompanionConfig();
   if (!cfg.enabled && !force) return;
   if (!force && isInCompanionDnd(cfg)) return;
@@ -426,6 +517,9 @@ export function showCompanionBubble(text, autoHideMs = 7000, force = false, sour
   bubbleText = String(text || '').trim();
   if (!bubbleText) return;
   const isAiSrc = source === 'ai';
+  const ctaHtml = (cta && cta.label && cta.target)
+    ? `<button type='button' class='td-btn xs warn' data-action='comp-cta' data-target='${escapeHtml(cta.target)}'>${escapeHtml(cta.label)}</button>`
+    : '';
   bubbleVisible = true;
   el.innerHTML = `
     <div class='td-orb-bubble-head'>
@@ -436,6 +530,7 @@ export function showCompanionBubble(text, autoHideMs = 7000, force = false, sour
     </div>
     <div class='td-orb-bubble-msg'>${escapeHtml(bubbleText)}</div>
     <div class='td-orb-bubble-actions'>
+      ${ctaHtml}
       <button type='button' class='td-btn xs primary' data-action='comp-open-chat'>聊两句</button>
     </div>`;
   el.classList.add('is-open');
@@ -523,37 +618,13 @@ function executeCompanionAction(act) {
     uiCtx.applyThemeAttributes?.();
     return `主题 → ${hit.name}`;
   }
-  if (type === 'createOrbShape') {
-    const rawSvg = String(act.svg || '').trim();
-    if (!/^<svg[\s\S]*<\/svg>$/i.test(rawSvg)) return '';
-    const cleaned = rawSvg
-      .replace(/<(script|foreignobject|iframe|object|embed|style|image|use|a)\b[\s\S]*?<\/\1>/gi, '')
-      .replace(/<(script|foreignobject|iframe|object|embed|style|image|use|a)\b[^>]*\/?>/gi, '')
-      .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      .replace(/\s+(?:xlink:)?href\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      .replace(/url\s*\(/gi, '');
-    const withCls = cleaned.replace(/^<svg\b/i, "<svg class='td-orb-shape-svg'");
-    const shapeObj = {
-      id: `cs_${genId().slice(0, 8)}`,
-      name: String(act.name || 'AI 定制形象').trim().slice(0, 14) || 'AI 定制形象',
-      svg: withCls,
-    };
-    s.customOrbShapes = Array.isArray(s.customOrbShapes) ? s.customOrbShapes : [];
-    s.customOrbShapes.unshift(shapeObj);
-    s.orbShape = shapeObj.id;
-    saveStore(state.store);
-    uiCtx.renderOrb?.();
-    return `新建并应用形象「${shapeObj.name}」`;
-  }
   if (type === 'setOrbShape') {
-    const allowed = ['circle', 'cat', 'bunny', 'bear', 'cloud', 'heart', 'star', 'paw', 'ghost'];
-    const customHit = (Array.isArray(s.customOrbShapes) ? s.customOrbShapes : []).find((x) => x && (x.id === val || x.name === val));
-    const target = allowed.includes(val) ? val : (customHit?.id || '');
-    if (!target) return '';
-    s.orbShape = target;
+    const allowed = ['circle', 'cat', 'bunny', 'bear', 'squircle', 'cloud', 'pebble'];
+    if (!allowed.includes(val)) return '';
+    s.orbShape = val;
     saveStore(state.store);
     uiCtx.renderOrb?.();
-    return `悬浮球形象 → ${customHit ? customHit.name : target}`;
+    return `悬浮球形象 → ${val}`;
   }
   if (type === 'setOrbStyle') {
     const preset = ORB_STYLE_OPTIONS.find((o) => o.id === val || o.name === val)
@@ -646,10 +717,13 @@ function executeCompanionAction(act) {
 }
 
 async function runCompanionAiCall(systemPrompt, messages, signal, generationId) {
-  const apiCfg = state.store?.settings?.aiEditConfig || {};
-  const jbPrompts = extractJailbreakPrompts(apiCfg.jailbreakPreset);
-  const apiVal = String(apiCfg.proxyPreset || '').trim();
-  const overrideModel = String(apiCfg.model || '').trim();
+  const compCfg = getCompanionConfig();
+  const sharedCfg = state.store?.settings?.aiEditConfig || {};
+  const jbPrompts = extractJailbreakPrompts(sharedCfg.jailbreakPreset);
+  const apiVal = compCfg.apiTarget === 'host'
+    ? ''
+    : (compCfg.apiTarget ? compCfg.apiTarget : String(sharedCfg.proxyPreset || '').trim());
+  const overrideModel = compCfg.model || (compCfg.apiTarget ? '' : String(sharedCfg.model || '').trim());
   const customId = apiVal.startsWith(CUSTOM_API_PREFIX) ? apiVal.slice(CUSTOM_API_PREFIX.length) : '';
   const customApi = customId ? getCustomApiById(customId) : null;
   const stSrc = !customApi ? String(getST()?.chatCompletionSettings?.chat_completion_source || '').trim().toLowerCase() : '';
@@ -664,6 +738,7 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
   const startedAt = Date.now();
   const promptTokens = estimateTokens(`${systemPrompt}\n${(messages || []).map((m) => m.content || '').join('\n')}`);
   let reply = '';
+  setCompanionMood('thinking');
 
   try {
     if (apiVal.startsWith(CUSTOM_API_PREFIX)) {
@@ -711,8 +786,10 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
       completionTokens: estimateTokens(reply),
       rawReply: reply,
     });
+    setCompanionMood('happy', 1800);
     return reply;
   } catch (err) {
+    setCompanionMood('comfort', 4500);
     if (!err?.isAiAborted && err?.name !== 'AbortError') {
       recordAiCall({
         source: 'companion',
@@ -784,8 +861,7 @@ function buildCompanionSystemPrompt(cfg, memory) {
     '- {"type":"setTheme","value":"dark|light|parchment|forest|cyber或已保存主题名"}',
     '- {"type":"createTheme","name":"简短中文名","base":"dark|light","vars":{"--td-accent":"#...","--td-accent-hover":"#...","--td-accent-soft":"rgba(...,0.16)","--td-bg":"rgba(...,0.96)","--td-bg-solid":"#...","--td-surface":"#...","--td-surface-hover":"#...","--td-border":"rgba(...,0.14)","--td-border-strong":"rgba(...,0.24)","--td-text":"#...","--td-text-muted":"#...","--td-text-dim":"#...","--td-code-bg":"#..."}}（按用户描述生成高对比度美观配色）',
     '- {"type":"createOrbStyle","name":"简短中文名","bg":"linear-gradient(135deg, #... 0%, #... 100%)","color":"#ffffff","shadow":"0 10px 28px rgba(...,0.45), 0 0 0 1px rgba(255,255,255,0.25) inset"}',
-    '- {"type":"setOrbShape","value":"circle|cat|bunny|bear|cloud|heart|star|paw|ghost或已保存形象名"}',
-    '- {"type":"createOrbShape","name":"简短中文名","svg":"<svg viewBox=\'0 0 64 64\'>...可爱简约矢量图形，主色用var(--td-orb-bg)，五官线条用var(--td-orb-color)，不含script...</svg>"}',
+    '- {"type":"setOrbShape","value":"circle|cat|bunny|bear|squircle|cloud|pebble"}',
     '- {"type":"setOrbStyle","value":"indigo|amber|emerald|crimson|glass|#RRGGBB或已保存样式名"}',
     '- {"type":"setGroupTextColor","value":"#RRGGBB或空串"}',
     '- {"type":"setEntryTextColor","value":"#RRGGBB或空串"}',
@@ -984,10 +1060,12 @@ function scheduleNextProactiveTick(customDelayMs = 0) {
 async function runProactiveCheckIn(force = false) {
   const cfg = getCompanionConfig();
   if (!force && (!cfg.enabled || !cfg.proactive || isInCompanionDnd(cfg))) return;
+  if (!force && isInApiArbitrationCooldown()) return;
   if (!force && (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.())) return;
   if (proactiveInFlight) return;
 
-  if (cfg.mode !== 'ai') {
+  const allowAiProactive = cfg.mode === 'ai' && (force || (cfg.proactiveAllowAi && (cfg.proactiveAiDailyLimit === 0 || getProactiveAiTodayCount() < cfg.proactiveAiDailyLimit)));
+  if (!allowAiProactive) {
     const line = pickLocalLine('proactive');
     lastAutoBubbleAt = Date.now();
     showCompanionBubble(line, 8500, force, 'local');
@@ -1011,6 +1089,7 @@ async function runProactiveCheckIn(force = false) {
     if (!force && (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.())) return;
     lastAutoBubbleAt = Date.now();
     if (aiLine) {
+      incProactiveAiTodayCount();
       await recordCompanionProactiveMessage(aiLine);
       showCompanionBubble(aiLine, 9500, force, 'ai');
     } else {
@@ -1061,6 +1140,25 @@ export function initCompanion() {
 
   if (cfg.proactive) {
     scheduleNextProactiveTick();
+  }
+
+  if (!diagRemindedThisSession) {
+    diagRemindedThisSession = true;
+    setTimeout(() => {
+      const curCfg = getCompanionConfig();
+      if (!curCfg.enabled || isInCompanionDnd(curCfg) || isInApiArbitrationCooldown()) return;
+      if (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.()) return;
+      const autoCnt = (state.store?.snapshots || []).filter((s) => s && s.auto && !s.pinned).length;
+      const logMap = state.store?.extensions?.backendLogDays || {};
+      const logDays = Object.keys(logMap).length;
+      if (autoCnt >= 8) {
+        lastAutoBubbleAt = Date.now();
+        showCompanionBubble(`自动备份已经攒了 ${autoCnt} 条啦，有空可以清理一下释放空间哦～`, 9000, false, 'local', { label: '去清理', target: 'storageManager' });
+      } else if (logDays >= 7) {
+        lastAutoBubbleAt = Date.now();
+        showCompanionBubble(`后端日志已经存了 ${logDays} 天了，要不要顺手看一下清理掉？`, 9000, false, 'local', { label: '去查看', target: 'storageManager' });
+      }
+    }, 12000);
   }
 }
 
@@ -1237,16 +1335,35 @@ export const companionUiModule = {
   handleClick(e, actionEl, action) {
     if (action === 'comp-bubble-close') { hideCompanionBubble(); return true; }
     if (action === 'comp-open-chat') { openCompanionChat(); return true; }
-    if (action === 'comp-gen-theme' || action === 'comp-gen-orb' || action === 'comp-gen-orb-shape') {
+    if (action === 'comp-cta') {
+      const target = actionEl.getAttribute('data-target') || '';
+      hideCompanionBubble();
+      if (!state.panelOpen) uiCtx.setPanelOpen?.(true);
+      setTimeout(() => {
+        if (target === 'chatSnapshot') {
+          state.modal = { type: 'snapshots', kind: 'chat', createMode: 'full', filter: 'current', createOpen: true, search: '', draftName: '', draftNote: '' };
+          uiCtx.renderModal();
+        } else if (target === 'apiRecords') {
+          state.modal = { type: 'apiManager', tab: 'records', recSource: 'all', recStatus: 'all', recQuery: '', recLimit: 25 };
+          uiCtx.renderModal();
+        } else if (target === 'apiManager') {
+          state.modal = { type: 'apiManager', tab: 'configs', recSource: 'all', recStatus: 'all', recQuery: '', recLimit: 25 };
+          uiCtx.renderModal();
+        } else if (target === 'storageManager') {
+          state.modal = { type: 'storageManager', sec1Open: false, sec2Open: true, sec3Open: false };
+          uiCtx.renderModal();
+        }
+      }, 40);
+      return true;
+    }
+    if (action === 'comp-gen-theme' || action === 'comp-gen-orb') {
       state.selectPopup = null;
       uiCtx.renderSelectPopup();
       openCompanionChat();
       if (state.previewCtx?.type === 'companionChat') {
         state.previewCtx.draft = action === 'comp-gen-theme'
           ? '帮我生成一套新主题（如：雾蓝雨夜 / 樱花茶馆 / 复古暗金），配色要和谐清晰并直接应用：'
-          : (action === 'comp-gen-orb-shape'
-            ? '帮我生成并应用一个可爱的悬浮球形象（如：小狐狸 / 饭团 / 魔法帽 / 小鲸鱼）：'
-            : '帮我生成一个好看的悬浮球渐变样式并直接应用（描述想要的质感与颜色）：');
+          : '帮我生成一个好看的悬浮球渐变样式并直接应用（描述想要的质感与颜色）：';
         uiCtx.renderPreviewModal();
         uiCtx.getPreviewLayer()?.querySelector('#td-comp-input')?.focus();
       }
