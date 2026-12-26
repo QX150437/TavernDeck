@@ -13,6 +13,7 @@ import {
   isApiSecretsLocked, ensureApiSecretsLoaded, redactSecrets,
 } from './api-manager.js';
 import { ICONS, uiCtx, openConfirm, confirmBySetting } from './ui-common.js';
+import { notifyBgAiJobBubble } from './ui-api-monitor.js';
 import {
   getAllSavedPresetNames, getAllWorldbookNames,
   hydrateSelectedRefData, resolveAllSelectedReferenceItems, ensureAiRefDefaults,
@@ -1416,6 +1417,13 @@ export const aiAssistantUiModule = {
           ai.summary = summary || '';
           ai.rawReply = rawReply || '';
           ai.step = 'review';
+          if (!state.panelOpen || state.previewCtx !== ai) {
+            notifyBgAiJobBubble({
+              level: 'ok',
+              title: isPresetEdit ? '后台预设 AI 编辑完成' : '后台世界书 AI 编辑完成',
+              message: `已生成 ${results.length} 条结果，可前往检视。`,
+            }, 6500);
+          }
           presentCompletedAiJob(job);
           notify('success', `AI 处理完成，返回 ${results.length} 条结果`);
         })
@@ -1436,6 +1444,13 @@ export const aiAssistantUiModule = {
             time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
           };
           if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
+          else {
+            notifyBgAiJobBubble({
+              level: 'error',
+              title: isPresetEdit ? '后台预设 AI 编辑失败' : '后台世界书 AI 编辑失败',
+              message: ai.lastError.message,
+            }, 9000);
+          }
           logError(errPrefix, err);
           notify('error', ai.lastError.message);
         });

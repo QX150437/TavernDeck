@@ -12,6 +12,7 @@ import {
 import {
   ICONS, uiCtx, withBtnLoading, openConfirm, confirmBySetting,
 } from './ui-common.js';
+import { notifyBgAiJobBubble, registerTagRepairTrigger } from './ui-api-monitor.js';
 
 let trSearchTimer = null;
 let trDraftSaveTimer = null;
@@ -366,6 +367,13 @@ function startTagRepairExecution(ctx) {
     ctx.replyHistory = [repairedText];
     ctx.replyHistoryIdx = 0;
     ctx.step = 'review';
+    if (!state.panelOpen || state.previewCtx !== ctx) {
+      notifyBgAiJobBubble({
+        level: 'ok',
+        title: '后台标签修复完成',
+        message: `楼层 #${ctx.floorId} 修复结果已返回，请检视后写回。`,
+      }, 6500);
+    }
     presentCompletedTagRepairJob(job);
     notify('success', `楼层 #${ctx.floorId} 标签修复完成，请检视后写回`);
   }).catch((err) => {
@@ -385,6 +393,13 @@ function startTagRepairExecution(ctx) {
       time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
     };
     if (state.panelOpen && state.previewCtx === ctx) uiCtx.renderPreviewModal();
+    else {
+      notifyBgAiJobBubble({
+        level: 'error',
+        title: '后台标签修复失败',
+        message: ctx.lastError.message,
+      }, 9000);
+    }
     logError('AI 标签修复失败', err);
     notify('error', ctx.lastError.message);
   });
@@ -454,6 +469,8 @@ export function triggerQuickTagRepairLatestAi() {
     notify('info', `已后台发起楼层 #${latestMsg.message_id} 标签修复，完成后自动弹出检视`);
   }
 }
+
+registerTagRepairTrigger(triggerQuickTagRepairLatestAi);
 
 export function renderAssistTagRepairSectionHtml(m) {
   const cfg = getTagRepairConfig();

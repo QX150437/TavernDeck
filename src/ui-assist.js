@@ -361,6 +361,8 @@ export const assistUiModule = {
     const apiMonRingOn = s.enableApiMonitorRing !== false;
     const apiMonSlow = Number(s.apiMonitorSlowSec) || 45;
     const apiMonStall = Number(s.apiMonitorStallSec) || 30;
+    const apiMonTitleOn = s.enableApiMonitorTitleAlert !== false;
+    const tagRepairHintOn = s.enableTagRepairHint !== false;
     const autoRetryOn = !!s.apiAutoRetryEnabled;
     const autoRetryMax = Number(s.apiAutoRetryMax) || 2;
     const autoRetryDelay = Number(s.apiAutoRetryDelaySec) || 4;
@@ -559,6 +561,16 @@ export const assistUiModule = {
                     <input class='td-input' id='td-apimon-stall-input' type='number' min='10' max='300' value='${apiMonStall}' />
                   </div>
                   <button type='button' class='td-btn primary' data-action='apply-api-monitor-thresholds' style='height:38px;align-self:flex-end;'>应用</button>
+                </div>
+                <div style='display:flex;flex-wrap:wrap;gap:8px 14px;padding-top:6px;border-top:1px dashed var(--td-border);font-size:12px;'>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-monitor-opt' data-key='enableApiMonitorTitleAlert' ${apiMonTitleOn ? 'checked' : ''} />
+                    <span>后台标签页标题提醒</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-monitor-opt' data-key='enableTagRepairHint' ${tagRepairHintOn ? 'checked' : ''} />
+                    <span>未闭合标签轻检测提示</span>
+                  </span>
                 </div>
               </div>
               <div class='td-setting-row'>
@@ -811,6 +823,14 @@ export const assistUiModule = {
       actionEl.classList.toggle('on', nextVal);
       uiCtx.syncOrbStatusRing?.();
       notify('info', nextVal ? '已开启悬浮球状态指示环' : '已关闭悬浮球状态指示环');
+      return true;
+    }
+    if (action === 'toggle-api-monitor-opt') {
+      const key = actionEl.getAttribute('data-key');
+      if (key === 'enableApiMonitorTitleAlert' || key === 'enableTagRepairHint') {
+        state.store.settings[key] = !!actionEl.checked;
+        saveStore(state.store);
+      }
       return true;
     }
     if (action === 'apply-api-monitor-thresholds') {
