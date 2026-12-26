@@ -121,37 +121,41 @@ export function retryMainChatRequest() {
     const st = getST();
     const chat = Array.isArray(st?.chat) ? st.chat : [];
     const lastMsg = chat.length > 0 ? chat[chat.length - 1] : null;
+    const isLastAi = !!lastMsg && !lastMsg.is_user && !lastMsg.is_system;
     const genType = lastMainGenType;
+    const targetMode = (isLastAi && genType === 'continue')
+      ? 'continue'
+      : ((isLastAi && genType === 'swipe') ? 'swipe' : 'regenerate');
+
     if (typeof st?.generate === 'function') {
-      if (genType === 'continue') {
-        st.generate('continue');
-        return;
-      }
-      if (genType === 'swipe') {
-        st.generate('swipe');
-        return;
-      }
-      if (genType === 'normal' || lastMsg?.is_user) {
-        st.generate('normal');
-        return;
-      }
-      st.generate('regenerate');
-      return;
-    }
-    if (genType === 'normal' || lastMsg?.is_user) {
-      const sendBtn = document.getElementById('send_but');
-      if (sendBtn && !sendBtn.disabled) { sendBtn.click(); return; }
+      Promise.resolve(st.generate(targetMode)).catch((err) => {
+        clearAutoRetryStartFallbackTimer();
+        autoRetryInProgress = false;
+        logWarn('API 监控自动重试/重新生成失败', err);
+        notify('error', `重新生成失败: ${err?.message || err}`);
+      });
+      return true;
     }
     const regenBtn = document.getElementById('option_regenerate');
-    if (regenBtn) { regenBtn.click(); return; }
-    notify('warning', '未找到可用的酒馆重试入口，请手动重新发送');
+    if (regenBtn) {
+      regenBtn.click();
+      return true;
+    }
+    notify('warning', '未找到可用的酒馆重新生成入口，请手动点击重新生成');
+    return false;
   } catch (err) {
+    clearAutoRetryStartFallbackTimer();
+    autoRetryInProgress = false;
     logWarn('API 监控一键重试失败', err);
     notify('error', `重试失败: ${err?.message || err}`);
+    return false;
   }
 }
 
 export function executeAutoRetryNow() {
+  if (!autoRetryTimer && !autoRetryTickTimer && !autoRetryDeadline && autoRetryInProgress) {
+    return;
+  }
   clearAutoRetryTimers();
   autoRetryInProgress = true;
   autoRetryStartFallbackTimer = setTimeout(() => {
@@ -161,7 +165,10 @@ export function executeAutoRetryNow() {
       notify('warning', '自动重试未能启动（酒馆可能正忙），请手动重试');
     }
   }, 5000);
-  retryMainChatRequest();
+  if (!retryMainChatRequest()) {
+    clearAutoRetryStartFallbackTimer();
+    autoRetryInProgress = false;
+  }
 }
 
 export function scheduleAutoRetry(rec, reason, kind) {
@@ -204,7 +211,7 @@ export function scheduleAutoRetry(rec, reason, kind) {
   autoRetryTickTimer = setInterval(() => {
     const remain = Math.max(0, Math.ceil((autoRetryDeadline - Date.now()) / 1000));
     if (remain <= 0) {
-      if (autoRetryTickTimer) { clearInterval(autoRetryTickTimer); autoRetryTickTimer = null; }
+      executeAutoRetryNow();
       return;
     }
     hooks.updateBubbleText?.(rec.id, `${autoRetryReason}，将在 ${remain}s 后自动重试…`);
