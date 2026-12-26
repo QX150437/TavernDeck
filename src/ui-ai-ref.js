@@ -1,7 +1,64 @@
 import { escapeHtml, formatKeysInput, hasTH, callTH, notify, logWarn } from './utils.js';
 import { state } from './store.js';
 import { getPresetRegexes } from './preset-manager.js';
+import { isInActiveChat } from './worldbook-manager.js';
 import { ICONS, uiCtx, confirmBySetting } from './ui-common.js';
+
+function isInChatForRef() {
+  try {
+    return isInActiveChat() && hasTH('getLastMessageId') && hasTH('getChatMessages');
+  } catch (e) {
+    return false;
+  }
+}
+
+export function getChatFloorRefItems(ai, roleFilter = 'all') {
+  if (!isInChatForRef()) return [];
+  ai.refCache = ai.refCache || { presets: {}, worldbooks: {}, personas: null, regexes: {}, chatFloors: null };
+  if (!Array.isArray(ai.refCache.chatFloors)) {
+    let list = [];
+    try {
+      const lastId = Number(callTH('getLastMessageId'));
+      if (!Number.isNaN(lastId) && lastId >= 0) {
+        const msgs = callTH('getChatMessages', `0-${lastId}`) || [];
+        list = msgs
+          .filter((m) => m && typeof m.message === 'string' && !Number.isNaN(Number(m.message_id)))
+          .map((m) => {
+            const floorId = Number(m.message_id);
+            const role = m.role || 'assistant';
+            const roleLabel = role === 'user' ? '用户' : (role === 'system' ? '系统' : 'AI');
+            const speaker = String(m.name || roleLabel).trim();
+            const preview = String(m.message || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+            const badge = `[#${floorId} ${roleLabel}]`;
+            const name = `${speaker}${preview ? ` · ${preview}${m.message.length > 48 ? '…' : ''}` : ''}`;
+            return {
+              refKey: `chat::${floorId}`,
+              kind: 'chatFloor',
+              floorId,
+              role,
+              speaker,
+              sourceName: `楼层 #${floorId}`,
+              sourceLabel: '聊天楼层',
+              badge,
+              name,
+              label: `${badge} ${name}`,
+              enabled: true,
+              message: m,
+            };
+          })
+          .reverse();
+      }
+    } catch (e) {
+      logWarn('读取参考聊天楼层失败', e);
+      list = [];
+    }
+    ai.refCache.chatFloors = list;
+  }
+  const rf = roleFilter || 'all';
+  if (rf === 'assistant') return ai.refCache.chatFloors.filter((x) => x.role === 'assistant');
+  if (rf === 'user') return ai.refCache.chatFloors.filter((x) => x.role === 'user');
+  return ai.refCache.chatFloors;
+}
 
 function extractPresetNameFromRefKey(rk) {
   const s = String(rk || '');
@@ -245,6 +302,9 @@ export function hydrateSelectedRefData(ai) {
       const sKey = extractRegexSourceFromRefKey(rk);
       const hit = getRegexRefItems(ai, sKey).find((x) => x.refKey === rk);
       if (hit) ai.refSelectedData.set(rk, hit);
+    } else if (rk.startsWith('chat::')) {
+      const hit = getChatFloorRefItems(ai, 'all').find((x) => x.refKey === rk);
+      if (hit) ai.refSelectedData.set(rk, hit);
     }
   });
 }
@@ -281,9 +341,12 @@ export async function resolveAllSelectedReferenceItems(ai) {
 export function ensureAiRefDefaults(ai) {
   if (!(ai.refSelectedKeys instanceof Set)) ai.refSelectedKeys = new Set();
   if (!(ai.refSelectedData instanceof Map)) ai.refSelectedData = new Map();
-  if (!ai.refCache) ai.refCache = { presets: {}, worldbooks: {}, personas: null, regexes: {} };
+  if (!ai.refCache) ai.refCache = { presets: {}, worldbooks: {}, personas: null, regexes: {}, chatFloors: null };
   if (!ai.refLoadingBooks) ai.refLoadingBooks = {};
-  if (!['preset', 'worldbook', 'persona', 'regex'].includes(ai.refSourceType)) {
+  if (!['preset', 'worldbook', 'persona', 'regex', 'chat'].includes(ai.refSourceType)) {
+    ai.refSourceType = (ai.type === 'wbAiEdit' || ai.type === 'personaAiEdit') ? 'worldbook' : (ai.type === 'regexAiEdit' ? 'regex' : 'preset');
+  }
+  if (ai.refSourceType === 'chat' && !isInChatForRef()) {
     ai.refSourceType = (ai.type === 'wbAiEdit' || ai.type === 'personaAiEdit') ? 'worldbook' : (ai.type === 'regexAiEdit' ? 'regex' : 'preset');
   }
   if (typeof ai.refOnlySelected !== 'boolean') ai.refOnlySelected = false;
@@ -294,10 +357,12 @@ export function ensureAiRefDefaults(ai) {
 
 export function renderReferencePickerHtml(ai) {
   const refOpen = !!ai.refExpanded;
+  const inChat = isInChatForRef();
   const rq = (ai.refSearch || '').trim().toLowerCase();
-  const srcType = ['worldbook', 'persona', 'regex'].includes(ai.refSourceType)
+  let srcType = ['worldbook', 'persona', 'regex', 'chat'].includes(ai.refSourceType)
     ? ai.refSourceType
     : 'preset';
+  if (srcType === 'chat' && !inChat) srcType = 'preset';
   const presetNames = getAllSavedPresetNames();
   const bookNames = getAllWorldbookNames();
   const editingPreset = state.modal?.type === 'presetDetail' ? state.modal.presetName : '';
@@ -349,6 +414,20 @@ export function renderReferencePickerHtml(ai) {
     ai.refLastRegex = ai.refSourceName;
     if (refOpen) sourceItems = getRegexRefItems(ai, ai.refSourceName);
     sourceOptionsHtml = validRegexSources.map((o) => (
+      `<option value='${escapeHtml(o.v)}' ${o.v === ai.refSourceName ? 'selected' : ''}>${escapeHtml(o.t)}</option>`
+    )).join('');
+  } else if (srcType === 'chat') {
+    const validChatFilters = [
+      { v: 'all', t: '全部楼层（最新在前）' },
+      { v: 'assistant', t: '仅 AI 回复楼层' },
+      { v: 'user', t: '仅用户消息楼层' },
+    ];
+    if (!ai.refSourceName || !validChatFilters.some((o) => o.v === ai.refSourceName)) {
+      ai.refSourceName = ai.refLastChatFilter || 'all';
+    }
+    ai.refLastChatFilter = ai.refSourceName;
+    if (refOpen) sourceItems = getChatFloorRefItems(ai, ai.refSourceName);
+    sourceOptionsHtml = validChatFilters.map((o) => (
       `<option value='${escapeHtml(o.v)}' ${o.v === ai.refSourceName ? 'selected' : ''}>${escapeHtml(o.t)}</option>`
     )).join('');
   } else {
@@ -414,6 +493,7 @@ export function renderReferencePickerHtml(ai) {
               <button type='button' class='td-pv-seg-btn ${srcType === 'worldbook' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='worldbook'>世界书</button>
               <button type='button' class='td-pv-seg-btn ${srcType === 'persona' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='persona'>人设</button>
               <button type='button' class='td-pv-seg-btn ${srcType === 'regex' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='regex'>正则</button>
+              ${inChat ? `<button type='button' class='td-pv-seg-btn ${srcType === 'chat' ? 'active' : ''}' data-action='ai-ref-set-type' data-type='chat'>楼层</button>` : ''}
             </div>
             <select class='td-select' id='td-ai-ref-source-name' style='height:30px;font-size:12px;' ${srcType === 'persona' ? 'disabled' : ''}>${sourceOptionsHtml}</select>
           </div>
@@ -459,6 +539,8 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
         it = getPersonaRefItems(ai).find((x) => x.refKey === rk);
       } else if (rk.startsWith('regex::')) {
         it = getRegexRefItems(ai, extractRegexSourceFromRefKey(rk)).find((x) => x.refKey === rk);
+      } else if (rk.startsWith('chat::')) {
+        it = getChatFloorRefItems(ai, 'all').find((x) => x.refKey === rk);
       }
     }
     if (!it) return true;
@@ -505,6 +587,16 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
         content: per.description || '（暂无人设描述内容）',
       };
       uiCtx.renderSelectPopup();
+    } else if (it.kind === 'chatFloor' && it.message) {
+      const msg = it.message;
+      const roleLabel = it.role === 'user' ? '用户' : (it.role === 'system' ? '系统' : 'AI');
+      state.selectPopup = {
+        type: 'aiItemPreview',
+        title: `楼层 #${it.floorId} · ${it.speaker || roleLabel}`,
+        metas: ['聊天楼层', roleLabel, `长度: ${String(msg.message || '').length} 字`],
+        content: msg.message || '（空消息）',
+      };
+      uiCtx.renderSelectPopup();
     }
     return true;
   }
@@ -519,7 +611,11 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
     ensureAiRefDefaults(ai);
     syncDraftInputs(previewLayerEl);
     const rawType = actionEl.getAttribute('data-type');
-    const nextType = ['worldbook', 'persona', 'regex'].includes(rawType) ? rawType : 'preset';
+    const nextType = ['worldbook', 'persona', 'regex', 'chat'].includes(rawType) ? rawType : 'preset';
+    if (nextType === 'chat' && !isInChatForRef()) {
+      notify('warning', '请先进入角色卡聊天后再选择楼层作为参考');
+      return true;
+    }
     if (ai.refSourceType !== nextType) {
       ai.refSourceType = nextType;
       ai.refOnlySelected = false;
@@ -527,7 +623,9 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
         ? (ai.refLastWorldbook || '')
         : (nextType === 'preset'
           ? (ai.refLastPreset || '')
-          : (nextType === 'regex' ? (ai.refLastRegex || 'global') : '__persona_all__'));
+          : (nextType === 'regex'
+            ? (ai.refLastRegex || 'global')
+            : (nextType === 'chat' ? (ai.refLastChatFilter || 'all') : '__persona_all__')));
       uiCtx.renderPreviewModal();
     }
     return true;
@@ -559,6 +657,9 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
       } else if (k.startsWith('regex::')) {
         const hit = getRegexRefItems(ai, extractRegexSourceFromRefKey(k)).find((x) => x.refKey === k);
         if (hit) ai.refSelectedData.set(k, hit);
+      } else if (k.startsWith('chat::')) {
+        const hit = getChatFloorRefItems(ai, 'all').find((x) => x.refKey === k);
+        if (hit) ai.refSelectedData.set(k, hit);
       }
     }
     persistDraft(ai);
@@ -583,7 +684,9 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
       ? getWorldbookRefItemsSync(ai, ai.refSourceName).items
       : (ai.refSourceType === 'persona'
         ? getPersonaRefItems(ai)
-        : (ai.refSourceType === 'regex' ? getRegexRefItems(ai, ai.refSourceName) : getPresetRefItems(ai, ai.refSourceName)));
+        : (ai.refSourceType === 'regex'
+          ? getRegexRefItems(ai, ai.refSourceName)
+          : (ai.refSourceType === 'chat' ? getChatFloorRefItems(ai, ai.refSourceName) : getPresetRefItems(ai, ai.refSourceName))));
     const rq = (ai.refSearch || '').trim().toLowerCase();
     items.forEach((it) => {
       if (!rq || `${it.sourceLabel} ${it.label}`.toLowerCase().includes(rq)) {
@@ -601,7 +704,9 @@ export function handleAiRefClick(e, actionEl, action, { previewLayerEl, syncDraf
       ? getWorldbookRefItemsSync(ai, ai.refSourceName).items
       : (ai.refSourceType === 'persona'
         ? getPersonaRefItems(ai)
-        : (ai.refSourceType === 'regex' ? getRegexRefItems(ai, ai.refSourceName) : getPresetRefItems(ai, ai.refSourceName)));
+        : (ai.refSourceType === 'regex'
+          ? getRegexRefItems(ai, ai.refSourceName)
+          : (ai.refSourceType === 'chat' ? getChatFloorRefItems(ai, ai.refSourceName) : getPresetRefItems(ai, ai.refSourceName))));
     items.forEach((it) => {
       if (it.enabled) {
         ai.refSelectedKeys.add(it.refKey);
@@ -676,6 +781,7 @@ export function handleAiRefChange(target, { syncDraftInputs }) {
   ai.refOnlySelected = false;
   if (ai.refSourceType === 'worldbook') ai.refLastWorldbook = target.value;
   else if (ai.refSourceType === 'regex') ai.refLastRegex = target.value;
+  else if (ai.refSourceType === 'chat') ai.refLastChatFilter = target.value;
   else ai.refLastPreset = target.value;
   uiCtx.renderPreviewModal();
   return true;

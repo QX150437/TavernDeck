@@ -599,6 +599,16 @@ export async function runAiPresetEdit({ selectedItems = [], referenceItems = [],
   }));
 
   const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'chatFloor' || it.message) {
+      const msg = it.message || it;
+      return {
+        sourceType: 'chat_floor',
+        floorId: it.floorId ?? msg.message_id,
+        role: it.role || msg.role || 'assistant',
+        speaker: it.speaker || msg.name || '',
+        content: typeof msg.message === 'string' ? msg.message : '',
+      };
+    }
     if (it.kind === 'persona' || it.persona) {
       const per = it.persona || it;
       return {
@@ -802,6 +812,16 @@ export async function runAiWorldbookEdit({ selectedItems = [], referenceItems = 
   }));
 
   const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'chatFloor' || it.message) {
+      const msg = it.message || it;
+      return {
+        sourceType: 'chat_floor',
+        floorId: it.floorId ?? msg.message_id,
+        role: it.role || msg.role || 'assistant',
+        speaker: it.speaker || msg.name || '',
+        content: typeof msg.message === 'string' ? msg.message : '',
+      };
+    }
     if (it.kind === 'persona' || it.persona) {
       const per = it.persona || it;
       return {
@@ -1241,6 +1261,16 @@ export async function runAiRegexEdit({
   }));
 
   const refPayload = (referenceItems || []).map((it) => {
+    if (it.kind === 'chatFloor' || it.message) {
+      const msg = it.message || it;
+      return {
+        sourceType: 'chat_floor',
+        floorId: it.floorId ?? msg.message_id,
+        role: it.role || msg.role || 'assistant',
+        speaker: it.speaker || msg.name || '',
+        content: typeof msg.message === 'string' ? msg.message : '',
+      };
+    }
     if (it.kind === 'regex' || it.regex) {
       const r = it.regex || it;
       return {

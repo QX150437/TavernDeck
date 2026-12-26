@@ -100,7 +100,7 @@ function createRegexAiEditCtx(draftKey, scopeLabel, regexes) {
       if (resolved !== undefined) selectedKeys.add(resolved);
     });
     (Array.isArray(rawDraft.refSelected) ? rawDraft.refSelected : []).forEach((t) => {
-      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::') || t.startsWith('persona::') || t.startsWith('regex::'))) {
+      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::') || t.startsWith('persona::') || t.startsWith('regex::') || t.startsWith('chat::'))) {
         refSelectedKeys.add(t);
       }
     });

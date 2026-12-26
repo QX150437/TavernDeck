@@ -238,7 +238,7 @@ export function createAiEditPreviewCtx(type) {
       if (resolved) selectedKeys.add(resolved);
     });
     (Array.isArray(rawDraft.refSelected) ? rawDraft.refSelected : []).forEach((t) => {
-      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::') || t.startsWith('persona::'))) {
+      if (typeof t === 'string' && (t.startsWith('preset::') || t.startsWith('wb::') || t.startsWith('persona::') || t.startsWith('regex::') || t.startsWith('chat::'))) {
         refSelectedKeys.add(t);
         return;
       }
