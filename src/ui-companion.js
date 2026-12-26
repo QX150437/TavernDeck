@@ -5,7 +5,7 @@ import {
 import {
   state, saveStore, readBackendJsonFile, writeBackendJsonFile, deleteBackendJsonFile,
 } from './store.js';
-import { CUSTOM_API_PREFIX, getCustomApiById, sendCustomApiRequest } from './api-manager.js';
+import { CUSTOM_API_PREFIX, getCustomApiList, getCustomApiById, sendCustomApiRequest } from './api-manager.js';
 import {
   estimateTokens, resolveChannelInfo, getChannelQuotaWarningText,
   recordAiCall, recordChannelUsage, getChannelQuotaConfig, getChannelCycleKey,
@@ -148,6 +148,7 @@ let moodTimer = null;
 let compAbortCtrl = null;
 let compGenId = '';
 let compTimerId = null;
+let compModelSaveTimer = null;
 
 function getTodayDateStr() {
   const d = new Date();
@@ -1190,7 +1191,184 @@ export function destroyCompanion() {
   bubbleEl = null;
 }
 
+function renderCompanionCenterModal(m, modalLayerEl) {
+  const cfg = getCompanionConfig();
+  const curPersona = COMPANION_PERSONAS.find((p) => p.id === cfg.personaId) || COMPANION_PERSONAS[0];
+  const tab = ['persona', 'interact', 'model'].includes(m.tab) ? m.tab : 'persona';
+
+  let tabBodyHtml = '';
+  if (tab === 'persona') {
+    tabBodyHtml = `
+      <div class='td-form-grid'>
+        <div class='td-field'>
+          <label class='td-label'>助手昵称</label>
+          <input class='td-input' id='td-comp-cfg-nick' type='text' value='${escapeHtml(cfg.nickname)}' style='height:34px;font-size:13px;' />
+        </div>
+        <div class='td-field'>
+          <label class='td-label'>内置人格</label>
+          <select class='td-select' id='td-comp-cfg-persona' style='height:34px;font-size:13px;'>
+            ${COMPANION_PERSONAS.map((p) => `<option value='${escapeHtml(p.id)}' ${p.id === cfg.personaId ? 'selected' : ''}>${escapeHtml(p.name)}（${escapeHtml(p.desc)}）</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:130px;'>
+        <div class='td-ai-sec-row'>
+          <label class='td-label' style='margin:0;'>${curPersona.id === 'custom' ? '自定义人格设定（AI 模式生效）' : `${escapeHtml(curPersona.name)} · 人格提示词（可自定义）`}</label>
+          ${curPersona.id !== 'custom' && cfg.personaOverrides?.[curPersona.id]
+            ? `<button type='button' class='td-chip sm' data-action='comp-cfg-reset-persona'>恢复默认</button>`
+            : ''}
+        </div>
+        <textarea class='td-textarea td-scroll' id='td-comp-cfg-prompt' style='flex:1;min-height:120px;font-family:inherit;font-size:12.5px;' placeholder='描述TA的性格、说话方式、对你的称呼...'>${escapeHtml(curPersona.id === 'custom' ? cfg.customPersona : getActivePersonaPrompt(cfg))}</textarea>
+      </div>
+      <div class='td-dual-btn-row'>
+        <button type='button' class='td-btn sm' data-action='comp-open-lines'>自定义本地台词 (${cfg.customLines.length})</button>
+        <button type='button' class='td-btn sm primary' data-action='comp-cfg-save'>${ICONS.save} 保存人设设定</button>
+      </div>`;
+  } else if (tab === 'interact') {
+    tabBodyHtml = `
+      <div class='td-setting-row'>
+        <div>
+          <div class='td-setting-title'>时段问候</div>
+          <div class='td-setting-desc'>打开酒馆时按早/午/晚/深夜轻声问候</div>
+        </div>
+        <button type='button' class='td-switch ${cfg.greetOnOpen ? 'on' : ''}' data-action='comp-cfg-flag' data-key='greetOnOpen'></button>
+      </div>
+      <div class='td-setting-row'>
+        <div>
+          <div class='td-setting-title'>久玩休息提醒</div>
+          <div class='td-setting-desc'>连续活跃 ${cfg.careLongPlayMin} 分钟后提醒喝水休息</div>
+        </div>
+        <button type='button' class='td-switch ${cfg.careLongPlay ? 'on' : ''}' data-action='comp-cfg-flag' data-key='careLongPlay'></button>
+      </div>
+      <div class='td-setting-row'>
+        <div>
+          <div class='td-setting-title'>主动互动（主动搭话）</div>
+          <div class='td-setting-desc'>安静时按频率随机探头搭话（深夜自动放缓）</div>
+        </div>
+        <button type='button' class='td-switch ${cfg.proactive ? 'on' : ''}' data-action='comp-cfg-flag' data-key='proactive'></button>
+      </div>
+      <div class='td-size-box' style='display:${cfg.proactive ? 'flex' : 'none'};'>
+        <div class='td-size-box-head'>
+          <span class='td-setting-title'>主动意愿</span>
+          <button type='button' class='td-chip sm' data-action='comp-cfg-test-proactive'>试一句</button>
+        </div>
+        <div class='td-pv-seg' style='width:100%;display:grid;grid-template-columns:1fr 1fr 1fr;'>
+          <button type='button' class='td-pv-seg-btn ${cfg.proactiveLevel === 'soft' ? 'active' : ''}' data-action='comp-cfg-proactive-level' data-level='soft'>轻柔</button>
+          <button type='button' class='td-pv-seg-btn ${(cfg.proactiveLevel || 'normal') === 'normal' ? 'active' : ''}' data-action='comp-cfg-proactive-level' data-level='normal'>适中</button>
+          <button type='button' class='td-pv-seg-btn ${cfg.proactiveLevel === 'lively' ? 'active' : ''}' data-action='comp-cfg-proactive-level' data-level='lively'>活跃</button>
+        </div>
+        <div class='td-setting-row' style='padding:6px 8px;'>
+          <div>
+            <div class='td-setting-title' style='font-size:12px;'>允许主动搭话调用 AI（双闸门）</div>
+            <div class='td-setting-desc'>默认仅走本地台词；今日主动 AI：${getProactiveAiTodayCount()}${cfg.proactiveAiDailyLimit > 0 ? ` / ${cfg.proactiveAiDailyLimit}` : ''} 次</div>
+          </div>
+          <button type='button' class='td-switch sm ${cfg.proactiveAllowAi ? 'on' : ''}' data-action='comp-cfg-flag' data-key='proactiveAllowAi'></button>
+        </div>
+        ${cfg.proactiveAllowAi ? `
+          <div class='td-size-inputs'>
+            <div class='td-size-input-col'>
+              <span class='td-label' style='font-size:11px;'>每日主动 AI 上限 (0不限)</span>
+              <input class='td-input' id='td-comp-cfg-proactive-limit' type='number' min='0' max='50' value='${cfg.proactiveAiDailyLimit}' style='height:32px;font-size:12.5px;' />
+            </div>
+            <button type='button' class='td-btn sm primary' data-action='comp-cfg-save-limit' style='height:32px;align-self:flex-end;'>保存</button>
+          </div>` : ''}
+      </div>
+      <div class='td-setting-row'>
+        <div>
+          <div class='td-setting-title'>免打扰时段</div>
+          <div class='td-setting-desc'>时段内不自动问候、提醒或主动搭话（不影响长按互动）</div>
+        </div>
+        <button type='button' class='td-switch ${cfg.dndEnabled ? 'on' : ''}' data-action='comp-cfg-flag' data-key='dndEnabled'></button>
+      </div>
+      <div class='td-size-box' style='display:${cfg.dndEnabled ? 'flex' : 'none'};'>
+        <div class='td-size-inputs'>
+          <div class='td-size-input-col'>
+            <span class='td-label'>开始 (0~23点)</span>
+            <input class='td-input' id='td-comp-cfg-dnd-start' type='number' min='0' max='23' value='${cfg.dndStartHour}' style='height:34px;' />
+          </div>
+          <div class='td-size-input-col'>
+            <span class='td-label'>结束 (0~23点)</span>
+            <input class='td-input' id='td-comp-cfg-dnd-end' type='number' min='0' max='23' value='${cfg.dndEndHour}' style='height:34px;' />
+          </div>
+          <button type='button' class='td-btn sm primary' data-action='comp-cfg-apply-dnd' style='height:34px;align-self:flex-end;'>应用</button>
+        </div>
+      </div>`;
+  } else {
+    tabBodyHtml = `
+      <div class='td-field'>
+        <label class='td-label'>独立轻量 API（可选）</label>
+        <select class='td-select' id='td-comp-cfg-api-target' style='height:36px;font-size:13px;'>
+          <option value='' ${!cfg.apiTarget ? 'selected' : ''}>跟随 AI 编辑共享配置</option>
+          <option value='host' ${cfg.apiTarget === 'host' ? 'selected' : ''}>跟随酒馆当前连接</option>
+          ${getCustomApiList().map((api) => {
+            const val = `${CUSTOM_API_PREFIX}${api.id}`;
+            return `<option value='${escapeHtml(val)}' ${cfg.apiTarget === val ? 'selected' : ''}>${escapeHtml(api.name)}</option>`;
+          }).join('')}
+        </select>
+      </div>
+      <div class='td-field'>
+        <label class='td-label'>轻量模型覆写（可选，自动保存）</label>
+        <input class='td-input' id='td-comp-cfg-model' type='text' placeholder='留空使用所选 API 默认模型' value='${escapeHtml(cfg.model || '')}' style='height:36px;font-size:13px;' />
+      </div>
+      <div class='td-setting-desc' style='line-height:1.55;padding:8px 10px;border-radius:10px;background:var(--td-surface);border:1px solid var(--td-border);'>
+        建议为陪伴助手单独指定低价快速模型（如 flash / mini），对话、长期记忆压缩与主动 AI 搭话均会优先使用此处设置，并按渠道级计入「API 管理 → 额度与记录」。
+      </div>`;
+  }
+
+  modalLayerEl.innerHTML = `
+    <div class='td-modal td-modal-tall'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.messageSquare} 陪伴助手</div>
+        <div class='td-modal-head-actions'>
+          <button type='button' class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
+        </div>
+      </div>
+      <div class='td-modal-body' style='gap:9px;'>
+        <div class='td-comp-hero'>
+          <div class='td-comp-hero-top'>
+            <div style='min-width:0;flex:1;display:flex;flex-direction:column;gap:3px;'>
+              <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>
+                <span class='td-comp-hero-name'>${escapeHtml(cfg.nickname)}</span>
+                <span class='td-mode-tag ${cfg.enabled ? (cfg.mode === 'ai' ? 'ok' : 'multi') : 'is-ignored'}'>${cfg.enabled ? (cfg.mode === 'ai' ? 'AI 驱动' : '纯本地') : '已关闭'}</span>
+              </div>
+              <div class='td-setting-desc' style='margin:0;'>${escapeHtml(curPersona.name)} · ${escapeHtml(curPersona.desc)}</div>
+            </div>
+            <button type='button' class='td-switch ${cfg.enabled ? 'on' : ''}' data-action='comp-cfg-toggle' title='启用或关闭陪伴助手'></button>
+          </div>
+          <div class='td-pv-seg' style='width:100%;display:grid;grid-template-columns:1fr 1fr;'>
+            <button type='button' class='td-pv-seg-btn ${cfg.mode === 'local' ? 'active' : ''}' data-action='comp-cfg-mode' data-mode='local'>本地模式（零消耗）</button>
+            <button type='button' class='td-pv-seg-btn ${cfg.mode === 'ai' ? 'active' : ''}' data-action='comp-cfg-mode' data-mode='ai'>AI 驱动（记忆+联动）</button>
+          </div>
+          <div class='td-dual-btn-row'>
+            <button type='button' class='td-btn sm primary' data-action='comp-open-chat'>${ICONS.messageSquare} 立即聊天</button>
+            <button type='button' class='td-btn sm' data-action='comp-open-memory'>${ICONS.database} 记忆管理</button>
+          </div>
+        </div>
+
+        <div class='td-source-tabs cols-3'>
+          <button type='button' class='td-source-tab ${tab === 'persona' ? 'active' : ''}' data-action='comp-center-tab' data-tab='persona'>人设与台词</button>
+          <button type='button' class='td-source-tab ${tab === 'interact' ? 'active' : ''}' data-action='comp-center-tab' data-tab='interact'>互动与节奏</button>
+          <button type='button' class='td-source-tab ${tab === 'model' ? 'active' : ''}' data-action='comp-center-tab' data-tab='model'>模型与连接</button>
+        </div>
+
+        <div style='display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;'>${tabBodyHtml}</div>
+      </div>
+      <div class='td-modal-foot'>
+        <button type='button' class='td-btn primary' data-action='close-modal'>完成</button>
+      </div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
 export const companionUiModule = {
+  renderModal(m, modalLayerEl) {
+    if (m.type === 'companionCenter') {
+      renderCompanionCenterModal(m, modalLayerEl);
+      return true;
+    }
+    return false;
+  },
+
   renderPreview(previewLayerEl) {
     const pc = state.previewCtx;
     if (!pc || pc.type !== 'companionChat') return false;
@@ -1352,6 +1530,103 @@ export const companionUiModule = {
   },
 
   handleClick(e, actionEl, action) {
+    if (action === 'open-companion-center') {
+      state.modal = { type: 'companionCenter', tab: 'persona' };
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'comp-center-tab' && state.modal?.type === 'companionCenter') {
+      const nextTab = actionEl.getAttribute('data-tab');
+      if (['persona', 'interact', 'model'].includes(nextTab)) {
+        state.modal.tab = nextTab;
+        uiCtx.renderModal();
+      }
+      return true;
+    }
+    if (action === 'comp-cfg-toggle') {
+      const cfg = getCompanionConfig();
+      const next = !cfg.enabled;
+      updateCompanionConfig({ enabled: next });
+      if (next) initCompanion();
+      else destroyCompanion();
+      if (state.modal?.type === 'companionCenter') uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'comp-cfg-mode') {
+      const mode = actionEl.getAttribute('data-mode') === 'ai' ? 'ai' : 'local';
+      updateCompanionConfig({ mode });
+      if (state.modal?.type === 'companionCenter') uiCtx.renderModal();
+      notify('success', mode === 'ai' ? '已切换为 AI 驱动陪伴模式' : '已切换为纯本地陪伴模式');
+      return true;
+    }
+    if (action === 'comp-cfg-flag') {
+      const key = actionEl.getAttribute('data-key');
+      if (['greetOnOpen', 'careLongPlay', 'proactive', 'dndEnabled', 'proactiveAllowAi'].includes(key)) {
+        const cfg = getCompanionConfig();
+        const nextVal = !cfg[key];
+        updateCompanionConfig({ [key]: nextVal });
+        initCompanion();
+        if (state.modal?.type === 'companionCenter') uiCtx.renderModal();
+      }
+      return true;
+    }
+    if (action === 'comp-cfg-proactive-level') {
+      const raw = actionEl.getAttribute('data-level');
+      const level = ['soft', 'normal', 'lively'].includes(raw) ? raw : 'normal';
+      updateCompanionConfig({ proactiveLevel: level });
+      initCompanion();
+      if (state.modal?.type === 'companionCenter') uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'comp-cfg-test-proactive') {
+      triggerProactiveCompanionNow();
+      return true;
+    }
+    if (action === 'comp-cfg-apply-dnd') {
+      const ml = uiCtx.getModalLayer();
+      const sRaw = Math.max(0, Math.min(23, Math.floor(Number(ml?.querySelector('#td-comp-cfg-dnd-start')?.value) || 0)));
+      const eRaw = Math.max(0, Math.min(23, Math.floor(Number(ml?.querySelector('#td-comp-cfg-dnd-end')?.value) || 0)));
+      updateCompanionConfig({ dndStartHour: sRaw, dndEndHour: eRaw });
+      notify('success', `已更新免打扰时段：${sRaw}:00 ~ ${eRaw}:00`);
+      return true;
+    }
+    if (action === 'comp-cfg-save-limit') {
+      const ml = uiCtx.getModalLayer();
+      const val = Math.max(0, Math.min(50, Math.floor(Number(ml?.querySelector('#td-comp-cfg-proactive-limit')?.value) || 0)));
+      updateCompanionConfig({ proactiveAiDailyLimit: val });
+      notify('success', `已更新每日主动 AI 上限：${val === 0 ? '不限制' : `${val} 次`}`);
+      return true;
+    }
+    if (action === 'comp-cfg-reset-persona') {
+      const cfg = getCompanionConfig();
+      if (cfg.personaId === 'custom') return true;
+      const nextOverrides = Object.assign({}, cfg.personaOverrides || {});
+      delete nextOverrides[cfg.personaId];
+      updateCompanionConfig({ personaOverrides: nextOverrides });
+      if (state.modal?.type === 'companionCenter') uiCtx.renderModal();
+      notify('info', '已恢复该内置人格的默认设定');
+      return true;
+    }
+    if (action === 'comp-cfg-save') {
+      const ml = uiCtx.getModalLayer();
+      const cfg = getCompanionConfig();
+      const nick = (ml?.querySelector('#td-comp-cfg-nick')?.value || '').trim() || '小酒';
+      const personaId = ml?.querySelector('#td-comp-cfg-persona')?.value || cfg.personaId;
+      const promptVal = (ml?.querySelector('#td-comp-cfg-prompt')?.value ?? '').trim();
+      let customPersona = cfg.customPersona;
+      const personaOverrides = Object.assign({}, cfg.personaOverrides || {});
+      if (personaId === 'custom') {
+        customPersona = promptVal;
+      } else {
+        const defPrompt = (COMPANION_PERSONAS.find((p) => p.id === personaId)?.prompt || '').trim();
+        if (!promptVal || promptVal === defPrompt) delete personaOverrides[personaId];
+        else personaOverrides[personaId] = promptVal;
+      }
+      updateCompanionConfig({ nickname: nick, personaId, customPersona, personaOverrides });
+      if (state.modal?.type === 'companionCenter') uiCtx.renderModal();
+      notify('success', `已保存「${nick}」的人设设定`);
+      return true;
+    }
     if (action === 'comp-bubble-close') { hideCompanionBubble(); return true; }
     if (action === 'comp-open-chat') { openCompanionChat(); return true; }
     if (action === 'comp-cta') {
@@ -1526,6 +1801,36 @@ export const companionUiModule = {
   handleInput(e) {
     if (e.target?.id === 'td-comp-input' && state.previewCtx?.type === 'companionChat') {
       state.previewCtx.draft = e.target.value;
+      return true;
+    }
+    if (e.target?.id === 'td-comp-cfg-model' && state.modal?.type === 'companionCenter') {
+      const nextModel = String(e.target.value || '').trim();
+      if (compModelSaveTimer) clearTimeout(compModelSaveTimer);
+      compModelSaveTimer = setTimeout(() => {
+        compModelSaveTimer = null;
+        if (getCompanionConfig().model !== nextModel) updateCompanionConfig({ model: nextModel });
+      }, 300);
+      return true;
+    }
+    return false;
+  },
+
+  handleChange(e) {
+    const target = e.target;
+    if (!target || state.modal?.type !== 'companionCenter') return false;
+    if (target.id === 'td-comp-cfg-persona') {
+      updateCompanionConfig({ personaId: target.value });
+      uiCtx.renderModal();
+      return true;
+    }
+    if (target.id === 'td-comp-cfg-api-target') {
+      updateCompanionConfig({ apiTarget: String(target.value || '').trim() });
+      return true;
+    }
+    if (target.id === 'td-comp-cfg-model') {
+      if (compModelSaveTimer) { clearTimeout(compModelSaveTimer); compModelSaveTimer = null; }
+      const nextModel = String(target.value || '').trim();
+      if (getCompanionConfig().model !== nextModel) updateCompanionConfig({ model: nextModel });
       return true;
     }
     return false;

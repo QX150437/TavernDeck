@@ -6,14 +6,11 @@ import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
 import {
   ICONS, TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS, uiCtx,
 } from './ui-common.js';
-import { CUSTOM_API_PREFIX, getCustomApiList } from './api-manager.js';
-import {
-  COMPANION_PERSONAS, getCompanionConfig, getActivePersonaPrompt, getProactiveAiTodayCount,
-  initCompanion, destroyCompanion, triggerProactiveCompanionNow,
-} from './ui-companion.js';
 import { renderAssistTagRepairSectionHtml } from './ui-tag-repair.js';
 
-let compModelSaveTimer = null;
+let fsGuardBound = false;
+let origViewportContent = null;
+let fsWasPortrait = false;
 
 function getBrowserFullscreenEl() {
   if (typeof document === 'undefined') return null;
@@ -32,19 +29,136 @@ function isBrowserFullscreenSupported() {
   );
 }
 
+function isPortraitViewport() {
+  try {
+    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.type === 'string') {
+      return screen.orientation.type.startsWith('portrait');
+    }
+  } catch (e) {}
+  return typeof window !== 'undefined' ? window.innerHeight >= window.innerWidth : true;
+}
+
+function tryLockPortraitOrientation() {
+  try {
+    if (typeof screen === 'undefined' || !screen.orientation || typeof screen.orientation.lock !== 'function') return;
+    if (state.store?.settings?.browserFullscreenLockPortrait === false) return;
+    if (!fsWasPortrait) return;
+    Promise.resolve(screen.orientation.lock('portrait-primary')).catch(() => {
+      try {
+        Promise.resolve(screen.orientation.lock('portrait')).catch(() => {});
+      } catch (e) {}
+    });
+  } catch (e) {}
+}
+
+function tryUnlockOrientation() {
+  try {
+    if (typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.unlock === 'function') {
+      screen.orientation.unlock();
+    }
+  } catch (e) {}
+}
+
+function syncViewportFitCover(enabled) {
+  if (typeof document === 'undefined') return;
+  const meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) return;
+  if (enabled) {
+    if (origViewportContent === null) origViewportContent = meta.getAttribute('content') || '';
+    const cur = meta.getAttribute('content') || '';
+    if (!/viewport-fit\s*=/i.test(cur)) {
+      meta.setAttribute('content', cur ? `${cur}, viewport-fit=cover` : 'width=device-width, initial-scale=1, viewport-fit=cover');
+    }
+  } else if (origViewportContent !== null) {
+    meta.setAttribute('content', origViewportContent);
+    origViewportContent = null;
+  }
+}
+
+function syncBrowserFullscreenEffects() {
+  if (typeof document === 'undefined') return;
+  const inFs = !!getBrowserFullscreenEl();
+  const notchSafe = !!state.store?.settings?.browserFullscreenNotchSafe;
+  const applyNotch = inFs && notchSafe;
+  document.documentElement.classList.toggle('td-browser-fs-notch-safe', applyNotch);
+  syncViewportFitCover(applyNotch);
+  if (inFs) {
+    tryLockPortraitOrientation();
+  } else {
+    tryUnlockOrientation();
+  }
+}
+
+function onBrowserFsChange() {
+  syncBrowserFullscreenEffects();
+  const btn = uiCtx.getModalLayer()?.querySelector("[data-role='browser-fs-btn']");
+  if (btn) {
+    const inFs = !!getBrowserFullscreenEl();
+    btn.classList.toggle('primary', inFs);
+    btn.innerHTML = inFs ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`;
+  }
+  setTimeout(() => uiCtx.repositionUI?.(), 100);
+}
+
+function onBrowserFsVisibilityChange() {
+  if (document.visibilityState !== 'visible') return;
+  if (!getBrowserFullscreenEl()) return;
+  syncBrowserFullscreenEffects();
+  [120, 400].forEach((ms) => {
+    setTimeout(() => {
+      if (getBrowserFullscreenEl()) {
+        tryLockPortraitOrientation();
+        uiCtx.repositionUI?.();
+      }
+    }, ms);
+  });
+}
+
+export function initBrowserFullscreenGuard() {
+  if (fsGuardBound || typeof document === 'undefined') return;
+  fsGuardBound = true;
+  document.addEventListener('fullscreenchange', onBrowserFsChange);
+  document.addEventListener('webkitfullscreenchange', onBrowserFsChange);
+  document.addEventListener('visibilitychange', onBrowserFsVisibilityChange);
+}
+
+export function destroyBrowserFullscreenGuard() {
+  if (!fsGuardBound || typeof document === 'undefined') return;
+  fsGuardBound = false;
+  document.removeEventListener('fullscreenchange', onBrowserFsChange);
+  document.removeEventListener('webkitfullscreenchange', onBrowserFsChange);
+  document.removeEventListener('visibilitychange', onBrowserFsVisibilityChange);
+  document.documentElement.classList.remove('td-browser-fs-notch-safe');
+  syncViewportFitCover(false);
+}
+
 async function toggleBrowserFullscreen() {
   const fsEl = getBrowserFullscreenEl();
   if (fsEl) {
+    tryUnlockOrientation();
     if (typeof document.exitFullscreen === 'function') await document.exitFullscreen();
     else if (typeof document.webkitExitFullscreen === 'function') await document.webkitExitFullscreen();
     else if (typeof document.msExitFullscreen === 'function') await document.msExitFullscreen();
+    document.documentElement.classList.remove('td-browser-fs-notch-safe');
+    syncViewportFitCover(false);
     return false;
   }
+  fsWasPortrait = isPortraitViewport();
   const el = document.documentElement;
-  if (typeof el.requestFullscreen === 'function') await el.requestFullscreen();
-  else if (typeof el.webkitRequestFullscreen === 'function') await el.webkitRequestFullscreen();
-  else if (typeof el.msRequestFullscreen === 'function') await el.msRequestFullscreen();
-  else throw new Error('当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”使用）');
+  if (typeof el.requestFullscreen === 'function') {
+    try {
+      await el.requestFullscreen({ navigationUI: 'hide' });
+    } catch (e) {
+      await el.requestFullscreen();
+    }
+  } else if (typeof el.webkitRequestFullscreen === 'function') {
+    await el.webkitRequestFullscreen();
+  } else if (typeof el.msRequestFullscreen === 'function') {
+    await el.msRequestFullscreen();
+  } else {
+    throw new Error('当前浏览器不支持网页全屏 API（iOS Safari 可尝试“添加到主屏幕”使用）');
+  }
+  syncBrowserFullscreenEffects();
   return true;
 }
 
@@ -73,14 +187,14 @@ export const assistUiModule = {
     if (m.type !== 'assistCenter') return false;
     const prevScroll = modalLayerEl.querySelector('.td-modal-body')?.scrollTop || 0;
     const s = state.store.settings;
-    const comp = getCompanionConfig();
-    const curPersona = COMPANION_PERSONAS.find((p) => p.id === comp.personaId) || COMPANION_PERSONAS[0];
 
     const collapseNative = !!s.collapseNativePresetSettings;
     const renderNativeOnToggle = !!s.renderNativeOnToggle;
     const autoScrollBottom = !!s.autoScrollToBottomOnChatOpen;
     const autoScrollNewTop = !!s.autoScrollToNewMessageTop;
     const enableSelQuickBar = s.enableSelectionQuickBar !== false;
+    const lockPortrait = s.browserFullscreenLockPortrait !== false;
+    const notchSafe = !!s.browserFullscreenNotchSafe;
     const takeoverNativeToast = !!s.takeoverNativeToast;
     const nativeToastThemeObj = NATIVE_TOAST_THEME_OPTIONS.find((o) => o.id === (s.nativeToastTheme || 'glass')) || NATIVE_TOAST_THEME_OPTIONS[0];
     const nativeToastPosObj = NATIVE_TOAST_POS_OPTIONS.find((o) => o.id === (s.nativeToastPosition || 'top-right')) || NATIVE_TOAST_POS_OPTIONS[0];
@@ -103,153 +217,30 @@ export const assistUiModule = {
           </div>
         </div>
         <div class='td-modal-body' style='overflow-anchor:none;'>
-          <details class='td-storage-card td-storage-module' ${m.secCompanionOpen ? 'open' : ''}>
-            <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secCompanionOpen'>
-              <span class='td-storage-module-title'>陪伴助手</span>
-              <span class='td-mode-tag ${comp.enabled ? 'ok' : 'is-ignored'}' data-role='assist-comp-badge'>${comp.enabled ? `${comp.mode === 'ai' ? 'AI' : '本地'} · ${escapeHtml(comp.nickname)}` : '已关闭'}</span>
-            </summary>
-            <div class='td-storage-module-body'>
-              <div class='td-dual-btn-row'>
-                <button type='button' class='td-btn sm primary' data-action='comp-open-chat'>${ICONS.messageSquare} 和 ${escapeHtml(comp.nickname)} 聊天</button>
-                <button type='button' class='td-btn sm' data-action='comp-open-memory'>${ICONS.database} 记忆管理</button>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>启用陪伴助手</div>
-                  <div class='td-setting-desc'>长按悬浮球可快速唤起问候或对话（API 报错气泡优先，互不遮挡）</div>
-                </div>
-                <button type='button' class='td-switch ${comp.enabled ? 'on' : ''}' data-action='assist-comp-toggle'></button>
-              </div>
-              <div class='td-setting-row'>
-                <div style='flex:1;min-width:0;'>
-                  <div class='td-setting-title'>运行模式</div>
-                  <div class='td-setting-desc'>本地模式零消耗；AI 模式支持自由对话、持久压缩记忆与插件联动</div>
-                </div>
-                <div class='td-pv-seg'>
-                  <button type='button' class='td-pv-seg-btn ${comp.mode === 'local' ? 'active' : ''}' data-action='assist-comp-mode' data-mode='local'>本地</button>
-                  <button type='button' class='td-pv-seg-btn ${comp.mode === 'ai' ? 'active' : ''}' data-action='assist-comp-mode' data-mode='ai'>AI 驱动</button>
-                </div>
-              </div>
-              <div class='td-form-grid'>
-                <div class='td-field'>
-                  <label class='td-label'>助手昵称</label>
-                  <input class='td-input' id='td-assist-comp-nick' type='text' value='${escapeHtml(comp.nickname)}' style='height:34px;font-size:13px;' />
-                </div>
-                <div class='td-field'>
-                  <label class='td-label'>内置人格</label>
-                  <select class='td-select' id='td-assist-comp-persona' style='height:34px;font-size:13px;'>
-                    ${COMPANION_PERSONAS.map((p) => `<option value='${escapeHtml(p.id)}' ${p.id === comp.personaId ? 'selected' : ''}>${escapeHtml(p.name)}（${escapeHtml(p.desc)}）</option>`).join('')}
-                  </select>
-                </div>
-              </div>
-              <div class='td-field'>
-                <div class='td-ai-sec-row'>
-                  <label class='td-label' style='margin:0;'>${curPersona.id === 'custom' ? '自定义人格设定（AI 模式生效）' : `${escapeHtml(curPersona.name)} · 人格提示词（可自定义）`}</label>
-                  ${curPersona.id !== 'custom' && comp.personaOverrides?.[curPersona.id]
-                    ? `<button type='button' class='td-chip sm' data-action='assist-comp-reset-persona'>恢复默认</button>`
-                    : ''}
-                </div>
-                <textarea class='td-textarea td-scroll' id='td-assist-comp-persona-prompt' style='min-height:76px;height:88px;font-family:inherit;font-size:12.5px;' placeholder='描述TA的性格、说话方式、对你的称呼...'>${escapeHtml(curPersona.id === 'custom' ? comp.customPersona : getActivePersonaPrompt(comp))}</textarea>
-              </div>
-              <div class='td-dual-btn-row'>
-                <button type='button' class='td-btn sm' data-action='comp-open-lines'>自定义本地台词 (${comp.customLines.length})</button>
-                <button type='button' class='td-btn sm primary' data-action='assist-comp-save'>${ICONS.save} 保存助手设定</button>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>时段问候与久玩提醒</div>
-                  <div class='td-setting-desc'>打开时轻声问候，连续活跃 ${comp.careLongPlayMin} 分钟提醒休息</div>
-                </div>
-                <div style='display:flex;gap:8px;align-items:center;'>
-                  <button type='button' class='td-switch ${comp.greetOnOpen ? 'on' : ''}' data-action='assist-comp-flag' data-key='greetOnOpen' title='时段问候'></button>
-                  <button type='button' class='td-switch ${comp.careLongPlay ? 'on' : ''}' data-action='assist-comp-flag' data-key='careLongPlay' title='久玩提醒'></button>
-                </div>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>主动互动（主动搭话）</div>
-                  <div class='td-setting-desc'>开启后会在安静时按频率主动探头搭话（AI 模式将结合记忆生成）</div>
-                </div>
-                <button type='button' class='td-switch ${comp.proactive ? 'on' : ''}' data-action='assist-comp-flag' data-key='proactive'></button>
-              </div>
-              <div class='td-size-box' data-role='assist-comp-proactive-box' style='display:${comp.proactive ? 'flex' : 'none'};'>
-                <div class='td-size-box-head'>
-                  <span class='td-setting-title'>主动意愿（随机节律 · 深夜自动放缓）</span>
-                  <button type='button' class='td-chip sm' data-action='assist-comp-test-proactive'>试一句</button>
-                </div>
-                <div class='td-pv-seg' style='width:100%;display:grid;grid-template-columns:1fr 1fr 1fr;'>
-                  <button type='button' class='td-pv-seg-btn ${comp.proactiveLevel === 'soft' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='soft'>轻柔</button>
-                  <button type='button' class='td-pv-seg-btn ${(comp.proactiveLevel || 'normal') === 'normal' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='normal'>适中</button>
-                  <button type='button' class='td-pv-seg-btn ${comp.proactiveLevel === 'lively' ? 'active' : ''}' data-action='assist-comp-proactive-level' data-level='lively'>活跃</button>
-                </div>
-                <div class='td-setting-row' style='padding:6px 8px;'>
-                  <div>
-                    <div class='td-setting-title' style='font-size:12px;'>允许主动搭话调用 AI（双闸门）</div>
-                    <div class='td-setting-desc'>默认关闭仅走本地台词；今日主动 AI：${getProactiveAiTodayCount()}${comp.proactiveAiDailyLimit > 0 ? ` / ${comp.proactiveAiDailyLimit}` : ''} 次</div>
-                  </div>
-                  <button type='button' class='td-switch sm ${comp.proactiveAllowAi ? 'on' : ''}' data-action='assist-comp-flag' data-key='proactiveAllowAi'></button>
-                </div>
-                ${comp.proactiveAllowAi ? `
-                  <div class='td-size-inputs'>
-                    <div class='td-size-input-col'>
-                      <span class='td-label' style='font-size:11px;'>每日主动 AI 上限 (0不限)</span>
-                      <input class='td-input' id='td-assist-comp-proactive-limit' type='number' min='0' max='50' value='${comp.proactiveAiDailyLimit}' style='height:32px;font-size:12.5px;' />
-                    </div>
-                    <button type='button' class='td-btn sm primary' data-action='assist-comp-save' style='height:32px;align-self:flex-end;'>保存</button>
-                  </div>` : ''}
-              </div>
-              <div class='td-form-grid'>
-                <div class='td-field'>
-                  <label class='td-label'>独立轻量 API（可选）</label>
-                  <select class='td-select' id='td-assist-comp-api-target' style='height:34px;font-size:12.5px;'>
-                    <option value='' ${!comp.apiTarget ? 'selected' : ''}>跟随 AI 编辑配置</option>
-                    <option value='host' ${comp.apiTarget === 'host' ? 'selected' : ''}>跟随酒馆当前连接</option>
-                    ${getCustomApiList().map((api) => {
-                      const val = `${CUSTOM_API_PREFIX}${api.id}`;
-                      return `<option value='${escapeHtml(val)}' ${comp.apiTarget === val ? 'selected' : ''}>${escapeHtml(api.name)}</option>`;
-                    }).join('')}
-                  </select>
-                </div>
-                <div class='td-field'>
-                  <label class='td-label'>轻量模型覆写（可选）</label>
-                  <input class='td-input' id='td-assist-comp-model' type='text' placeholder='留空使用默认模型' value='${escapeHtml(comp.model || '')}' style='height:34px;font-size:12.5px;' />
-                </div>
-              </div>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>免打扰时段</div>
-                  <div class='td-setting-desc'>时段内不自动问候、提醒或主动搭话（不影响长按互动与 API 报错气泡）</div>
-                </div>
-                <button type='button' class='td-switch ${comp.dndEnabled ? 'on' : ''}' data-action='assist-comp-flag' data-key='dndEnabled'></button>
-              </div>
-              <div class='td-size-box' data-role='assist-comp-dnd-box' style='display:${comp.dndEnabled ? 'flex' : 'none'};'>
-                <div class='td-size-inputs'>
-                  <div class='td-size-input-col'>
-                    <span class='td-label'>开始 (0~23点)</span>
-                    <input class='td-input' id='td-assist-comp-dnd-start' type='number' min='0' max='23' value='${comp.dndStartHour}' style='height:34px;' />
-                  </div>
-                  <div class='td-size-input-col'>
-                    <span class='td-label'>结束 (0~23点)</span>
-                    <input class='td-input' id='td-assist-comp-dnd-end' type='number' min='0' max='23' value='${comp.dndEndHour}' style='height:34px;' />
-                  </div>
-                  <button type='button' class='td-btn sm primary' data-action='assist-comp-apply-dnd' style='height:34px;align-self:flex-end;'>应用</button>
-                </div>
-              </div>
-            </div>
-          </details>
-
           <details class='td-storage-card td-storage-module' ${m.secNativeOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secNativeOpen'>
               <span class='td-storage-module-title'>酒馆原生界面辅助</span>
               <span class='td-src-badge' data-role='assist-native-badge'>已开 ${nativeCount}/6</span>
             </summary>
             <div class='td-storage-module-body'>
-              <div class='td-setting-row'>
-                <div>
-                  <div class='td-setting-title'>浏览器网页全屏</div>
-                  <div class='td-setting-desc'>隐藏浏览器地址栏与标签页（部分移动端浏览器可能不支持）</div>
+              <div class='td-setting-row' style='flex-direction:column;align-items:stretch;gap:8px;'>
+                <div style='display:flex;align-items:center;justify-content:space-between;gap:12px;'>
+                  <div>
+                    <div class='td-setting-title'>浏览器网页全屏</div>
+                    <div class='td-setting-desc'>隐藏浏览器地址栏与标签页（部分移动端浏览器可能不支持）</div>
+                  </div>
+                  <button type='button' class='td-btn sm ${isBrowserFs ? 'primary' : ''}' data-action='toggle-browser-fullscreen' data-role='browser-fs-btn'>${isBrowserFs ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`}</button>
                 </div>
-                <button type='button' class='td-btn sm ${isBrowserFs ? 'primary' : ''}' data-action='toggle-browser-fullscreen' data-role='browser-fs-btn'>${isBrowserFs ? `${ICONS.minimize} 退出全屏` : `${ICONS.maximize} 进入全屏`}</button>
+                <div style='display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed var(--td-border);font-size:12px;'>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-browser-fs-lock-portrait' ${lockPortrait ? 'checked' : ''} />
+                    <span>锁定竖屏防切后台变横屏</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-browser-fs-notch-safe' ${notchSafe ? 'checked' : ''} />
+                    <span>刘海屏 / 安全区留白适配</span>
+                  </span>
+                </div>
               </div>
               <div class='td-setting-row'>
                 <div>
@@ -427,111 +418,23 @@ export const assistUiModule = {
       if (sec) state.modal[sec] = !state.modal[sec];
       return true;
     }
-    if (action === 'assist-comp-toggle') {
-      const cfg = getCompanionConfig();
-      const next = !cfg.enabled;
-      state.store.settings.companionConfig = Object.assign({}, cfg, { enabled: next });
+    if (action === 'toggle-browser-fs-lock-portrait') {
+      const nextVal = !!actionEl.checked;
+      state.store.settings.browserFullscreenLockPortrait = nextVal;
       saveStore(state.store);
-      if (next) initCompanion();
-      else destroyCompanion();
-      uiCtx.renderModal();
-      return true;
-    }
-    if (action === 'assist-comp-mode') {
-      const mode = actionEl.getAttribute('data-mode') === 'ai' ? 'ai' : 'local';
-      const cfg = getCompanionConfig();
-      state.store.settings.companionConfig = Object.assign({}, cfg, { mode });
-      saveStore(state.store);
-      uiCtx.renderModal();
-      notify('success', mode === 'ai' ? '已切换为 AI 驱动陪伴模式' : '已切换为纯本地陪伴模式');
-      return true;
-    }
-    if (action === 'assist-comp-flag') {
-      const key = actionEl.getAttribute('data-key');
-      if (key === 'greetOnOpen' || key === 'careLongPlay' || key === 'proactive' || key === 'dndEnabled' || key === 'proactiveAllowAi') {
-        const cfg = getCompanionConfig();
-        const nextVal = !cfg[key];
-        state.store.settings.companionConfig = Object.assign({}, cfg, { [key]: nextVal });
-        saveStore(state.store);
-        actionEl.classList.toggle('on', nextVal);
-        if (key === 'proactive') {
-          const box = modalLayerEl?.querySelector("[data-role='assist-comp-proactive-box']");
-          if (box) box.style.display = nextVal ? 'flex' : 'none';
-          notify('info', nextVal ? '已开启自然主动搭话' : '已关闭主动搭话');
-        }
-        if (key === 'proactiveAllowAi') {
-          uiCtx.renderModal();
-          notify('info', nextVal ? '已允许主动搭话调用 AI（受每日上限保护）' : '已切换为主动搭话仅走本地台词');
-        }
-        if (key === 'dndEnabled') {
-          const box = modalLayerEl?.querySelector("[data-role='assist-comp-dnd-box']");
-          if (box) box.style.display = nextVal ? 'flex' : 'none';
-          notify('info', nextVal ? `已开启免打扰（${cfg.dndStartHour}:00 ~ ${cfg.dndEndHour}:00）` : '已关闭免打扰时段');
-        }
-        initCompanion();
+      if (getBrowserFullscreenEl()) {
+        if (nextVal) tryLockPortraitOrientation();
+        else tryUnlockOrientation();
       }
+      notify('info', nextVal ? '已开启：网页全屏锁定竖屏方向' : '已关闭：网页全屏方向锁定');
       return true;
     }
-    if (action === 'assist-comp-apply-dnd') {
-      const sRaw = Math.max(0, Math.min(23, Math.floor(Number(modalLayerEl?.querySelector('#td-assist-comp-dnd-start')?.value) || 0)));
-      const eRaw = Math.max(0, Math.min(23, Math.floor(Number(modalLayerEl?.querySelector('#td-assist-comp-dnd-end')?.value) || 0)));
-      const cfg = getCompanionConfig();
-      state.store.settings.companionConfig = Object.assign({}, cfg, { dndStartHour: sRaw, dndEndHour: eRaw });
+    if (action === 'toggle-browser-fs-notch-safe') {
+      const nextVal = !!actionEl.checked;
+      state.store.settings.browserFullscreenNotchSafe = nextVal;
       saveStore(state.store);
-      notify('success', `已更新免打扰时段：${sRaw}:00 ~ ${eRaw}:00`);
-      return true;
-    }
-    if (action === 'assist-comp-proactive-level') {
-      const rawLevel = actionEl.getAttribute('data-level');
-      const level = ['soft', 'normal', 'lively'].includes(rawLevel) ? rawLevel : 'normal';
-      const cfg = getCompanionConfig();
-      state.store.settings.companionConfig = Object.assign({}, cfg, { proactiveLevel: level });
-      saveStore(state.store);
-      initCompanion();
-      uiCtx.renderModal();
-      return true;
-    }
-    if (action === 'assist-comp-test-proactive') {
-      triggerProactiveCompanionNow();
-      return true;
-    }
-    if (action === 'assist-comp-reset-persona') {
-      const cfg = getCompanionConfig();
-      if (cfg.personaId === 'custom') return true;
-      const nextOverrides = Object.assign({}, cfg.personaOverrides || {});
-      delete nextOverrides[cfg.personaId];
-      state.store.settings.companionConfig = Object.assign({}, cfg, { personaOverrides: nextOverrides });
-      saveStore(state.store);
-      uiCtx.renderModal();
-      notify('info', '已恢复该内置人格的默认设定');
-      return true;
-    }
-    if (action === 'assist-comp-save') {
-      const cfg = getCompanionConfig();
-      const nick = (modalLayerEl?.querySelector('#td-assist-comp-nick')?.value || '').trim() || '小酒';
-      const personaId = modalLayerEl?.querySelector('#td-assist-comp-persona')?.value || cfg.personaId;
-      const promptEl = modalLayerEl?.querySelector('#td-assist-comp-persona-prompt');
-      const promptVal = promptEl ? promptEl.value.trim() : '';
-      const apiTarget = modalLayerEl?.querySelector('#td-assist-comp-api-target')?.value ?? cfg.apiTarget;
-      const model = (modalLayerEl?.querySelector('#td-assist-comp-model')?.value ?? cfg.model).trim();
-      const limitEl = modalLayerEl?.querySelector('#td-assist-comp-proactive-limit');
-      const proactiveAiDailyLimit = limitEl ? Math.max(0, Math.min(50, Math.floor(Number(limitEl.value) || 0))) : cfg.proactiveAiDailyLimit;
-      let customPersona = cfg.customPersona;
-      const personaOverrides = Object.assign({}, cfg.personaOverrides || {});
-      if (personaId === 'custom') {
-        customPersona = promptVal;
-      } else {
-        const defPrompt = (COMPANION_PERSONAS.find((p) => p.id === personaId)?.prompt || '').trim();
-        if (!promptVal || promptVal === defPrompt) delete personaOverrides[personaId];
-        else personaOverrides[personaId] = promptVal;
-      }
-      state.store.settings.companionConfig = Object.assign({}, cfg, {
-        nickname: nick, personaId, customPersona, personaOverrides,
-        apiTarget, model, proactiveAiDailyLimit,
-      });
-      saveStore(state.store);
-      uiCtx.renderModal();
-      notify('success', `已保存「${nick}」的陪伴设定`);
+      syncBrowserFullscreenEffects();
+      notify('info', nextVal ? '已开启：全屏刘海屏安全区留白适配' : '已关闭：全屏刘海屏安全区留白适配');
       return true;
     }
     if (action === 'toggle-td-silent-toast') {
@@ -695,55 +598,11 @@ export const assistUiModule = {
     return false;
   },
 
-  handleInput(e) {
-    const target = e.target;
-    if (!target || state.modal?.type !== 'assistCenter') return false;
-    if (target.id === 'td-assist-comp-model') {
-      const nextModel = String(target.value || '').trim();
-      if (compModelSaveTimer) clearTimeout(compModelSaveTimer);
-      compModelSaveTimer = setTimeout(() => {
-        compModelSaveTimer = null;
-        const cfg = getCompanionConfig();
-        if (cfg.model !== nextModel) {
-          state.store.settings.companionConfig = Object.assign({}, cfg, { model: nextModel });
-          saveStore(state.store);
-        }
-      }, 300);
-      return true;
-    }
+  handleInput() {
     return false;
   },
 
-  handleChange(e) {
-    const target = e.target;
-    if (!target || state.modal?.type !== 'assistCenter') return false;
-    if (target.id === 'td-assist-comp-persona') {
-      const cfg = getCompanionConfig();
-      state.store.settings.companionConfig = Object.assign({}, cfg, { personaId: target.value });
-      saveStore(state.store);
-      uiCtx.renderModal();
-      return true;
-    }
-    if (target.id === 'td-assist-comp-api-target') {
-      const cfg = getCompanionConfig();
-      const apiTarget = String(target.value || '').trim();
-      state.store.settings.companionConfig = Object.assign({}, cfg, { apiTarget });
-      saveStore(state.store);
-      return true;
-    }
-    if (target.id === 'td-assist-comp-model') {
-      if (compModelSaveTimer) {
-        clearTimeout(compModelSaveTimer);
-        compModelSaveTimer = null;
-      }
-      const cfg = getCompanionConfig();
-      const nextModel = String(target.value || '').trim();
-      if (cfg.model !== nextModel) {
-        state.store.settings.companionConfig = Object.assign({}, cfg, { model: nextModel });
-        saveStore(state.store);
-      }
-      return true;
-    }
+  handleChange() {
     return false;
   },
 };

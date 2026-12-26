@@ -54,7 +54,7 @@ import { apiManagerUiModule } from './ui-api-manager.js';
 import {
   apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing, isApiMonitorBubbleOpen,
 } from './ui-api-monitor.js';
-import { assistUiModule } from './ui-assist.js';
+import { assistUiModule, initBrowserFullscreenGuard, destroyBrowserFullscreenGuard } from './ui-assist.js';
 import { tagRepairUiModule } from './ui-tag-repair.js';
 import {
   companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, hideCompanionBubble, triggerCompanionOrbInteraction,
@@ -493,6 +493,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     mvuViewer: { action: 'open-mvu-viewer', icon: ICONS.eye, label: 'MVU 变量查看', visible: inCharChat },
     favorites: { action: 'open-favorites', icon: ICONS.bookmark, label: '收藏夹' },
     notes: { action: 'open-notes', icon: ICONS.note, label: '聊天笔记' },
+    companion: { action: 'open-companion-center', icon: ICONS.messageSquare, label: '陪伴助手' },
     assistCenter: { action: 'open-assist-center', icon: ICONS.sparkles, label: '辅助中心' },
     snapshots: { action: 'open-snapshots', icon: ICONS.camera, label: '快照中心', badge: snapCount > 0 ? ` (${snapCount})` : '' },
     globalSearch: { action: 'open-global-search', icon: ICONS.code, label: '全局搜索' },
@@ -745,6 +746,7 @@ function describeCurrentUiLocation() {
       regexManager: '正则管理',
       globalSearch: '全局搜索',
       apiManager: 'API 管理',
+      companionCenter: '陪伴助手',
       assistCenter: '辅助中心',
       settings: '设置',
       storageManager: '存储空间',
@@ -1586,6 +1588,7 @@ export function mountUI() {
   });
 
   bindDragListeners();
+  initBrowserFullscreenGuard();
   initSelectionQuickBar();
   initApiMonitor();
   initCompanion();
@@ -1602,6 +1605,7 @@ export function mountUI() {
 
 export function cleanupDOM() {
   unbindDragListeners();
+  destroyBrowserFullscreenGuard();
   destroySelectionQuickBar();
   destroyApiMonitor();
   destroyCompanion();
