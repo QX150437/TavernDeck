@@ -43,7 +43,7 @@
    - **二次确认与禁用原生弹窗**：严禁直接调用 `window.alert` / `window.confirm` / `window.prompt`，统一使用 `src/ui-common.js` 导出的 `openConfirm` / `openPrompt` / `confirmBySetting`。所有删除、清空持久化数据、彻底删除回收站批次、丢弃未保存草稿等操作**必须接入二次确认**（可通过「设置 → 二次确认设置」按风险分类开关，高风险项默认开启：`deleteData` / `clearAndTrash` / `discardDraft` / `saveAndApply`，中低风险默认关闭：`unbindAndRemove` / `clearCacheAndLogs` / `clearAiInputs`）；变更确认弹窗优先通过 `details` 列出明细。
    - **复选框防误触**：所有带复选框的列表行与选项，统一**仅点击复选框本身**触发勾选，禁止整行点击切换。
    - **编辑防丢失与撤销/重做**：关闭未保存改动弹窗需接入 `confirmDirty` / `confirmDiscardDirtyModal`；长文本编辑器优先接入 `edit-draft.js` 自动草稿、撤销/重做历史栈、`ui-snippets.js` 快捷插入及 `ui-editor-search.js` 高亮查找替换。
-   - **耗时按钮 Loading 态**：涉及异步读写、数据加载、文件导出或接口请求的按钮，必须使用 `withBtnLoading` 包装，提供加载动画并防止重复点击。
+   - **耗时操作 Loading 态**：涉及异步读写、数据加载、文件导出或接口请求的按钮，必须使用 `withBtnLoading` 包装以提供加载动画并防止重复点击；列表级异步扫描、检索或防抖加载同样需在界面中展示明确的 Loading 状态。
    - **AI 请求与安全导出**：AI 请求需支持读秒、手动中止（`AbortController` + `stopGenerationById`）、后台运行返回弹出与报错详情查看；预设导出必须经过脱敏检查弹窗，导入预设/世界书需做重复检测。
    - **按钮排版与模块化折叠**：同一操作栏内按钮保持同尺寸（列表行统一 `.td-btn.sm` / `.td-btn.sm.icon-only`），双/四按钮并排优先使用 `.td-dual-btn-row`；设置与存储管理面板按功能使用 `.td-storage-module` 默认折叠展示并在折叠头展示状态摘要。
    - **图标与固定按钮**：统一使用 `ICONS` 线性 SVG；横向滚动筛选栏右侧的管理按钮统一使用 `.td-chip-bar-wrap` + `.td-bar-fixed-btn`，并通过 `data-scroll-bar` 保留横向滚动位置；长标题支持点击展示全文（`show-full-title`）。

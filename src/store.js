@@ -304,10 +304,14 @@ export function createDefaultStore() {
       orbStyle: 'indigo',
       orbImage: '',
       orbImageFit: 'cover',
+      orbShape: 'circle',
       groupTextColor: '',
       entryTextColor: '',
       customThemes: [],
       customOrbStyles: [],
+      customOrbShapes: [],
+      recentTools: [],
+      pinnedTools: [],
       collapseNativePresetSettings: false,
       renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
@@ -458,11 +462,21 @@ export function loadStore() {
       settings.orbImage = '';
     }
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
+    settings.orbShape = typeof raw.settings?.orbShape === 'string' && raw.settings.orbShape.trim() ? raw.settings.orbShape.trim() : 'circle';
     settings.customThemes = Array.isArray(raw.settings?.customThemes)
       ? raw.settings.customThemes.filter((t) => t && typeof t === 'object' && t.id && t.vars && typeof t.vars === 'object')
       : [];
     settings.customOrbStyles = Array.isArray(raw.settings?.customOrbStyles)
       ? raw.settings.customOrbStyles.filter((o) => o && typeof o === 'object' && o.id && o.bg)
+      : [];
+    settings.customOrbShapes = Array.isArray(raw.settings?.customOrbShapes)
+      ? raw.settings.customOrbShapes.filter((o) => o && typeof o === 'object' && o.id && o.svg)
+      : [];
+    settings.recentTools = Array.isArray(raw.settings?.recentTools)
+      ? raw.settings.recentTools.filter((x) => typeof x === 'string' && x).slice(0, 6)
+      : [];
+    settings.pinnedTools = Array.isArray(raw.settings?.pinnedTools)
+      ? Array.from(new Set(raw.settings.pinnedTools.filter((x) => typeof x === 'string' && x)))
       : [];
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;

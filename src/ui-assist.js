@@ -332,7 +332,8 @@ export const assistUiModule = {
               <div class='td-size-box' data-role='apimon-cfg-box' style='display:${apiMonOn ? 'flex' : 'none'};'>
                 <div class='td-size-box-head'>
                   <span class='td-setting-title'>预警阈值设置 (秒)</span>
-                  <div style='display:flex;gap:5px;'>
+                  <div style='display:flex;gap:5px;flex-wrap:wrap;'>
+                    <button type='button' class='td-chip sm' data-action='apimon-open-history'>查看记录</button>
                     <button type='button' class='td-chip sm' data-action='test-api-monitor-bubble' data-kind='warn'>测卡顿</button>
                     <button type='button' class='td-chip sm' data-action='test-api-monitor-bubble' data-kind='error'>测报错</button>
                   </div>

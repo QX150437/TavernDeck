@@ -1077,24 +1077,23 @@ function formatRecordReport(rec) {
 export const apiMonitorUiModule = {
   renderSelectPopup(sp, selectLayerEl) {
     if (sp.type !== 'apiMonitorDetail') return false;
-    const rec = sp.record || lastAlertRecord || requestHistory[0];
-    if (!rec) return false;
-    const tab = sp.tab === 'history' ? 'history' : 'detail';
-    const modeText = rec.isStream ? '流式 (SSE)' : (rec.expectStream === false ? '非流式' : '非流式 / 未知');
+    const rec = sp.record || lastAlertRecord || requestHistory[0] || null;
+    const tab = !rec || sp.tab === 'history' ? 'history' : 'detail';
+    const modeText = rec ? (rec.isStream ? '流式 (SSE)' : (rec.expectStream === false ? '非流式' : '非流式 / 未知')) : '';
 
-    const infoLines = [
+    const infoLines = rec ? [
       `请求类型：${rec.label}`,
       `接口地址：${rec.urlDisplay}`,
       `HTTP 状态：${rec.status || '无响应'}`,
       `耗时：${rec.elapsedSec ?? 0}s${rec.firstByteSec !== null ? ` · 首响 ${rec.firstByteSec}s` : ' · 未收到首响'}`,
       `响应模式：${modeText}${rec.finishReason ? ` · 结束原因：${rec.finishReason}` : ''}`,
       (rec.textLen || rec.reasoningLen) ? `字数统计：正文 ${rec.textLen || 0} / 思考 ${rec.reasoningLen || 0}` : '',
-    ].filter(Boolean).join('\n');
-    const rawDetail = rec.rawPreview || rec.errorText || '（无更多返回详情）';
+    ].filter(Boolean).join('\n') : '暂无请求记录';
+    const rawDetail = rec ? (rec.rawPreview || rec.errorText || '（无更多返回详情）') : '';
 
     const historyRowsHtml = requestHistory.length > 0
       ? requestHistory.map((h) => `
-          <div class='td-mgr-row ${h.id === rec.id ? 'is-active' : ''}' style='padding:7px 9px;gap:4px;cursor:pointer;' data-action='apimon-pick-history' data-id='${escapeHtml(h.id)}'>
+          <div class='td-mgr-row ${rec && h.id === rec.id ? 'is-active' : ''}' style='padding:7px 9px;gap:4px;cursor:pointer;' data-action='apimon-pick-history' data-id='${escapeHtml(h.id)}'>
             <div class='td-mgr-row-head'>
               <div style='display:flex;align-items:center;gap:6px;min-width:0;flex:1;'>
                 ${getOutcomeBadgeHtml(h.outcome)}
@@ -1115,15 +1114,15 @@ export const apiMonitorUiModule = {
     selectLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
         <div class='td-modal-head'>
-          <div class='td-modal-title'>API 监控详情 · ${escapeHtml(rec.label)}</div>
+          <div class='td-modal-title'>API 监控${rec ? ` · ${escapeHtml(rec.label)}` : '记录'}</div>
           <div class='td-modal-head-actions'>
-            <button type='button' class='td-icon-btn' data-action='apimon-copy-detail' title='复制详情'>${ICONS.copy}</button>
+            ${rec ? `<button type='button' class='td-icon-btn' data-action='apimon-copy-detail' title='复制详情'>${ICONS.copy}</button>` : ''}
             <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
           </div>
         </div>
         <div class='td-modal-body td-picker-body' style='gap:8px;'>
           <div class='td-source-tabs' style='grid-template-columns:1fr 1fr;'>
-            <button type='button' class='td-source-tab ${tab === 'detail' ? 'active' : ''}' data-action='apimon-set-tab' data-tab='detail'>当前详情</button>
+            <button type='button' class='td-source-tab ${tab === 'detail' ? 'active' : ''}' data-action='apimon-set-tab' data-tab='detail' ${!rec ? 'disabled' : ''}>当前详情</button>
             <button type='button' class='td-source-tab ${tab === 'history' ? 'active' : ''}' data-action='apimon-set-tab' data-tab='history'>最近记录 (${requestHistory.length})</button>
           </div>
           ${tab === 'history'
@@ -1132,7 +1131,7 @@ export const apiMonitorUiModule = {
                  <label class='td-label'>请求摘要（已自动脱敏）</label>
                  <div class='td-code-block'>${escapeHtml(infoLines)}</div>
                </div>
-               ${rec.errorText ? `
+               ${rec?.errorText ? `
                  <div class='td-field' style='flex-shrink:0;'>
                    <label class='td-label'>错误 / 提醒摘要</label>
                    <div class='td-code-block' style='border-color:rgba(239,68,68,0.45);'>${escapeHtml(rec.errorText)}</div>
@@ -1143,7 +1142,7 @@ export const apiMonitorUiModule = {
                </div>`}
         </div>
         <div class='td-modal-foot'>
-          <button type='button' class='td-btn' data-action='apimon-copy-detail'>${ICONS.copy} 复制报告</button>
+          ${rec ? `<button type='button' class='td-btn' data-action='apimon-copy-detail'>${ICONS.copy} 复制报告</button>` : ''}
           <button type='button' class='td-btn primary' data-action='close-select-popup'>关闭</button>
         </div>
       </div>`;
@@ -1174,6 +1173,12 @@ export const apiMonitorUiModule = {
     }
     if (action === 'apimon-retry') {
       retryMainChatRequest();
+      return true;
+    }
+    if (action === 'apimon-open-history') {
+      const rec = requestHistory[0] || lastAlertRecord || null;
+      state.selectPopup = { type: 'apiMonitorDetail', record: rec, tab: 'history' };
+      uiCtx.renderSelectPopup();
       return true;
     }
     if (action === 'apimon-detail') {
