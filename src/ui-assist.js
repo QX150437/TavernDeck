@@ -351,6 +351,37 @@ export const assistUiModule = {
               </div>
             </div>
           </details>
+
+          <details class='td-storage-card td-storage-module' ${m.secMobileOpen ? 'open' : ''}>
+            <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secMobileOpen'>
+              <span class='td-storage-module-title'>移动端手势与防误触</span>
+              <span class='td-src-badge'>${(s.enableModalSwipeClose ? 1 : 0) + (s.enableEdgeSwipeBack ? 1 : 0)}/2</span>
+            </summary>
+            <div class='td-storage-module-body'>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>弹窗标题栏下拉关闭</div>
+                  <div class='td-setting-desc'>按住弹窗顶部标题栏向下滑动可快速关闭（仍触发未保存检查）</div>
+                </div>
+                <button type='button' class='td-switch ${s.enableModalSwipeClose ? 'on' : ''}' data-action='assist-toggle-gesture' data-key='enableModalSwipeClose'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>左边缘右滑返回</div>
+                  <div class='td-setting-desc'>从屏幕左侧边缘向右滑动时关闭当前最顶层弹窗（避开输入框与横向滚动栏）</div>
+                </div>
+                <button type='button' class='td-switch ${s.enableEdgeSwipeBack ? 'on' : ''}' data-action='assist-toggle-gesture' data-key='enableEdgeSwipeBack'></button>
+              </div>
+            </div>
+          </details>
+
+          <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
+            <div>
+              <div class='td-setting-title'>插件深度健康自检 / 诊断</div>
+              <div class='td-setting-desc'>检测宿主接口、后端文件可读性、快照载荷、方案引用、API 额度与近期报错</div>
+            </div>
+            <button type='button' class='td-btn sm primary' data-action='open-health-check'>${ICONS.database} 开始自检</button>
+          </div>
         </div>
         <div class='td-modal-foot'><button class='td-btn primary' data-action='close-modal'>完成</button></div>
       </div>`;
@@ -378,6 +409,17 @@ export const assistUiModule = {
     if (action === 'assist-toggle-sec' && state.modal?.type === 'assistCenter') {
       const sec = actionEl.getAttribute('data-sec');
       if (sec) state.modal[sec] = !state.modal[sec];
+      return true;
+    }
+    if (action === 'assist-toggle-gesture') {
+      const key = actionEl.getAttribute('data-key');
+      if (key === 'enableModalSwipeClose' || key === 'enableEdgeSwipeBack') {
+        const nextVal = !state.store.settings[key];
+        state.store.settings[key] = nextVal;
+        saveStore(state.store);
+        actionEl.classList.toggle('on', nextVal);
+        notify('info', nextVal ? '已开启该手势' : '已关闭该手势');
+      }
       return true;
     }
     if (action === 'assist-comp-toggle') {

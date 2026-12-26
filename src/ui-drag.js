@@ -610,6 +610,57 @@ function onGlobalPointerUp() {
   }
 }
 
+let gestureTouchStart = null;
+
+function onGestureTouchStart(e) {
+  const s = state.store?.settings;
+  if (!s || (!s.enableModalSwipeClose && !s.enableEdgeSwipeBack)) return;
+  if (!e.touches || e.touches.length !== 1) { gestureTouchStart = null; return; }
+  const t = e.touches[0];
+  const target = e.target;
+  if (!target || target.closest('input, textarea, select, button, [data-scroll-bar], .td-folder-bar')) {
+    gestureTouchStart = null;
+    return;
+  }
+  const layer = target.closest('.td-select-layer.is-open, .td-preview-layer.is-open, .td-modal-layer.is-open');
+  if (!layer) { gestureTouchStart = null; return; }
+  const onHead = !!target.closest('.td-modal-head');
+  const onLeftEdge = t.clientX <= 26;
+  if ((onHead && s.enableModalSwipeClose) || (onLeftEdge && s.enableEdgeSwipeBack)) {
+    gestureTouchStart = { x: t.clientX, y: t.clientY, t: Date.now(), layer, onHead, onLeftEdge };
+  } else {
+    gestureTouchStart = null;
+  }
+}
+
+function onGestureTouchEnd(e) {
+  const st = gestureTouchStart;
+  gestureTouchStart = null;
+  if (!st || !e.changedTouches || !e.changedTouches.length) return;
+  if (Date.now() - st.t > 700) return;
+  const end = e.changedTouches[0];
+  const dx = end.clientX - st.x;
+  const dy = end.clientY - st.y;
+  const s = state.store?.settings || {};
+
+  const closeLayer = () => {
+    const btn = st.layer.classList.contains('td-select-layer')
+      ? st.layer.querySelector("[data-action='fav-anno-close'], [data-action='fav-bre-close'], [data-action='close-select-popup']")
+      : (st.layer.classList.contains('td-preview-layer')
+        ? st.layer.querySelector("[data-action='close-preview']")
+        : st.layer.querySelector("[data-action='close-modal']"));
+    btn?.click();
+  };
+
+  if (st.onHead && s.enableModalSwipeClose && dy >= 64 && dy > Math.abs(dx) * 1.4) {
+    closeLayer();
+    return;
+  }
+  if (st.onLeftEdge && s.enableEdgeSwipeBack && dx >= 72 && dx > Math.abs(dy) * 1.6) {
+    closeLayer();
+  }
+}
+
 function onHostResize() {
   const rootEl = uiCtx.getRootEl();
   const active = document.activeElement;
@@ -642,6 +693,8 @@ export function bindDragListeners() {
   window.addEventListener('pointermove', onGlobalPointerMove);
   window.addEventListener('pointerup', onGlobalPointerUp);
   window.addEventListener('pointercancel', onGlobalPointerUp);
+  uiCtx.getRootEl()?.addEventListener('touchstart', onGestureTouchStart, { passive: true });
+  uiCtx.getRootEl()?.addEventListener('touchend', onGestureTouchEnd, { passive: true });
   window.addEventListener('resize', onHostResize);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', onHostResize);
@@ -667,6 +720,8 @@ export function unbindDragListeners() {
   window.removeEventListener('pointermove', onGlobalPointerMove);
   window.removeEventListener('pointerup', onGlobalPointerUp);
   window.removeEventListener('pointercancel', onGlobalPointerUp);
+  uiCtx.getRootEl()?.removeEventListener('touchstart', onGestureTouchStart);
+  uiCtx.getRootEl()?.removeEventListener('touchend', onGestureTouchEnd);
   window.removeEventListener('resize', onHostResize);
   if (window.visualViewport) {
     window.visualViewport.removeEventListener('resize', onHostResize);

@@ -58,6 +58,8 @@ import { assistUiModule } from './ui-assist.js';
 import {
   companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, triggerCompanionOrbInteraction,
 } from './ui-companion.js';
+import { diagnosticsUiModule } from './ui-diagnostics.js';
+import { globalSearchUiModule } from './ui-global-search.js';
 import { settingsUiModule, renderSelectPopup } from './ui-settings.js';
 import { toolsUiModule } from './ui-tools.js';
 import { helpUiModule, renderHelpModal } from './ui-help.js';
@@ -86,6 +88,8 @@ const UI_MODULES = [
   apiMonitorUiModule,
   assistUiModule,
   companionUiModule,
+  diagnosticsUiModule,
+  globalSearchUiModule,
   settingsUiModule,
   toolsUiModule,
 ];
@@ -485,6 +489,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     notes: { action: 'open-notes', icon: ICONS.note, label: '聊天笔记' },
     assistCenter: { action: 'open-assist-center', icon: ICONS.sparkles, label: '辅助中心' },
     snapshots: { action: 'open-snapshots', icon: ICONS.camera, label: '快照中心', badge: snapCount > 0 ? ` (${snapCount})` : '' },
+    globalSearch: { action: 'open-global-search', icon: ICONS.code, label: '全局搜索' },
     presetMerge: { action: 'open-preset-merge', icon: ICONS.gitMerge, label: '预设对比缝合' },
     wbMerge: { action: 'open-wb-merge', icon: ICONS.gitMerge, label: '世界书对比缝合' },
     regexManager: { action: 'open-regex-manager', icon: ICONS.code, label: '正则管理' },
@@ -732,6 +737,7 @@ function describeCurrentUiLocation() {
       wbMerge: '世界书对比缝合',
       mvuViewer: 'MVU变量查看',
       regexManager: '正则管理',
+      globalSearch: '全局搜索',
       apiManager: 'API 管理',
       assistCenter: '辅助中心',
       settings: '设置',
