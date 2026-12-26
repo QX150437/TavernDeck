@@ -315,6 +315,7 @@ export function createDefaultStore() {
       autoScrollToNewMessageTop: false,
       enableSelectionQuickBar: true,
       browserFullscreenLockPortrait: true,
+      browserFullscreenExitOnHide: true,
       browserFullscreenNotchSafe: false,
       browserFullscreenNotchTop: 28,
       browserFullscreenNotchBottom: 12,
@@ -484,6 +485,7 @@ export function loadStore() {
     settings.autoScrollToNewMessageTop = !!settings.autoScrollToNewMessageTop;
     settings.enableSelectionQuickBar = settings.enableSelectionQuickBar !== false;
     settings.browserFullscreenLockPortrait = raw.settings?.browserFullscreenLockPortrait !== false;
+    settings.browserFullscreenExitOnHide = raw.settings?.browserFullscreenExitOnHide !== false;
     settings.browserFullscreenNotchSafe = !!raw.settings?.browserFullscreenNotchSafe;
     const rawNt = Number(raw.settings?.browserFullscreenNotchTop);
     settings.browserFullscreenNotchTop = (!Number.isNaN(rawNt) && rawNt >= 0 && rawNt <= 80) ? Math.round(rawNt) : 28;

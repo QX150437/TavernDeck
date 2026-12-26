@@ -12,6 +12,7 @@ let fsGuardBound = false;
 let origViewportContent = null;
 let fsLockStatusMsg = '';
 let lastLockWarnAt = 0;
+let fsPendingExitOnResume = false;
 
 function getBrowserFullscreenEl() {
   if (typeof document === 'undefined') return null;
@@ -181,9 +182,44 @@ function onBrowserFsChange() {
   else setTimeout(() => uiCtx.repositionUI?.(), 100);
 }
 
-function onBrowserFsResume() {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+function exitBrowserFullscreenQuietly() {
+  if (!getBrowserFullscreenEl()) return false;
+  tryUnlockOrientation();
+  try {
+    if (typeof document.exitFullscreen === 'function') {
+      Promise.resolve(document.exitFullscreen()).catch(() => {});
+    } else if (typeof document.webkitExitFullscreen === 'function') {
+      Promise.resolve(document.webkitExitFullscreen()).catch(() => {});
+    } else if (typeof document.msExitFullscreen === 'function') {
+      Promise.resolve(document.msExitFullscreen()).catch(() => {});
+    }
+  } catch (e) {}
+  return true;
+}
+
+function onBrowserFsHide() {
+  if (state.store?.settings?.browserFullscreenExitOnHide === false) return;
   if (!getBrowserFullscreenEl()) return;
+  fsPendingExitOnResume = true;
+  exitBrowserFullscreenQuietly();
+}
+
+function onBrowserFsResume() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    onBrowserFsHide();
+    return;
+  }
+  if (!getBrowserFullscreenEl()) {
+    fsPendingExitOnResume = false;
+    return;
+  }
+  if (fsPendingExitOnResume && state.store?.settings?.browserFullscreenExitOnHide !== false) {
+    fsPendingExitOnResume = false;
+    exitBrowserFullscreenQuietly();
+    setTimeout(() => uiCtx.repositionUI?.(), 120);
+    return;
+  }
+  fsPendingExitOnResume = false;
   schedulePortraitRelock();
 }
 
@@ -205,6 +241,7 @@ export function initBrowserFullscreenGuard() {
   document.addEventListener('webkitfullscreenchange', onBrowserFsChange);
   document.addEventListener('visibilitychange', onBrowserFsResume);
   if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', onBrowserFsHide);
     window.addEventListener('focus', onBrowserFsResume);
     window.addEventListener('pageshow', onBrowserFsResume);
     window.addEventListener('orientationchange', onOrientationChanged);
@@ -221,6 +258,7 @@ export function destroyBrowserFullscreenGuard() {
   document.removeEventListener('webkitfullscreenchange', onBrowserFsChange);
   document.removeEventListener('visibilitychange', onBrowserFsResume);
   if (typeof window !== 'undefined') {
+    window.removeEventListener('pagehide', onBrowserFsHide);
     window.removeEventListener('focus', onBrowserFsResume);
     window.removeEventListener('pageshow', onBrowserFsResume);
     window.removeEventListener('orientationchange', onOrientationChanged);
@@ -296,6 +334,7 @@ export const assistUiModule = {
     const autoScrollNewTop = !!s.autoScrollToNewMessageTop;
     const enableSelQuickBar = s.enableSelectionQuickBar !== false;
     const lockPortrait = s.browserFullscreenLockPortrait !== false;
+    const exitOnHide = s.browserFullscreenExitOnHide !== false;
     const notchSafe = !!s.browserFullscreenNotchSafe;
     const notchTop = Number(s.browserFullscreenNotchTop ?? 28);
     const notchBottom = Number(s.browserFullscreenNotchBottom ?? 12);
@@ -340,6 +379,10 @@ export const assistUiModule = {
                   <span style='display:inline-flex;align-items:center;gap:5px;'>
                     <input type='checkbox' class='td-checkbox sm' data-action='toggle-browser-fs-lock-portrait' ${lockPortrait ? 'checked' : ''} />
                     <span>锁定竖屏防切后台变横屏</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-browser-fs-exit-on-hide' ${exitOnHide ? 'checked' : ''} />
+                    <span>切后台自动退出全屏</span>
                   </span>
                   <span style='display:inline-flex;align-items:center;gap:5px;'>
                     <input type='checkbox' class='td-checkbox sm' data-action='toggle-browser-fs-notch-safe' ${notchSafe ? 'checked' : ''} />
@@ -551,6 +594,13 @@ export const assistUiModule = {
         else tryUnlockOrientation();
       }
       notify('info', nextVal ? '已开启：网页全屏锁定竖屏方向' : '已关闭：网页全屏方向锁定');
+      return true;
+    }
+    if (action === 'toggle-browser-fs-exit-on-hide') {
+      const nextVal = !!actionEl.checked;
+      state.store.settings.browserFullscreenExitOnHide = nextVal;
+      saveStore(state.store);
+      notify('info', nextVal ? '已开启：切后台自动退出全屏' : '已关闭：切后台自动退出全屏');
       return true;
     }
     if (action === 'toggle-browser-fs-notch-safe') {
