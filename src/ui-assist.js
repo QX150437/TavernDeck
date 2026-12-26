@@ -303,6 +303,15 @@ async function toggleBrowserFullscreen() {
   return true;
 }
 
+function formatApiMonBadge(s) {
+  const apiMonOn = s.enableApiMonitorBubble !== false;
+  const retryOn = !!s.apiAutoRetryEnabled;
+  const slow = Number(s.apiMonitorSlowSec) || 45;
+  const stall = Number(s.apiMonitorStallSec) || 30;
+  if (apiMonOn) return retryOn ? `${slow}s / ${stall}s · 自动重试` : `${slow}s / ${stall}s`;
+  return retryOn ? '已关闭 · 自动重试' : '已关闭';
+}
+
 function syncAssistBadges(modalLayerEl) {
   if (!modalLayerEl) return;
   const s = state.store.settings;
@@ -514,7 +523,7 @@ export const assistUiModule = {
           <details class='td-storage-card td-storage-module' ${m.secApiMonOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secApiMonOpen'>
               <span class='td-storage-module-title'>API 监控与悬浮球气泡</span>
-              <span class='td-mode-tag ${apiMonOn ? 'ok' : 'is-ignored'}' data-role='settings-apimon-badge'>${apiMonOn ? `${apiMonSlow}s / ${apiMonStall}s` : '已关闭'}</span>
+              <span class='td-mode-tag ${apiMonOn ? 'ok' : (autoRetryOn ? 'single' : 'is-ignored')}' data-role='settings-apimon-badge'>${escapeHtml(formatApiMonBadge(s))}</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
@@ -560,6 +569,7 @@ export const assistUiModule = {
                 <button type='button' class='td-switch ${autoRetryOn ? 'on' : ''}' data-action='toggle-api-auto-retry'></button>
               </div>
               <div class='td-size-box' data-role='apimon-retry-cfg-box' style='display:${autoRetryOn ? 'flex' : 'none'};'>
+                <div data-role='apimon-retry-mon-tip' style='display:${apiMonOn ? 'none' : 'block'};font-size:11px;color:var(--td-single);line-height:1.4;'>提示：已关闭 API 监控气泡，“超时 / 停滞”自动重试不会生效；如需超时重试请先开启上方监控气泡。</div>
                 <div style='display:flex;flex-wrap:wrap;gap:8px 12px;font-size:12px;'>
                   <span style='display:inline-flex;align-items:center;gap:5px;'>
                     <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnNetwork' ${retryOnNet ? 'checked' : ''} />
@@ -784,10 +794,12 @@ export const assistUiModule = {
       const ringRow = modalLayerEl?.querySelector("[data-role='apimon-ring-row']");
       if (ringRow) ringRow.style.display = nextVal ? 'flex' : 'none';
       uiCtx.syncOrbStatusRing?.();
+      const tip = modalLayerEl?.querySelector("[data-role='apimon-retry-mon-tip']");
+      if (tip) tip.style.display = nextVal ? 'none' : 'block';
       const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
       if (badge) {
-        badge.textContent = nextVal ? `${Number(state.store.settings.apiMonitorSlowSec) || 45}s / ${Number(state.store.settings.apiMonitorStallSec) || 30}s` : '已关闭';
-        badge.className = `td-mode-tag ${nextVal ? 'ok' : 'is-ignored'}`;
+        badge.textContent = formatApiMonBadge(state.store.settings);
+        badge.className = `td-mode-tag ${nextVal ? 'ok' : (state.store.settings.apiAutoRetryEnabled ? 'single' : 'is-ignored')}`;
       }
       notify('info', nextVal ? '已开启悬浮球 API 监控气泡' : '已关闭悬浮球 API 监控气泡');
       return true;
@@ -818,8 +830,8 @@ export const assistUiModule = {
       if (slowEl) slowEl.value = String(slowSec);
       if (stallEl) stallEl.value = String(stallSec);
       const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
-      if (badge && state.store.settings.enableApiMonitorBubble !== false) {
-        badge.textContent = `${slowSec}s / ${stallSec}s`;
+      if (badge) {
+        badge.textContent = formatApiMonBadge(state.store.settings);
       }
       notify('success', `已更新预警阈值：首响 ${slowSec}s / 停滞 ${stallSec}s`);
       return true;
@@ -836,6 +848,11 @@ export const assistUiModule = {
       actionEl.classList.toggle('on', nextVal);
       const box = modalLayerEl?.querySelector("[data-role='apimon-retry-cfg-box']");
       if (box) box.style.display = nextVal ? 'flex' : 'none';
+      const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
+      if (badge) {
+        badge.textContent = formatApiMonBadge(state.store.settings);
+        badge.className = `td-mode-tag ${state.store.settings.enableApiMonitorBubble !== false ? 'ok' : (nextVal ? 'single' : 'is-ignored')}`;
+      }
       notify('info', nextVal ? '已开启酒馆正文请求智能自动重试' : '已关闭正文请求自动重试');
       return true;
     }

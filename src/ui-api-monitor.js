@@ -30,10 +30,12 @@ let reqSeq = 0;
 let autoRetryCount = 0;
 let autoRetryTimer = null;
 let autoRetryTickTimer = null;
+let autoRetryStartFallbackTimer = null;
 let autoRetryDeadline = 0;
 let autoRetryReason = '';
 let autoRetryInProgress = false;
 let lastManualStopAt = 0;
+let lastMainGenType = '';
 
 function isMonitorEnabled() {
   return state.store?.settings?.enableApiMonitorBubble !== false;
@@ -64,6 +66,13 @@ function getAutoRetryConfig() {
   };
 }
 
+function clearAutoRetryStartFallbackTimer() {
+  if (autoRetryStartFallbackTimer) {
+    clearTimeout(autoRetryStartFallbackTimer);
+    autoRetryStartFallbackTimer = null;
+  }
+}
+
 function clearAutoRetryTimers() {
   if (autoRetryTimer) {
     clearTimeout(autoRetryTimer);
@@ -73,6 +82,7 @@ function clearAutoRetryTimers() {
     clearInterval(autoRetryTickTimer);
     autoRetryTickTimer = null;
   }
+  clearAutoRetryStartFallbackTimer();
   autoRetryDeadline = 0;
 }
 
@@ -86,7 +96,9 @@ function cancelAutoRetry(resetCounter = true) {
 }
 
 function classifyRetryKind(rec, errDetail = '') {
-  const code = Number(rec?.status) || 0;
+  const errCode = Number(rec?.errorCode) || 0;
+  const httpCode = Number(rec?.status) || 0;
+  const code = errCode >= 400 ? errCode : httpCode;
   if (code === 400 || code === 401 || code === 403 || code === 404 || code === 413) return 'fatal';
   if (code === 429) return '429';
   if (code === 408 || code >= 500) return 'network';
@@ -94,13 +106,30 @@ function classifyRetryKind(rec, errDetail = '') {
   if (/invalid.?api.?key|unauthorized|forbidden|context.?length|max.?tokens.?exceed|model.?not.?found|content.?filter|safety/.test(low)) {
     return 'fatal';
   }
-  if (/429|rate.?limit|too many requests|quota/.test(low)) return '429';
+  if (/429|rate.?limit|too many requests|quota|resource_exhausted|限流|限频|配额|请求过于频繁|请求太频繁|并发限制/.test(low)) {
+    return '429';
+  }
   return 'network';
+}
+
+function formatAutoRetryReason(rec, retryKind) {
+  const isFake200 = rec.status >= 200 && rec.status < 300;
+  if (retryKind === '429') return isFake200 ? '伪200返回429/限流' : 'HTTP 429 限流';
+  if (isFake200 && rec.errorCode >= 400) return `伪200返回错误 (${rec.errorCode})`;
+  if (isFake200) return '接口返回错误内容';
+  return rec.status ? `HTTP ${rec.status} 异常` : '网络连接或流式中断';
 }
 
 function executeAutoRetryNow() {
   clearAutoRetryTimers();
   autoRetryInProgress = true;
+  autoRetryStartFallbackTimer = setTimeout(() => {
+    autoRetryStartFallbackTimer = null;
+    if (autoRetryInProgress) {
+      autoRetryInProgress = false;
+      notify('warning', '自动重试未能启动（酒馆可能正忙），请手动重试');
+    }
+  }, 5000);
   retryMainChatRequest();
 }
 
@@ -119,7 +148,12 @@ function scheduleAutoRetry(rec, reason, kind) {
   clearAutoRetryTimers();
   autoRetryCount++;
   const baseWait = Math.min(60, Math.round(cfg.baseDelaySec * Math.pow(2, autoRetryCount - 1)));
-  const delaySec = kind === '429' ? Math.max(10, baseWait) : baseWait;
+  let delaySec = baseWait;
+  if (kind === '429') {
+    const jitter = Math.floor(Math.random() * 4);
+    const serverWait = Number(rec.retryAfterSec) || 0;
+    delaySec = Math.min(60, Math.max(serverWait, Math.max(10, baseWait)) + jitter);
+  }
   autoRetryReason = reason || '请求异常';
   autoRetryDeadline = Date.now() + delaySec * 1000;
 
@@ -240,6 +274,68 @@ function getHttpStatusHint(status) {
   return '请求返回异常状态';
 }
 
+function parseRetryAfterSec(res) {
+  const raw = String(res?.headers?.get?.('retry-after') || '').trim();
+  if (!raw) return 0;
+  const asNum = Number(raw);
+  if (!Number.isNaN(asNum) && asNum > 0) {
+    return Math.max(1, Math.min(60, Math.ceil(asNum)));
+  }
+  const ts = Date.parse(raw);
+  if (!Number.isNaN(ts)) {
+    const sec = Math.ceil((ts - Date.now()) / 1000);
+    if (sec > 0) return Math.max(1, Math.min(60, sec));
+  }
+  return 0;
+}
+
+function extractErrorCodeFromObject(parsed) {
+  if (!parsed || typeof parsed !== 'object') return 0;
+  const candidates = [
+    parsed?.error?.code,
+    parsed?.error?.status,
+    parsed?.error?.statusCode,
+    parsed?.code,
+    parsed?.status,
+    parsed?.statusCode,
+    parsed?.status_code,
+  ];
+  for (let i = 0; i < candidates.length; i++) {
+    const val = candidates[i];
+    if (typeof val === 'number' && val >= 400 && val < 600) return Math.round(val);
+    if (typeof val === 'string') {
+      const m = val.trim().match(/^(\d{3})$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (n >= 400 && n < 600) return n;
+      }
+      if (/RESOURCE_EXHAUSTED|TOO_MANY_REQUESTS|RATE_LIMIT/i.test(val)) return 429;
+    }
+  }
+  return 0;
+}
+
+function detectPlainTextErrorSignal(rawText, forceError = false) {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+  if (forceError) {
+    const codeMatch = clean.match(/\b(400|401|403|404|408|413|429|500|502|503|504)\b/);
+    return {
+      error: redactSecrets(clean).slice(0, 260),
+      errorCode: codeMatch ? Number(codeMatch[1]) : (/rate.?limit|too many requests|quota|限流|限频|配额/i.test(clean) ? 429 : 0),
+    };
+  }
+  if (/^(?:error|http\s*(?:4\d\d|5\d\d)|429\b|too many requests|rate.?limit(?:ed|\s+exceeded)?|quota\s+exceeded|resource_exhausted)/i.test(clean)
+    || /<title>\s*(?:429|500|502|503|504)\b/i.test(clean)) {
+    const codeMatch = clean.match(/\b(400|401|403|404|408|413|429|500|502|503|504)\b/);
+    return {
+      error: redactSecrets(clean).slice(0, 260),
+      errorCode: codeMatch ? Number(codeMatch[1]) : (/rate.?limit|too many requests|quota|resource_exhausted/i.test(clean) ? 429 : 0),
+    };
+  }
+  return null;
+}
+
 function extractErrorMessageFromBody(rawText) {
   const txt = String(rawText || '').trim();
   if (!txt) return '';
@@ -248,6 +344,7 @@ function extractErrorMessageFromBody(rawText) {
     const msg = parsed?.error?.message
       || (typeof parsed?.error === 'string' ? parsed.error : '')
       || parsed?.message
+      || parsed?.msg
       || parsed?.detail
       || '';
     if (msg) return redactSecrets(String(msg)).slice(0, 320);
@@ -263,12 +360,17 @@ function appendRawPreview(rec, chunkText) {
 }
 
 function extractPayloadSignals(parsed) {
-  const out = { error: '', textLen: 0, reasoningLen: 0, hasToolCall: false, finishReason: '' };
+  const out = { error: '', errorCode: 0, textLen: 0, reasoningLen: 0, hasToolCall: false, finishReason: '' };
   if (!parsed || typeof parsed !== 'object') return out;
 
-  const errMsg = parsed?.error?.message
+  const errCode = extractErrorCodeFromObject(parsed);
+  if (errCode) out.errorCode = errCode;
+
+  let errMsg = parsed?.error?.message
     || (typeof parsed?.error === 'string' ? parsed.error : '')
-    || (parsed?.type === 'error' ? (parsed?.error?.message || parsed?.message || '流式接口返回错误事件') : '');
+    || (parsed?.type === 'error' ? (parsed?.error?.message || parsed?.message || parsed?.msg || '流式接口返回错误事件') : '')
+    || ((errCode >= 400 || (parsed?.error && typeof parsed.error === 'object')) ? (parsed?.message || parsed?.msg || parsed?.detail || `接口返回错误码 ${errCode || ''}`.trim()) : '');
+  if (!errMsg && errCode >= 400) errMsg = `接口返回错误码 ${errCode}`;
   if (errMsg) out.error = redactSecrets(String(errMsg)).slice(0, 260);
 
   const choice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
@@ -571,12 +673,21 @@ function reportRequestError(rec, title, message, sub) {
   rec.outcome = 'error';
   rec.errorText = sub || message;
   upsertHistoryRecord(rec);
-  logWarn(`API 监控异常 [${rec.label}] HTTP ${rec.status || 0}: ${redactSecrets(sub || message)}`);
+  const codeDesc = rec.errorCode >= 400 && rec.status >= 200 && rec.status < 300
+    ? `HTTP ${rec.status} (内容 ${rec.errorCode})`
+    : `HTTP ${rec.status || 0}`;
+  logWarn(`API 监控异常 [${rec.label}] ${codeDesc}: ${redactSecrets(sub || message)}`);
   const retryKind = classifyRetryKind(rec, `${message} ${sub || ''}`);
-  if (scheduleAutoRetry(rec, rec.status ? `HTTP ${rec.status} 异常` : '网络连接或流式中断', retryKind)) {
+  const retryReason = formatAutoRetryReason(rec, retryKind);
+  if (scheduleAutoRetry(rec, retryReason, retryKind)) {
+    if (activeRequests.has(rec.id)) {
+      rec.stoppedForRetry = true;
+      stopMainChatForTimeoutRetry();
+      finishRequest(rec, false);
+    }
     return;
   }
-  try { notifyCompanionEvent('apiError', { status: rec.status || 0, label: rec.label }); } catch (e) {}
+  try { notifyCompanionEvent('apiError', { status: rec.errorCode >= 400 ? rec.errorCode : (rec.status || 0), label: rec.label }); } catch (e) {}
   showOrbBubble({
     reqId: rec.id,
     level: 'error',
@@ -632,14 +743,13 @@ function runWatchdogTick() {
     if (!rec.firstByteAt) {
       if (elapsedSec >= effectiveSlowSec) {
         const retryCfg = getAutoRetryConfig();
-        if (rec.isMainChat && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
+        if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
           rec.slowWarned = true;
           rec.outcome = 'warn';
           rec.errorText = `首响超时 (${elapsedSec}s)，已触发自动重试`;
+          rec.stoppedForRetry = true;
           stopMainChatForTimeoutRetry();
-          rec.aborted = true;
           finishRequest(rec, false);
-          rec.aborted = false;
           scheduleAutoRetry(rec, `首响超时 (${elapsedSec}s)`, 'timeout');
           return;
         }
@@ -670,14 +780,13 @@ function runWatchdogTick() {
       const idleSec = Math.floor((now - rec.lastChunkAt) / 1000);
       if (idleSec >= stallSec) {
         const retryCfg = getAutoRetryConfig();
-        if (rec.isMainChat && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
+        if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
           rec.stallWarned = true;
           rec.outcome = 'warn';
           rec.errorText = `流式停滞 (${idleSec}s)，已触发自动重试`;
+          rec.stoppedForRetry = true;
           stopMainChatForTimeoutRetry();
-          rec.aborted = true;
           finishRequest(rec, false);
-          rec.aborted = false;
           scheduleAutoRetry(rec, `流式停滞 (${idleSec}s)`, 'timeout');
           return;
         }
@@ -733,7 +842,7 @@ function checkCompletionSignals(rec) {
     );
     return;
   }
-  if (rec.status >= 200 && rec.status < 300 && rec.parsedChunkCount > 0 && !rec.hasToolCall && rec.textLen === 0 && rec.reasoningLen === 0) {
+  if (rec.status >= 200 && rec.status < 300 && !rec.hasToolCall && rec.textLen === 0 && rec.reasoningLen === 0) {
     rec.contentWarned = true;
     if (!rec.outcome || rec.outcome === 'ok') rec.outcome = 'warn';
     upsertHistoryRecord(rec);
@@ -761,8 +870,8 @@ function finishRequest(rec, wasAbort = false) {
   activeRequests.delete(rec.id);
   stopWatchdogIfIdle();
 
-  if (!wasAbort) checkCompletionSignals(rec);
-  if (rec.isMainChat && !wasAbort && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300) {
+  if (!wasAbort && !rec.stoppedForRetry) checkCompletionSignals(rec);
+  if (rec.isMainChat && !wasAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300) {
     cancelAutoRetry(true);
   }
   if (!rec.outcome) {
@@ -803,10 +912,26 @@ function sniffStreamResponse(rec, clonedRes) {
   const reader = clonedRes.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let lastSseEvent = '';
+  let nonSseRaw = '';
 
   const checkLine = (rawLine) => {
     const line = String(rawLine || '').trim();
-    if (!line.startsWith('data:')) return;
+    if (!line) {
+      lastSseEvent = '';
+      return;
+    }
+    if (line.startsWith('event:')) {
+      lastSseEvent = line.slice(6).trim().toLowerCase();
+      return;
+    }
+    if (line.startsWith(':') || line.startsWith('id:') || line.startsWith('retry:')) return;
+    if (!line.startsWith('data:')) {
+      if (nonSseRaw.length < MAX_RAW_PREVIEW) {
+        nonSseRaw += (nonSseRaw ? '\n' : '') + line.slice(0, MAX_RAW_PREVIEW - nonSseRaw.length);
+      }
+      return;
+    }
     const dataStr = line.slice(5).trim();
     if (!dataStr || dataStr === '[DONE]') return;
     try {
@@ -817,15 +942,28 @@ function sniffStreamResponse(rec, clonedRes) {
       rec.reasoningLen += sig.reasoningLen;
       if (sig.hasToolCall) rec.hasToolCall = true;
       if (sig.finishReason) rec.finishReason = sig.finishReason;
-      if (sig.error && !rec.errorAlerted) {
+      if (sig.errorCode && !rec.errorCode) rec.errorCode = sig.errorCode;
+      if ((sig.error || lastSseEvent === 'error') && !rec.errorAlerted) {
+        const msg = sig.error || redactSecrets(parsed?.message || parsed?.msg || parsed?.detail || dataStr).slice(0, 260);
         reportRequestError(
           rec,
-          `${rec.label} · 流式报错`,
-          '收到渠道报错，可以马上停下止损了。',
-          sig.error,
+          sig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 流式报错`,
+          sig.errorCode === 429 ? getHttpStatusHint(429) : '收到渠道报错，可以马上停下止损了。',
+          msg,
         );
       }
-    } catch (e) {}
+    } catch (e) {
+      const txtSig = detectPlainTextErrorSignal(dataStr, lastSseEvent === 'error');
+      if (txtSig && !rec.errorAlerted) {
+        if (txtSig.errorCode && !rec.errorCode) rec.errorCode = txtSig.errorCode;
+        reportRequestError(
+          rec,
+          txtSig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 流式报错`,
+          txtSig.errorCode === 429 ? getHttpStatusHint(429) : '收到渠道报错，可以马上停下止损了。',
+          txtSig.error,
+        );
+      }
+    }
   };
 
   const pump = () => {
@@ -837,6 +975,43 @@ function sniffStreamResponse(rec, clonedRes) {
           buffer += tail;
         }
         if (buffer.trim()) checkLine(buffer);
+        if (rec.parsedChunkCount === 0 && !rec.errorAlerted && nonSseRaw.trim()) {
+          const trimmedNonSse = nonSseRaw.trim();
+          let handled = false;
+          if (trimmedNonSse.startsWith('{')) {
+            try {
+              const parsed = JSON.parse(trimmedNonSse);
+              const sig = extractPayloadSignals(parsed);
+              rec.parsedChunkCount++;
+              rec.textLen += sig.textLen;
+              rec.reasoningLen += sig.reasoningLen;
+              if (sig.hasToolCall) rec.hasToolCall = true;
+              if (sig.finishReason) rec.finishReason = sig.finishReason;
+              if (sig.errorCode && !rec.errorCode) rec.errorCode = sig.errorCode;
+              if (sig.error) {
+                handled = true;
+                reportRequestError(
+                  rec,
+                  sig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+                  sig.errorCode === 429 ? getHttpStatusHint(429) : '渠道在 SSE 响应里返回了错误 JSON。',
+                  sig.error,
+                );
+              }
+            } catch (e) {}
+          }
+          if (!handled && !rec.errorAlerted) {
+            const txtSig = detectPlainTextErrorSignal(trimmedNonSse, false);
+            if (txtSig) {
+              if (txtSig.errorCode && !rec.errorCode) rec.errorCode = txtSig.errorCode;
+              reportRequestError(
+                rec,
+                txtSig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+                txtSig.errorCode === 429 ? getHttpStatusHint(429) : '渠道返回了异常文本内容。',
+                txtSig.error,
+              );
+            }
+          }
+        }
         finishRequest(rec, false);
         return;
       }
@@ -864,7 +1039,7 @@ function sniffStreamResponse(rec, clonedRes) {
       }
       pump();
     }).catch((err) => {
-      const isAbort = rec.aborted || err?.name === 'AbortError';
+      const isAbort = rec.aborted || rec.stoppedForRetry || err?.name === 'AbortError';
       if (!isAbort && !rec.errorAlerted) {
         reportRequestError(
           rec,
@@ -873,7 +1048,7 @@ function sniffStreamResponse(rec, clonedRes) {
           redactSecrets(err?.message || String(err)),
         );
       }
-      finishRequest(rec, isAbort);
+      finishRequest(rec, isAbort && !rec.stoppedForRetry);
     });
   };
   pump();
@@ -881,11 +1056,14 @@ function sniffStreamResponse(rec, clonedRes) {
 
 function handleInterceptedResponse(rec, res) {
   rec.status = res?.status || 0;
+  rec.retryAfterSec = parseRetryAfterSec(res);
   if (!res.ok) {
     let clone = null;
     try { clone = res.clone(); } catch (e) {}
     if (clone) {
+      rec.parsingBody = true;
       clone.text().then((rawText) => {
+        rec.parsingBody = false;
         appendRawPreview(rec, rawText);
         const detail = extractErrorMessageFromBody(rawText) || `HTTP ${rec.status}`;
         rec.errorAlerted = true;
@@ -899,6 +1077,7 @@ function handleInterceptedResponse(rec, res) {
           detail,
         );
       }).catch(() => {
+        rec.parsingBody = false;
         rec.errorAlerted = true;
         rec.outcome = 'error';
         finishRequest(rec, false);
@@ -933,15 +1112,20 @@ function handleInterceptedResponse(rec, res) {
   let clone = null;
   try { clone = res.clone(); } catch (e) {}
   if (clone) {
+    rec.parsingBody = true;
     clone.text().then((rawText) => {
+      rec.parsingBody = false;
       rec.firstByteAt = Date.now();
       rec.lastChunkAt = Date.now();
       appendRawPreview(rec, rawText);
       const trimmed = String(rawText || '').trim();
       if (/^\s*data:/m.test(trimmed)) {
         const lines = trimmed.split(/\r?\n/);
+        let lastEvt = '';
         for (let i = 0; i < lines.length; i++) {
           const ln = lines[i].trim();
+          if (!ln) { lastEvt = ''; continue; }
+          if (ln.startsWith('event:')) { lastEvt = ln.slice(6).trim().toLowerCase(); continue; }
           if (!ln.startsWith('data:')) continue;
           const ds = ln.slice(5).trim();
           if (!ds || ds === '[DONE]') continue;
@@ -953,15 +1137,38 @@ function handleInterceptedResponse(rec, res) {
             rec.reasoningLen += sig.reasoningLen;
             if (sig.hasToolCall) rec.hasToolCall = true;
             if (sig.finishReason) rec.finishReason = sig.finishReason;
-            if (sig.error) {
+            if (sig.errorCode && !rec.errorCode) rec.errorCode = sig.errorCode;
+            if (sig.error || lastEvt === 'error') {
+              const msg = sig.error || redactSecrets(p?.message || p?.msg || p?.detail || ds).slice(0, 260);
               rec.errorAlerted = true;
-              rec.errorText = sig.error;
+              rec.errorText = msg;
               rec.outcome = 'error';
               finishRequest(rec, false);
-              reportRequestError(rec, `${rec.label} · 接口报错`, '渠道在返回正文里塞了错误信息。', sig.error);
+              reportRequestError(
+                rec,
+                sig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+                sig.errorCode === 429 ? getHttpStatusHint(429) : '渠道在返回正文里塞了错误信息。',
+                msg,
+              );
               return;
             }
-          } catch (e) {}
+          } catch (e) {
+            const txtSig = detectPlainTextErrorSignal(ds, lastEvt === 'error');
+            if (txtSig) {
+              if (txtSig.errorCode && !rec.errorCode) rec.errorCode = txtSig.errorCode;
+              rec.errorAlerted = true;
+              rec.errorText = txtSig.error;
+              rec.outcome = 'error';
+              finishRequest(rec, false);
+              reportRequestError(
+                rec,
+                txtSig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+                txtSig.errorCode === 429 ? getHttpStatusHint(429) : '渠道在返回正文里塞了错误信息。',
+                txtSig.error,
+              );
+              return;
+            }
+          }
         }
       } else if (trimmed.startsWith('{')) {
         try {
@@ -972,18 +1179,43 @@ function handleInterceptedResponse(rec, res) {
           rec.reasoningLen += sig.reasoningLen;
           if (sig.hasToolCall) rec.hasToolCall = true;
           if (sig.finishReason) rec.finishReason = sig.finishReason;
+          if (sig.errorCode && !rec.errorCode) rec.errorCode = sig.errorCode;
           if (sig.error) {
             rec.errorAlerted = true;
             rec.errorText = sig.error;
             rec.outcome = 'error';
             finishRequest(rec, false);
-            reportRequestError(rec, `${rec.label} · 接口报错`, '渠道返回了错误 JSON，可以不用继续等了。', sig.error);
+            reportRequestError(
+              rec,
+              sig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+              sig.errorCode === 429 ? getHttpStatusHint(429) : '渠道返回了错误 JSON，可以不用继续等了。',
+              sig.error,
+            );
             return;
           }
         } catch (e) {}
+      } else {
+        const txtSig = detectPlainTextErrorSignal(trimmed, false);
+        if (txtSig) {
+          if (txtSig.errorCode && !rec.errorCode) rec.errorCode = txtSig.errorCode;
+          rec.errorAlerted = true;
+          rec.errorText = txtSig.error;
+          rec.outcome = 'error';
+          finishRequest(rec, false);
+          reportRequestError(
+            rec,
+            txtSig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+            txtSig.errorCode === 429 ? getHttpStatusHint(429) : '渠道返回了异常文本内容。',
+            txtSig.error,
+          );
+          return;
+        }
       }
       finishRequest(rec, false);
-    }).catch(() => finishRequest(rec, false));
+    }).catch(() => {
+      rec.parsingBody = false;
+      finishRequest(rec, false);
+    });
   } else {
     finishRequest(rec, false);
   }
@@ -1047,16 +1279,26 @@ function retryMainChatRequest() {
     const st = getST();
     const chat = Array.isArray(st?.chat) ? st.chat : [];
     const lastMsg = chat.length > 0 ? chat[chat.length - 1] : null;
-    if (lastMsg?.is_user) {
-      if (typeof st?.generate === 'function') {
+    const genType = lastMainGenType;
+    if (typeof st?.generate === 'function') {
+      if (genType === 'continue') {
+        st.generate('continue');
+        return;
+      }
+      if (genType === 'swipe') {
+        st.generate('swipe');
+        return;
+      }
+      if (genType === 'normal' || lastMsg?.is_user) {
         st.generate('normal');
         return;
       }
-      const sendBtn = document.getElementById('send_but');
-      if (sendBtn && !sendBtn.disabled) { sendBtn.click(); return; }
-    } else if (typeof st?.generate === 'function') {
       st.generate('regenerate');
       return;
+    }
+    if (genType === 'normal' || lastMsg?.is_user) {
+      const sendBtn = document.getElementById('send_but');
+      if (sendBtn && !sendBtn.disabled) { sendBtn.click(); return; }
     }
     const regenBtn = document.getElementById('option_regenerate');
     if (regenBtn) { regenBtn.click(); return; }
@@ -1067,7 +1309,11 @@ function retryMainChatRequest() {
   }
 }
 
-export function onApiMonitorGenStarted() {
+export function onApiMonitorGenStarted(type = '') {
+  if (typeof type === 'string' && type.trim()) {
+    lastMainGenType = type.trim().toLowerCase();
+  }
+  clearAutoRetryStartFallbackTimer();
   if (autoRetryInProgress) {
     autoRetryInProgress = false;
   } else if (autoRetryTimer) {
@@ -1078,7 +1324,7 @@ export function onApiMonitorGenStarted() {
 
 export function onApiMonitorGenEnded() {
   activeRequests.forEach((rec) => {
-    if (rec.isMainChat && !rec.errorAlerted && !rec.finished) {
+    if (rec.isMainChat && !rec.errorAlerted && !rec.finished && !rec.parsingBody) {
       finishRequest(rec, false);
     }
   });
@@ -1173,6 +1419,10 @@ export function initApiMonitor() {
       stallWarned: false,
       contentWarned: false,
       errorAlerted: false,
+      errorCode: 0,
+      retryAfterSec: 0,
+      parsingBody: false,
+      stoppedForRetry: false,
       outcome: '',
       errorText: '',
       rawPreview: '',
