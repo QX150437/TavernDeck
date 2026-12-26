@@ -11,7 +11,7 @@ import {
   syncAiPreviewDraftInputs,
 } from './ui-ai-assistant.js';
 import {
-  ICONS, uiCtx, withBtnLoading, editHistory, readPreviewSnapshot,
+  ICONS, uiCtx, openConfirm, withBtnLoading, editHistory, readPreviewSnapshot,
   updatePreviewHistoryButtons, pushEditSnapshot,
 } from './ui-common.js';
 import { makeEntryDraftKey, renderEntryDraftBannerHtml, clearEntryEditDraft } from './edit-draft.js';
@@ -442,6 +442,179 @@ function renderMvuStarredListHtml(starredList, info, q, collapsedSet, nodeList, 
     exportMap,
     html: html || "<div class='td-group-empty'>未匹配到相关加精变量</div>",
   };
+}
+
+function presentCompletedMvuAiJob(job) {
+  const ai = job.aiCtx;
+  const openReviewNow = () => {
+    if (state.modal?.type !== 'mvuViewer') {
+      const charName = hasTH('getCurrentCharacterName') ? (callTH('getCurrentCharacterName') || '') : '';
+      const hasStarred = getMvuStarredList(getMvuChatKey(charName)).length > 0;
+      state.modal = {
+        type: 'mvuViewer',
+        floor: ai.targetFloor,
+        onlyStatData: true,
+        viewMode: hasStarred ? 'starred' : 'all',
+        query: '',
+        collapsed: new Set(),
+      };
+    }
+    state.previewKey = null;
+    state.snapshotDetailId = null;
+    state.selectPopup = null;
+    state.previewCtx = ai;
+    if (!state.panelOpen) uiCtx.setPanelOpen(true);
+    else {
+      uiCtx.renderModal();
+      uiCtx.renderPreviewModal();
+    }
+  };
+  const isDirtyOtherModal = state.panelOpen && state.modal && state.modal.type !== 'mvuViewer'
+    && (!!state.modal.dirty || !!state.modal.session?.dirty);
+  if (!isDirtyOtherModal) {
+    openReviewNow();
+    return;
+  }
+  openConfirm({
+    title: 'AI 变量修复结果已返回',
+    message: `楼层 #${ai.targetFloor} 的 MVU 变量更新已生成，当前正在编辑其他未保存内容，是否切换并打开检视？`,
+    confirmText: '打开检视',
+    confirmClass: 'primary',
+    onConfirm: openReviewNow,
+  });
+}
+
+function startMvuAiJobExecution(ai, { cfg, chosenRules, messages, baseData, silentStart = false }) {
+  ai._baseData = JSON.parse(JSON.stringify(baseData || { initialized_lorebooks: {}, stat_data: {} }));
+  ai.lastError = null;
+  ai._cancelled = false;
+  ai.loading = true;
+  ai.startedAt = Date.now();
+  ai._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  ai._generationId = `td_mvu_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  if (ai._timerId) clearInterval(ai._timerId);
+  const job = { aiCtx: ai, cancelled: false };
+  state.mvuAiJob = job;
+  ai._timerId = setInterval(() => {
+    if (!ai.loading) { clearInterval(ai._timerId); ai._timerId = null; return; }
+    if (state.panelOpen && state.previewCtx === ai) {
+      const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='mvu-ai-run']");
+      if (btn) btn.textContent = getMvuAiRunLabel(ai);
+    }
+  }, 1000);
+  if (!silentStart && state.panelOpen && state.previewCtx === ai) {
+    uiCtx.renderPreviewModal();
+  }
+
+  const charName = hasTH('getCurrentCharacterName') ? (callTH('getCurrentCharacterName') || '') : '';
+  runAiMvuUpdate({
+    currentStatData: ai._baseData.stat_data ?? ai._baseData,
+    oldMvuData: ai._baseData,
+    targetFloor: ai.targetFloor,
+    charName,
+    messages,
+    truncatedSnippet: ai.includeTruncated ? ai.truncatedSnippet : '',
+    ruleEntries: chosenRules,
+    instruction: ai.instruction,
+    apiCfg: cfg,
+    generationId: ai._generationId,
+    signal: ai._abortController?.signal,
+  }).then(async ({ rawReply }) => {
+    if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+    if (job.cancelled || ai._cancelled) return;
+    ai.loading = false;
+    ai._abortController = null;
+    ai._generationId = '';
+    ai.lastError = null;
+    ai.replyText = rawReply;
+    ai.replyHistory = [rawReply];
+    ai.replyHistoryIdx = 0;
+    ai.replyTimer = null;
+    ai.step = 'review';
+    try {
+      const res = await parseMvuCommandsPreview(rawReply, ai._baseData);
+      ai.previewData = res.nextData; ai.diffLines = res.diffLines; ai.parseError = '';
+    } catch (err) {
+      ai.previewData = null; ai.diffLines = null; ai.parseError = err.message || String(err);
+    }
+    presentCompletedMvuAiJob(job);
+    notify('success', `楼层 #${ai.targetFloor} 变量更新已生成，请检视`);
+  }).catch((err) => {
+    if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
+    ai.loading = false;
+    ai._abortController = null;
+    ai._generationId = '';
+    if (job.cancelled || ai._cancelled || err?.isAiAborted) {
+      if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
+      return;
+    }
+    const d = new Date();
+    const pad = (n) => (n < 10 ? `0${n}` : String(n));
+    ai.lastError = {
+      message: redactSecrets(err?.message || String(err)),
+      rawReply: typeof err?.rawReply === 'string' ? redactSecrets(err.rawReply) : '',
+      time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
+    };
+    if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
+    logError('AI 更新 MVU 失败', err);
+    notify('error', ai.lastError.message);
+  });
+}
+
+export function triggerQuickMvuRepairLatestAi() {
+  const existing = state.mvuAiJob?.aiCtx;
+  if (existing?.loading) {
+    notify('info', '已有 MVU 变量修复任务正在后台运行，可在「MVU 变量查看」中查看或停止');
+    return;
+  }
+  const info = readMvuViewerState({ floor: 'latest', onlyStatData: true });
+  if (!info.inCharChat || info.lastMsgId < 0) {
+    notify('warning', '请先进入包含消息的角色卡聊天');
+    return;
+  }
+  let snippet = '';
+  let messages = [];
+  try {
+    if (hasTH('getChatMessages')) {
+      const startId = Math.max(0, info.lastMsgId - 1);
+      messages = callTH('getChatMessages', `${startId}-${info.lastMsgId}`) || [];
+      const latestMsg = messages[messages.length - 1];
+      snippet = extractMvuSnippetFromMessage(latestMsg?.message);
+    }
+  } catch (e) {}
+
+  const allRuleCandidates = collectWorldbookMvuRuleCandidates();
+  const chosenRules = allRuleCandidates.filter((r) => r.autoMatched);
+  const ai = {
+    type: 'mvuAiUpdate',
+    step: 'setup',
+    targetFloor: info.resolvedFloor >= 0 ? info.resolvedFloor : info.lastMsgId,
+    lastMsgId: info.lastMsgId,
+    msgCount: 2,
+    allRuleCandidates,
+    ruleMode: 'auto',
+    selectedRuleKeys: new Set(chosenRules.map((r) => r.key)),
+    rulesExpanded: false,
+    ruleSearch: '',
+    includeRules: chosenRules.length > 0,
+    truncatedSnippet: snippet,
+    includeTruncated: !!snippet,
+    instruction: '',
+    loading: false,
+    replyText: '',
+    previewData: null,
+    diffLines: null,
+    parseError: '',
+  };
+  const cfg = Object.assign({ proxyPreset: '', jailbreakPreset: '', model: '' }, state.store.settings.aiEditConfig || {});
+  startMvuAiJobExecution(ai, {
+    cfg,
+    chosenRules,
+    messages,
+    baseData: info.rawData,
+    silentStart: true,
+  });
+  notify('info', `已后台发起楼层 #${ai.targetFloor} 变量修复，完成后自动弹出检视`);
 }
 
 export const mvuUiModule = {
@@ -1012,6 +1185,13 @@ export const mvuUiModule = {
       return true;
     }
     if (action === 'mvu-open-ai-update' && state.modal?.type === 'mvuViewer') {
+      state.previewKey = null; state.snapshotDetailId = null;
+      const existing = state.mvuAiJob?.aiCtx;
+      if (existing && (existing.loading || existing.lastError || existing.replyText)) {
+        state.previewCtx = existing;
+        uiCtx.renderPreviewModal();
+        return true;
+      }
       let snippet = '';
       try {
         if (hasTH('getChatMessages') && state.modal._lastMsgId >= 0) {
@@ -1021,7 +1201,6 @@ export const mvuUiModule = {
       } catch (e) {}
       const allRuleCandidates = collectWorldbookMvuRuleCandidates();
       const autoKeys = allRuleCandidates.filter((r) => r.autoMatched).map((r) => r.key);
-      state.previewKey = null; state.snapshotDetailId = null;
       state.previewCtx = {
         type: 'mvuAiUpdate',
         step: 'setup',
@@ -1097,6 +1276,10 @@ export const mvuUiModule = {
       const ai = state.previewCtx;
       if (ai.loading) {
         if (Date.now() - (ai.startedAt || 0) < 350) return true;
+        if (state.mvuAiJob?.aiCtx === ai) {
+          state.mvuAiJob.cancelled = true;
+          state.mvuAiJob = null;
+        }
         ai._cancelled = true;
         ai.loading = false;
         if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
@@ -1132,75 +1315,11 @@ export const mvuUiModule = {
         } catch (e) {}
         return state.modal._rawData;
       })();
-      ai._baseData = JSON.parse(JSON.stringify(baseData || { initialized_lorebooks: {}, stat_data: {} }));
       const chosenRules = ai.includeRules
         ? ai.allRuleCandidates.filter((r) => ai.selectedRuleKeys.has(r.key))
         : [];
 
-      ai.lastError = null;
-      ai._cancelled = false;
-      ai.loading = true;
-      ai.startedAt = Date.now();
-      ai._abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      ai._generationId = `td_mvu_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      if (ai._timerId) clearInterval(ai._timerId);
-      ai._timerId = setInterval(() => {
-        if (!ai.loading) { clearInterval(ai._timerId); ai._timerId = null; return; }
-        if (state.panelOpen && state.previewCtx === ai) {
-          const btn = uiCtx.getPreviewLayer()?.querySelector("[data-action='mvu-ai-run']");
-          if (btn) btn.textContent = getMvuAiRunLabel(ai);
-        }
-      }, 1000);
-      uiCtx.renderPreviewModal();
-
-      runAiMvuUpdate({
-        currentStatData: ai._baseData.stat_data ?? ai._baseData,
-        messages,
-        truncatedSnippet: ai.includeTruncated ? ai.truncatedSnippet : '',
-        ruleEntries: chosenRules,
-        instruction: ai.instruction,
-        apiCfg: cfg,
-        generationId: ai._generationId,
-        signal: ai._abortController?.signal,
-      }).then(async ({ rawReply }) => {
-        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
-        if (ai._cancelled) return;
-        ai.loading = false;
-        ai._abortController = null;
-        ai._generationId = '';
-        ai.lastError = null;
-        ai.replyText = rawReply;
-        ai.replyHistory = [rawReply];
-        ai.replyHistoryIdx = 0;
-        ai.replyTimer = null;
-        ai.step = 'review';
-        try {
-          const res = await parseMvuCommandsPreview(rawReply, ai._baseData);
-          ai.previewData = res.nextData; ai.diffLines = res.diffLines; ai.parseError = '';
-        } catch (err) {
-          ai.previewData = null; ai.diffLines = null; ai.parseError = err.message || String(err);
-        }
-        if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
-      }).catch((err) => {
-        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
-        ai.loading = false;
-        ai._abortController = null;
-        ai._generationId = '';
-        if (ai._cancelled || err?.isAiAborted) {
-          if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
-          return;
-        }
-        const d = new Date();
-        const pad = (n) => (n < 10 ? `0${n}` : String(n));
-        ai.lastError = {
-          message: redactSecrets(err?.message || String(err)),
-          rawReply: typeof err?.rawReply === 'string' ? redactSecrets(err.rawReply) : '',
-          time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
-        };
-        if (state.panelOpen && state.previewCtx === ai) uiCtx.renderPreviewModal();
-        logError('AI 更新 MVU 失败', err);
-        notify('error', ai.lastError.message);
-      });
+      startMvuAiJobExecution(ai, { cfg, chosenRules, messages, baseData, silentStart: false });
       return true;
     }
     if (action === 'mvu-ai-reply-undo' && state.previewCtx?.type === 'mvuAiUpdate') {
@@ -1272,6 +1391,7 @@ export const mvuUiModule = {
         ? Promise.resolve(ai.previewData)
         : parseMvuCommandsPreview(latestReply, ai._baseData).then((r) => r.nextData);
       withBtnLoading(actionEl, () => ensureParsed.then((nextData) => saveFloorMvuData(ai.targetFloor, nextData)).then(() => {
+        if (state.mvuAiJob?.aiCtx === ai) state.mvuAiJob = null;
         state.modal.floor = ai.targetFloor;
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
         notify('success', `已将 AI 变量更新写回楼层 #${ai.targetFloor}`);

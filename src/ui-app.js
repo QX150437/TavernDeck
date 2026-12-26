@@ -800,16 +800,6 @@ export function setPanelOpen(open, force = false) {
       try { URL.revokeObjectURL(state.previewCtx.pendingAvatarUrl); } catch (err) {}
       state.previewCtx.pendingAvatarUrl = '';
     }
-    if (state.previewCtx?.type === 'mvuAiUpdate') {
-      const ai = state.previewCtx;
-      ai._cancelled = true;
-      ai.loading = false;
-      if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
-      try { ai._abortController?.abort(); } catch (err) {}
-      if (ai._generationId) stopAiGenerationRequest(ai._generationId);
-      ai._abortController = null;
-      ai._generationId = '';
-    }
     state.modal = null;
     state.previewKey = null;
     state.previewCtx = null;
@@ -913,16 +903,10 @@ function handleRootClick(e) {
         return;
       }
       const prevType = state.previewCtx?.type;
-      if (prevType === 'mvuAiUpdate' && state.previewCtx) {
-        const ai = state.previewCtx;
-        ai._cancelled = true;
-        ai.loading = false;
-        if (ai._timerId) { clearInterval(ai._timerId); ai._timerId = null; }
-        if (ai.replyTimer) { clearTimeout(ai.replyTimer); ai.replyTimer = null; }
-        try { ai._abortController?.abort(); } catch (err) {}
-        if (ai._generationId) stopAiGenerationRequest(ai._generationId);
-        ai._abortController = null;
-        ai._generationId = '';
+      if (prevType === 'mvuAiUpdate' && state.previewCtx && !state.previewCtx.loading && state.mvuAiJob?.aiCtx === state.previewCtx) {
+        if (state.previewCtx.step === 'review' || !!state.previewCtx.replyText) {
+          state.mvuAiJob = null;
+        }
       }
       if (prevType === 'tagRepair' && state.previewCtx && !state.previewCtx.loading && state.tagRepairJob?.ctx === state.previewCtx) {
         if (state.previewCtx.step === 'review' || !!state.previewCtx.repairedText) {
@@ -1660,6 +1644,20 @@ export function cleanupDOM() {
       job.ctx._generationId = '';
     }
     state.tagRepairJob = null;
+  }
+  if (state.mvuAiJob) {
+    const job = state.mvuAiJob;
+    job.cancelled = true;
+    if (job.aiCtx) {
+      job.aiCtx.loading = false;
+      job.aiCtx._cancelled = true;
+      if (job.aiCtx._timerId) { clearInterval(job.aiCtx._timerId); job.aiCtx._timerId = null; }
+      try { job.aiCtx._abortController?.abort(); } catch (e) {}
+      if (job.aiCtx._generationId) stopAiGenerationRequest(job.aiCtx._generationId);
+      job.aiCtx._abortController = null;
+      job.aiCtx._generationId = '';
+    }
+    state.mvuAiJob = null;
   }
   [state.aiEditJobs, state.personaAiJobs, state.regexAiJobs].forEach((jobsMap) => {
     if (!(jobsMap instanceof Map)) return;

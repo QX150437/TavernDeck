@@ -20,6 +20,12 @@ function getTodayDateStr(ts = Date.now()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+export function getChannelCycleKey(resetHour = 0, ts = Date.now()) {
+  const h = Math.max(0, Math.min(23, Math.floor(Number(resetHour) || 0)));
+  const shifted = h > 0 ? (Number(ts) - h * 3600000) : Number(ts);
+  return getTodayDateStr(shifted);
+}
+
 export function estimateTokens(text) {
   const s = String(text || '');
   if (!s) return 0;
@@ -105,25 +111,31 @@ export function resolveChannelInfo({ apiId = '', url = '', bodyMeta = null, isMa
 export function getChannelQuotaConfig(channelKey) {
   const key = String(channelKey || '').trim();
   const raw = key ? state.store?.settings?.apiChannelQuotas?.[key] : null;
-  if (!raw || typeof raw !== 'object') return { dailyCallLimit: 0, dailyTokenLimit: 0 };
+  if (!raw || typeof raw !== 'object') return { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0 };
   const callLim = Number(raw.dailyCallLimit);
   const tokLim = Number(raw.dailyTokenLimit);
+  const rHour = Number(raw.resetHour);
   return {
     dailyCallLimit: (!Number.isNaN(callLim) && callLim > 0) ? Math.round(callLim) : 0,
     dailyTokenLimit: (!Number.isNaN(tokLim) && tokLim > 0) ? Math.round(tokLim) : 0,
+    resetHour: (!Number.isNaN(rHour) && rHour >= 0 && rHour <= 23) ? Math.floor(rHour) : 0,
   };
 }
 
 export function saveChannelQuotaConfig(channelKey, patch) {
   const key = String(channelKey || '').trim();
-  if (!key) return { dailyCallLimit: 0, dailyTokenLimit: 0 };
+  if (!key) return { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0 };
   const cur = getChannelQuotaConfig(key);
+  const nextReset = patch?.resetHour !== undefined
+    ? Math.max(0, Math.min(23, Math.floor(Number(patch.resetHour) || 0)))
+    : cur.resetHour;
   const next = {
     dailyCallLimit: patch?.dailyCallLimit !== undefined ? Math.max(0, Math.round(Number(patch.dailyCallLimit) || 0)) : cur.dailyCallLimit,
     dailyTokenLimit: patch?.dailyTokenLimit !== undefined ? Math.max(0, Math.round(Number(patch.dailyTokenLimit) || 0)) : cur.dailyTokenLimit,
+    resetHour: nextReset,
   };
   const map = (state.store.settings.apiChannelQuotas = state.store.settings.apiChannelQuotas || {});
-  if (next.dailyCallLimit === 0 && next.dailyTokenLimit === 0) {
+  if (next.dailyCallLimit === 0 && next.dailyTokenLimit === 0 && next.resetHour === 0) {
     delete map[key];
   } else {
     map[key] = next;
@@ -134,26 +146,38 @@ export function saveChannelQuotaConfig(channelKey, patch) {
 
 export function getChannelTodayStats(channelKey) {
   const key = String(channelKey || '').trim();
-  const today = getTodayDateStr();
-  const empty = { date: today, channelKey: key, label: '', calls: 0, tokens: 0, errors: 0, pluginCalls: 0, hostCalls: 0, extCalls: 0, lastAt: 0 };
+  const q = getChannelQuotaConfig(key);
+  const cycleKey = getChannelCycleKey(q.resetHour);
+  const empty = {
+    date: cycleKey,
+    cycleKey,
+    resetHour: q.resetHour,
+    channelKey: key,
+    label: '',
+    calls: 0,
+    tokens: 0,
+    errors: 0,
+    pluginCalls: 0,
+    hostCalls: 0,
+    extCalls: 0,
+    lastAt: 0,
+  };
   if (!key) return empty;
-  const bucket = usageByDayCache?.[today]?.[key]
-    || state.store?.extensions?.aiHistoryMeta?.todayByChannel?.[key];
+  const bucket = usageByDayCache?.[cycleKey]?.[key]
+    || (state.store?.extensions?.aiHistoryMeta?.todayDate === cycleKey
+      ? state.store?.extensions?.aiHistoryMeta?.todayByChannel?.[key]
+      : null);
   if (!bucket || typeof bucket !== 'object') return empty;
-  return Object.assign({}, empty, bucket, { date: today, channelKey: key });
+  return Object.assign({}, empty, bucket, { date: cycleKey, cycleKey, resetHour: q.resetHour, channelKey: key });
 }
 
 export function getAllTodayChannelStats() {
-  const today = getTodayDateStr();
   const byKey = new Map();
-  const sourceMap = (usageByDayCache && usageByDayCache[today])
-    ? usageByDayCache[today]
-    : (state.store?.extensions?.aiHistoryMeta?.todayDate === today
-      ? (state.store.extensions.aiHistoryMeta.todayByChannel || {})
-      : {});
+  const knownKeys = new Set();
 
   getCustomApiList().forEach((api) => {
     const ck = `${CUSTOM_API_PREFIX}${api.id}`;
+    knownKeys.add(ck);
     byKey.set(ck, {
       channelKey: ck,
       label: api.name,
@@ -169,13 +193,32 @@ export function getAllTodayChannelStats() {
     });
   });
 
-  Object.keys(sourceMap).forEach((ck) => {
-    const raw = sourceMap[ck] || {};
+  Object.keys(state.store?.settings?.apiChannelQuotas || {}).forEach((ck) => knownKeys.add(ck));
+  const allDays = Object.values(usageByDayCache || {});
+  allDays.forEach((dayObj) => {
+    if (dayObj && typeof dayObj === 'object') Object.keys(dayObj).forEach((ck) => knownKeys.add(ck));
+  });
+  const metaMap = state.store?.extensions?.aiHistoryMeta?.todayByChannel;
+  if (metaMap && typeof metaMap === 'object') {
+    Object.keys(metaMap).forEach((ck) => knownKeys.add(ck));
+  }
+
+  knownKeys.forEach((ck) => {
     const prev = byKey.get(ck);
-    const merged = {
+    const q = prev?.quota || getChannelQuotaConfig(ck);
+    const cycleKey = getChannelCycleKey(q.resetHour);
+    const raw = usageByDayCache?.[cycleKey]?.[ck]
+      || (metaMap && state.store?.extensions?.aiHistoryMeta?.todayDate === cycleKey ? metaMap[ck] : null)
+      || {};
+    if (!prev && !raw.calls && !raw.tokens && q.dailyCallLimit === 0 && q.dailyTokenLimit === 0 && q.resetHour === 0) {
+      return;
+    }
+    byKey.set(ck, {
       channelKey: ck,
       label: prev?.label || raw.label || ck,
       isCustom: !!prev?.isCustom || ck.startsWith(CUSTOM_API_PREFIX),
+      resetHour: q.resetHour,
+      cycleKey,
       calls: Number(raw.calls) || 0,
       tokens: Number(raw.tokens) || 0,
       errors: Number(raw.errors) || 0,
@@ -183,9 +226,8 @@ export function getAllTodayChannelStats() {
       hostCalls: Number(raw.hostCalls) || 0,
       extCalls: Number(raw.extCalls) || 0,
       lastAt: Number(raw.lastAt) || 0,
-      quota: getChannelQuotaConfig(ck),
-    };
-    byKey.set(ck, merged);
+      quota: q,
+    });
   });
 
   return Array.from(byKey.values()).sort((a, b) => {
@@ -231,7 +273,16 @@ function normalizeRecord(raw) {
     summary: typeof raw.summary === 'string' ? raw.summary : '',
     errorText: typeof raw.errorText === 'string' ? redactSecrets(raw.errorText) : '',
     rawReply: typeof raw.rawReply === 'string' ? redactSecrets(raw.rawReply) : '',
-    recoverable: !!raw.recoverable && !!(raw.recoveryPayload && Array.isArray(raw.recoveryPayload.results) && raw.recoveryPayload.results.length > 0),
+    recoverable: !!raw.recoverable && !!(
+      raw.recoveryPayload
+      && typeof raw.recoveryPayload === 'object'
+      && (
+        (Array.isArray(raw.recoveryPayload.results) && raw.recoveryPayload.results.length > 0)
+        || raw.recoveryPayload.type === 'tagRepair'
+        || raw.recoveryPayload.type === 'mvuAiUpdate'
+        || raw.recoveryPayload.type === 'personaAiEdit'
+      )
+    ),
     recoveryPayload: raw.recoveryPayload && typeof raw.recoveryPayload === 'object' ? raw.recoveryPayload : null,
   };
 }
@@ -272,7 +323,8 @@ function syncHistoryMeta(list, usageMap) {
 
 function incrementUsageBucket({ channelKey, label, originKind = 'plugin', status = 'ok', totalTokens = 0, ts = Date.now() }) {
   if (!channelKey) return;
-  const date = getTodayDateStr(ts);
+  const q = getChannelQuotaConfig(channelKey);
+  const date = getChannelCycleKey(q.resetHour, ts);
   if (!usageByDayCache || typeof usageByDayCache !== 'object') usageByDayCache = {};
   if (!usageByDayCache[date] || typeof usageByDayCache[date] !== 'object') usageByDayCache[date] = {};
   const b = usageByDayCache[date][channelKey] || {
@@ -462,17 +514,8 @@ export async function clearAiHistoryErrors() {
 }
 
 export async function clearAllAiHistory() {
-  const prevMeta = state.store?.extensions?.aiHistoryMeta || null;
-  await deleteBackendJsonFile(AI_HISTORY_FILE, prevMeta?.fileName || '').catch(() => {});
-  if (typeof localStorage !== 'undefined') {
-    try { localStorage.removeItem(AI_HISTORY_LS_KEY); } catch (e) {}
-  }
+  await ensureAiHistoryLoaded(false);
   historyCache = [];
-  usageByDayCache = {};
-  historyLoaded = true;
-  if (state.store?.extensions?.aiHistoryMeta) {
-    delete state.store.extensions.aiHistoryMeta;
-    saveStore(state.store, { silent: true });
-  }
+  await persistHistoryState([]);
   return true;
 }

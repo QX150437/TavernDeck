@@ -26,8 +26,8 @@ import {
   getChannelTodayStats, getAllTodayChannelStats,
   deleteAiHistoryItem, deleteAiHistoryItemsBatch, clearAiHistoryErrors, clearAllAiHistory,
 } from './ai-usage-store.js';
-import { getPresetDetail } from './preset-manager.js';
-import { cloneWorldbookEntry } from './utils.js';
+import { getPresetDetail, savePresetDetail, savePresetRegexes } from './preset-manager.js';
+import { cloneWorldbookEntry, getST } from './utils.js';
 import { ICONS, uiCtx, confirmBySetting, withBtnLoading } from './ui-common.js';
 
 const AI_SOURCE_LABELS = {
@@ -36,9 +36,133 @@ const AI_SOURCE_LABELS = {
   regex: '正则编辑',
   persona: 'User人设',
   mvu: 'MVU更新',
+  tagRepair: '标签修复',
   alias: '短别名',
   companion: '陪伴助手',
 };
+
+async function revertRecordOriginalData(rec) {
+  const rp = rec?.recoveryPayload;
+  if (!rp || typeof rp !== 'object') throw new Error('该记录未包含可还原的原数据');
+
+  if (rp.type === 'tagRepair') {
+    const floorId = rp.floorId;
+    const orig = String(rp.originalText ?? '');
+    if (typeof floorId !== 'number' || floorId < 0) throw new Error('目标楼层无效');
+    let ok = false;
+    if (hasTH('setChatMessages')) {
+      try {
+        await callTH('setChatMessages', [{ message_id: floorId, message: orig }], { refresh: 'affected' });
+        ok = true;
+      } catch (e) {}
+    }
+    if (!ok) {
+      const st = getST();
+      const msgObj = st?.chat?.[floorId];
+      if (!msgObj) throw new Error(`未找到楼层 #${floorId}`);
+      msgObj.mes = orig;
+      if (Array.isArray(msgObj.swipes) && typeof msgObj.swipe_id === 'number' && msgObj.swipes[msgObj.swipe_id] !== undefined) {
+        msgObj.swipes[msgObj.swipe_id] = orig;
+      }
+      if (typeof st.saveChat === 'function') await st.saveChat();
+    }
+    if (hasTH('refreshOneMessage')) {
+      try { await callTH('refreshOneMessage', floorId); } catch (e) {}
+    }
+    return `已还原楼层 #${floorId} 的修复前原文`;
+  }
+
+  if (rp.type === 'mvuAiUpdate') {
+    const floorId = rp.targetFloor;
+    if (typeof floorId !== 'number' || floorId < 0 || !rp.oldMvuData) throw new Error('缺少可还原的 MVU 原数据');
+    const opt = { type: 'message', message_id: floorId };
+    const nextData = JSON.parse(JSON.stringify(rp.oldMvuData));
+    if (typeof window !== 'undefined' && window.Mvu?.replaceMvuData) await window.Mvu.replaceMvuData(nextData, opt);
+    else if (hasTH('replaceVariables')) callTH('replaceVariables', nextData, opt);
+    else throw new Error('当前环境不支持还原 MVU 变量');
+    if (hasTH('refreshOneMessage')) {
+      try { await callTH('refreshOneMessage', floorId); } catch (e) {}
+    }
+    return `已还原楼层 #${floorId} 的修改前 MVU 变量`;
+  }
+
+  if (rp.type === 'personaAiEdit') {
+    if (!rp.avatarId || !rp.oldPersona) throw new Error('该记录为新建人设，无原人设可还原');
+    await callTH('updatePersonaWith', rp.avatarId, (p) => {
+      p.name = rp.oldPersona.name;
+      p.title = rp.oldPersona.title;
+      p.description = rp.oldPersona.description;
+      return p;
+    }, { render: 'immediate' });
+    return `已还原 User 人设「${rp.oldPersona.name || rp.avatarId}」`;
+  }
+
+  if (rp.type === 'pmAiEdit') {
+    const targetName = rp.presetName || state.presetName || 'in_use';
+    const detail = getPresetDetail(targetName);
+    let cnt = 0;
+    (rp.results || []).forEach((r) => {
+      if (r.isAiNew || !r.oldPrompt) return;
+      const list = detail[r.listName || 'prompts'] || [];
+      const idx = r.oldPrompt.id ? list.findIndex((x) => x && x.id === r.oldPrompt.id) : r.index;
+      if (idx >= 0 && idx < list.length) {
+        list[idx] = JSON.parse(JSON.stringify(r.oldPrompt));
+        cnt++;
+      }
+    });
+    if (cnt === 0) throw new Error('未匹配到可还原的原预设条目');
+    await savePresetDetail(targetName, detail);
+    return `已还原预设「${targetName}」中的 ${cnt} 个条目`;
+  }
+
+  if (rp.type === 'wbAiEdit') {
+    const bookName = rp.bookName;
+    if (!bookName || !hasTH('replaceWorldbook')) throw new Error('当前环境不支持还原世界书');
+    const entries = (await callTH('getWorldbook', bookName) || []).map(cloneWorldbookEntry);
+    let cnt = 0;
+    (rp.results || []).forEach((r) => {
+      if (r.isAiNew) return;
+      const target = (r.uid !== undefined && r.uid !== null && r.uid !== -1)
+        ? entries.find((x) => x && Number(x.uid) === Number(r.uid))
+        : entries[r.index];
+      if (!target) return;
+      target.content = r.oldContent ?? target.content;
+      target.strategy = target.strategy || { type: 'selective', keys: [], keys_secondary: { logic: 'and_any', keys: [] }, scan_depth: 'same_as_global' };
+      if (r.oldStrategyType) target.strategy.type = r.oldStrategyType;
+      if (typeof r.oldKeys === 'string') {
+        target.strategy.keys = r.oldKeys.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean);
+      }
+      cnt++;
+    });
+    if (cnt === 0) throw new Error('未匹配到可还原的原世界书条目');
+    await callTH('replaceWorldbook', bookName, entries);
+    return `已还原世界书「${bookName}」中的 ${cnt} 个条目`;
+  }
+
+  if (rp.type === 'regexAiEdit') {
+    const scopeType = rp.scopeType || 'global';
+    const presetName = rp.presetName || state.presetName || 'in_use';
+    const target = scopeType === 'global'
+      ? { type: 'global' }
+      : (scopeType === 'character' ? { type: 'character', name: 'current' } : { type: 'preset', name: presetName });
+    const list = hasTH('getTavernRegexes') ? JSON.parse(JSON.stringify(callTH('getTavernRegexes', target) || [])) : [];
+    let cnt = 0;
+    (rp.results || []).forEach((r) => {
+      if (r.isAiNew || !r.oldRegex) return;
+      const idx = r.oldRegex.id ? list.findIndex((x) => x && x.id === r.oldRegex.id) : r.index;
+      if (idx >= 0 && idx < list.length) {
+        list[idx] = JSON.parse(JSON.stringify(r.oldRegex));
+        cnt++;
+      }
+    });
+    if (cnt === 0) throw new Error('未匹配到可还原的原正则条目');
+    if (scopeType === 'preset') await savePresetRegexes(presetName, list, true);
+    else await callTH('updateTavernRegexesWith', () => JSON.parse(JSON.stringify(list)), target);
+    return `已还原 ${cnt} 条正则`;
+  }
+
+  throw new Error('暂不支持还原该类型的记录');
+}
 
 function formatRecTime(ts) {
   const d = new Date(Number(ts) || Date.now());
@@ -64,7 +188,6 @@ function renderApiRecordsTabHtml(m) {
     if (srcFilter !== 'all' && r.source !== srcFilter) return false;
     if (statusFilter === 'recoverable' && !r.recoverable) return false;
     if (statusFilter === 'ok' && r.status !== 'ok') return false;
-    if (statusFilter === 'error' && r.status !== 'error') return false;
     if (!q) return true;
     return `${r.targetName} ${r.apiName} ${r.model} ${r.summary} ${r.errorText}`.toLowerCase().includes(q);
   });
@@ -102,17 +225,19 @@ function renderApiRecordsTabHtml(m) {
             ${r.errorText ? `<div style='font-size:11px;color:var(--td-danger);word-break:break-word;'>${escapeHtml(r.errorText)}</div>` : ''}
             ${batchMode ? '' : `
               <div class='td-mgr-row-actions'>
-                ${r.recoverable ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 恢复检视</button>` : ''}
+                ${r.recoverable ? `<button type='button' class='td-btn xs warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
+                ${r.recoverable && Array.isArray(r.recoveryPayload?.results) ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复检视</button>` : ''}
                 <button type='button' class='td-btn xs' data-action='api-rec-view' data-id='${escapeHtml(r.id)}'>${ICONS.eye} 详情</button>
                 <button type='button' class='td-btn xs danger icon-only' data-action='api-rec-del' data-id='${escapeHtml(r.id)}' title='删除记录'>${ICONS.trash}</button>
               </div>`}
           </div>`;
       }).join('');
 
+  const totalCycleCalls = channelStats.reduce((s, ch) => s + (Number(ch.calls) || 0), 0);
   const channelSummaryHtml = channelStats.length === 0
-    ? "<div style='font-size:11.5px;color:var(--td-text-muted);'>今日暂无渠道调用记录</div>"
+    ? "<div style='font-size:11.5px;color:var(--td-text-muted);'>当前周期暂无渠道调用记录</div>"
     : channelStats.map((ch) => {
-        const qCfg = ch.quota || { dailyCallLimit: 0, dailyTokenLimit: 0 };
+        const qCfg = ch.quota || { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0 };
         const overCall = qCfg.dailyCallLimit > 0 && ch.calls >= qCfg.dailyCallLimit;
         const overTok = qCfg.dailyTokenLimit > 0 && ch.tokens >= qCfg.dailyTokenLimit;
         const isOver = overCall || overTok;
@@ -125,26 +250,29 @@ function renderApiRecordsTabHtml(m) {
             <div style='min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;'>
               <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
                 <span style='font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>${escapeHtml(ch.label)}</span>
+                <span class='td-src-badge'>${qCfg.resetHour}:00 重置</span>
                 ${isOver ? "<span class='td-mode-tag del'>已超额</span>" : ''}
               </div>
               <div style='font-size:11px;color:var(--td-text-muted);'>
                 ${ch.calls}${qCfg.dailyCallLimit > 0 ? `/${qCfg.dailyCallLimit}` : ''} 次 · ~${formatCompactTokens(ch.tokens)}${qCfg.dailyTokenLimit > 0 ? `/${formatCompactTokens(qCfg.dailyTokenLimit)}` : ''} tok${parts.length ? ` (${parts.join(' · ')})` : ''}
               </div>
             </div>
-            <button type='button' class='td-btn xs' data-action='api-channel-quota-edit' data-key='${escapeHtml(ch.channelKey)}' data-label='${escapeHtml(ch.label)}'>设额度</button>
           </div>`;
       }).join('');
 
   return `
-    <div class='td-storage-card' style='padding:8px 10px;gap:6px;flex-shrink:0;'>
-      <div class='td-storage-card-head' style='font-size:12.5px;flex-wrap:wrap;gap:6px;'>
-        <span>今日各渠道用量（含插件 / 酒馆 / 外部）</span>
-        <span class='td-src-badge'>共保留 ${all.length} 条插件记录</span>
+    <details class='td-storage-card td-storage-module' ${m.recQuotaStatsOpen ? 'open' : ''} style='padding:8px 10px;flex-shrink:0;'>
+      <summary class='td-storage-card-head td-storage-module-head' data-action='api-rec-toggle-stats' style='font-size:12.5px;flex-wrap:wrap;gap:6px;'>
+        <span class='td-storage-module-title'>今日各渠道用量（纯统计）</span>
+        <span class='td-src-badge'>${channelStats.length} 渠道 · ${totalCycleCalls} 次 · 记录 ${all.length}</span>
+      </summary>
+      <div class='td-storage-module-body'>
+        <div class='td-scroll' style='display:flex;flex-direction:column;gap:5px;max-height:150px;overflow-y:auto;'>${channelSummaryHtml}</div>
       </div>
-      <div class='td-scroll' style='display:flex;flex-direction:column;gap:5px;max-height:142px;overflow-y:auto;'>${channelSummaryHtml}</div>
-    </div>
+    </details>
     <div class='td-compact-bar'>
-      <input class='td-input' id='td-api-rec-search' type='text' placeholder='搜索目标/模型/错误...' value='${escapeHtml(m.recQuery || '')}' style='flex:1;min-width:110px;height:30px;font-size:12px;' />
+      <input class='td-input' id='td-api-rec-search' type='text' placeholder='搜索目标/模型/错误...' value='${escapeHtml(m.recQuery || '')}' style='flex:1;min-width:105px;height:30px;font-size:12px;' />
+      <button type='button' class='td-btn xs' data-action='api-open-quota-mgr' title='管理各渠道的每日额度阈值与重置时间'>${ICONS.sliders} 额度管理</button>
       <button type='button' class='td-btn xs ${batchMode ? 'primary' : ''}' data-action='api-rec-toggle-batch'>${batchMode ? '退出批量' : '批量'}</button>
       <button type='button' class='td-btn xs warn' data-action='api-rec-clear-err'>清失败</button>
       <button type='button' class='td-btn xs danger' data-action='api-rec-clear-all'>清空全部</button>
@@ -159,8 +287,8 @@ function renderApiRecordsTabHtml(m) {
         </div>
       </div>` : ''}
     <div class='td-filter-bar' style='flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;'>
-      ${[['all', '全部'], ['recoverable', '可恢复'], ['preset', '预设'], ['worldbook', '世界书'], ['regex', '正则'], ['companion', '陪伴'], ['error', '失败']].map(([v, label]) => {
-        const isStatus = v === 'recoverable' || v === 'error';
+      ${[['all', '全部'], ['recoverable', '可恢复'], ['preset', '预设'], ['worldbook', '世界书'], ['regex', '正则'], ['persona', '人设'], ['mvu', '变量'], ['tagRepair', '标签'], ['companion', '陪伴']].map(([v, label]) => {
+        const isStatus = v === 'recoverable';
         const active = isStatus ? statusFilter === v : (srcFilter === v && statusFilter === 'all');
         return `<button type='button' class='td-chip sm ${active ? 'active' : ''}' data-action='api-rec-filter' data-kind='${isStatus ? 'status' : 'source'}' data-val='${v}'>${label}</button>`;
       }).join('')}
@@ -320,6 +448,10 @@ function renderApiEditPopup(sp, selectLayerEl) {
             <input class='td-input' id='td-api-limit-tokens' type='number' min='0' value='${Number(sp.dailyTokenLimit) || 0}' />
           </div>
         </div>
+        <div class='td-field'>
+          <label class='td-label'>每日额度重置时间 (0 ~ 23 点)</label>
+          <input class='td-input' id='td-api-reset-hour' type='number' min='0' max='23' value='${Number(sp.resetHour) || 0}' />
+        </div>
       </div>
       <div class='td-modal-foot'>
         <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
@@ -434,6 +566,7 @@ function syncFormFromDom(sp, selectLayerEl) {
   if (q('#td-api-storage')) sp.keyStorage = q('#td-api-storage').value === 'session' ? 'session' : 'backend';
   if (q('#td-api-limit-calls')) sp.dailyCallLimit = Math.max(0, Math.round(Number(q('#td-api-limit-calls').value) || 0));
   if (q('#td-api-limit-tokens')) sp.dailyTokenLimit = Math.max(0, Math.round(Number(q('#td-api-limit-tokens').value) || 0));
+  if (q('#td-api-reset-hour')) sp.resetHour = Math.max(0, Math.min(23, Math.floor(Number(q('#td-api-reset-hour').value) || 0)));
 }
 
 export const apiManagerUiModule = {
@@ -446,31 +579,47 @@ export const apiManagerUiModule = {
   },
 
   renderSelectPopup(sp, selectLayerEl) {
-    if (sp.type === 'apiChannelQuota') {
-      const qCfg = getChannelQuotaConfig(sp.channelKey);
-      const st = getChannelTodayStats(sp.channelKey);
+    if (sp.type === 'apiQuotaManager') {
+      const stats = getAllTodayChannelStats();
+      const rows = stats.length === 0
+        ? "<div class='td-group-empty'>暂无可配置的渠道（请先新增插件 API 或发起过一次请求）</div>"
+        : stats.map((ch) => {
+            const q = ch.quota || { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0 };
+            return `
+              <div class='td-mgr-row' style='padding:8px 10px;gap:6px;'>
+                <div class='td-mgr-row-head'>
+                  <span class='td-mgr-row-title'>${escapeHtml(ch.label)}</span>
+                  <span class='td-src-badge'>周期 ${ch.cycleKey || ''} · ${q.resetHour}:00 重置</span>
+                </div>
+                <div style='display:grid;grid-template-columns:1fr 1fr 0.85fr auto;gap:5px;align-items:end;'>
+                  <div class='td-field' style='gap:3px;'>
+                    <span class='td-label' style='font-size:10.5px;'>次数上限</span>
+                    <input class='td-input' data-chq-field='calls' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' value='${q.dailyCallLimit}' style='height:30px;font-size:12px;padding:0 7px;' />
+                  </div>
+                  <div class='td-field' style='gap:3px;'>
+                    <span class='td-label' style='font-size:10.5px;'>Token 上限</span>
+                    <input class='td-input' data-chq-field='tokens' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' value='${q.dailyTokenLimit}' style='height:30px;font-size:12px;padding:0 7px;' />
+                  </div>
+                  <div class='td-field' style='gap:3px;'>
+                    <span class='td-label' style='font-size:10.5px;'>重置点(0-23)</span>
+                    <input class='td-input' data-chq-field='resetHour' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' max='23' value='${q.resetHour}' style='height:30px;font-size:12px;padding:0 7px;' />
+                  </div>
+                  <button type='button' class='td-btn sm primary' data-action='api-chq-row-save' data-key='${escapeHtml(ch.channelKey)}' data-label='${escapeHtml(ch.label)}' style='height:30px;'>保存</button>
+                </div>
+              </div>`;
+          }).join('');
       selectLayerEl.innerHTML = `
-        <div class='td-modal td-modal-sm'>
+        <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'>
-            <div class='td-modal-title'>渠道额度 · ${escapeHtml(sp.label || sp.channelKey)}</div>
+            <div class='td-modal-title'>${ICONS.sliders} 渠道额度阈值与重置时间管理</div>
             <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
           </div>
-          <div class='td-modal-body' style='gap:9px;'>
-            <div class='td-setting-desc'>今日已统计：<strong>${st.calls}</strong> 次 · ~<strong>${st.tokens}</strong> tok（含插件 ${st.pluginCalls} / 酒馆 ${st.hostCalls} / 外部 ${st.extCalls}）</div>
-            <div class='td-form-grid'>
-              <div class='td-field'>
-                <label class='td-label'>每日次数上限 (0不限)</label>
-                <input class='td-input' id='td-chq-calls' type='number' min='0' value='${qCfg.dailyCallLimit}' />
-              </div>
-              <div class='td-field'>
-                <label class='td-label'>每日 Token 软上限 (0不限)</label>
-                <input class='td-input' id='td-chq-tokens' type='number' min='0' value='${qCfg.dailyTokenLimit}' />
-              </div>
-            </div>
+          <div class='td-modal-body td-picker-body' style='gap:8px;'>
+            <div class='td-setting-desc'>每个渠道可独立设置每日重置小时（例如 16 表示每天 16:00 自动开启新统计周期，0 表示每天 0:00 重置）。0 表示不限制额度。</div>
+            <div class='td-picker-list td-scroll'>${rows}</div>
           </div>
           <div class='td-modal-foot'>
-            <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
-            <button type='button' class='td-btn primary' data-action='api-channel-quota-save'>${ICONS.save} 保存额度</button>
+            <button type='button' class='td-btn primary' data-action='close-select-popup'>完成</button>
           </div>
         </div>`;
       uiCtx.syncOverlayBounds();
@@ -502,7 +651,8 @@ export const apiManagerUiModule = {
             </div>
           </div>
           <div class='td-modal-foot'>
-            ${r.recoverable ? `<button type='button' class='td-btn primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 恢复到检视弹窗</button>` : ''}
+            ${r.recoverable ? `<button type='button' class='td-btn warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
+            ${r.recoverable && Array.isArray(r.recoveryPayload?.results) ? `<button type='button' class='td-btn primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复到检视弹窗</button>` : ''}
             <button type='button' class='td-btn' data-action='close-select-popup'>关闭</button>
           </div>
         </div>`;
@@ -544,23 +694,47 @@ export const apiManagerUiModule = {
       uiCtx.renderModal();
       return true;
     }
-    if (action === 'api-channel-quota-edit') {
-      const channelKey = actionEl.getAttribute('data-key') || '';
-      const label = actionEl.getAttribute('data-label') || channelKey;
-      if (!channelKey) return true;
-      state.selectPopup = { type: 'apiChannelQuota', channelKey, label };
+    if (action === 'api-rec-toggle-stats' && state.modal?.type === 'apiManager') {
+      state.modal.recQuotaStatsOpen = !state.modal.recQuotaStatsOpen;
+      return true;
+    }
+    if (action === 'api-open-quota-mgr') {
+      state.selectPopup = { type: 'apiQuotaManager' };
       uiCtx.renderSelectPopup();
       return true;
     }
-    if (action === 'api-channel-quota-save' && state.selectPopup?.type === 'apiChannelQuota') {
-      const sp = state.selectPopup;
-      const calls = Number(selectLayerEl?.querySelector('#td-chq-calls')?.value) || 0;
-      const tokens = Number(selectLayerEl?.querySelector('#td-chq-tokens')?.value) || 0;
-      saveChannelQuotaConfig(sp.channelKey, { dailyCallLimit: calls, dailyTokenLimit: tokens });
-      state.selectPopup = null;
+    if (action === 'api-chq-row-save' && state.selectPopup?.type === 'apiQuotaManager') {
+      const key = actionEl.getAttribute('data-key') || '';
+      const label = actionEl.getAttribute('data-label') || key;
+      const row = actionEl.closest('.td-mgr-row');
+      if (!key || !row) return true;
+      const calls = Number(row.querySelector("[data-chq-field='calls']")?.value) || 0;
+      const tokens = Number(row.querySelector("[data-chq-field='tokens']")?.value) || 0;
+      const resetHour = Math.max(0, Math.min(23, Math.floor(Number(row.querySelector("[data-chq-field='resetHour']")?.value) || 0)));
+      saveChannelQuotaConfig(key, { dailyCallLimit: calls, dailyTokenLimit: tokens, resetHour });
       uiCtx.renderSelectPopup();
       if (state.modal?.type === 'apiManager') uiCtx.renderModal();
-      notify('success', `已保存渠道「${sp.label}」的独立额度`);
+      notify('success', `已保存「${label}」额度设置（每日 ${resetHour}:00 重置）`);
+      return true;
+    }
+    if (action === 'api-rec-revert') {
+      const id = actionEl.getAttribute('data-id');
+      const rec = getAiHistoryListSync().find((x) => x.id === id);
+      if (!rec?.recoverable) { notify('warning', '该记录不包含可还原的原数据'); return true; }
+      confirmBySetting('saveAndApply', {
+        title: '还原修改前原数据确认',
+        message: `确定要将「${rec.targetName || AI_SOURCE_LABELS[rec.source] || rec.source}」还原为此次 AI 修改之前的原数据吗？`,
+        confirmText: '确认还原',
+        confirmClass: 'warn',
+        onConfirm: () => {
+          withBtnLoading(actionEl, () => revertRecordOriginalData(rec).then((msg) => {
+            notify('success', msg);
+          }).catch((err) => {
+            logError('还原原数据失败', err);
+            notify('error', err?.message || String(err));
+          }), '还原中...');
+        },
+      });
       return true;
     }
     if (action === 'api-rec-filter' && state.modal?.type === 'apiManager') {
@@ -682,13 +856,13 @@ export const apiManagerUiModule = {
     if (action === 'api-rec-clear-all') {
       confirmBySetting('clearAndTrash', {
         title: '清空全部调用记录确认',
-        message: '确定清空所有插件 AI 调用记录和可恢复结果吗？此操作不可撤销。',
+        message: '确定清空下方所有插件 AI 调用记录吗？（上方各渠道用量统计会保留，并按各渠道重置时间自动清零）',
         confirmText: '确认清空',
         confirmClass: 'danger',
         onConfirm: () => {
           clearAllAiHistory().then(() => {
             if (state.modal?.type === 'apiManager') uiCtx.renderModal();
-            notify('info', '已清空全部插件 AI 调用记录');
+            notify('info', '已清空全部调用记录（渠道用量已保留）');
           });
         },
       });
@@ -866,6 +1040,7 @@ export const apiManagerUiModule = {
           keyStorage: isApiSecretsLocked() ? 'session' : 'backend',
           dailyCallLimit: 0,
           dailyTokenLimit: 0,
+          resetHour: 0,
           fetchedModels: [],
         };
         uiCtx.renderSelectPopup();
@@ -889,6 +1064,7 @@ export const apiManagerUiModule = {
           keyStorage: api.keyStorage,
           dailyCallLimit: qCfg.dailyCallLimit,
           dailyTokenLimit: qCfg.dailyTokenLimit,
+          resetHour: qCfg.resetHour || 0,
           fetchedModels: [],
         };
         uiCtx.renderSelectPopup();
@@ -968,6 +1144,7 @@ export const apiManagerUiModule = {
           saveChannelQuotaConfig(`${CUSTOM_API_PREFIX}${saved.id}`, {
             dailyCallLimit: sp.dailyCallLimit,
             dailyTokenLimit: sp.dailyTokenLimit,
+            resetHour: sp.resetHour,
           });
           state.selectPopup = null;
           uiCtx.renderSelectPopup();

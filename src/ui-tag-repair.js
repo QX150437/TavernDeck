@@ -336,6 +336,8 @@ function startTagRepairExecution(ctx) {
   runAiTagRepair({
     originalText: ctx.originalText,
     prevAiText: usePrev ? ctx.prevAiText : '',
+    floorId: ctx.floorId,
+    speaker: ctx.speaker,
     rules: chosenRules,
     extraInstruction: ctx.extraInstruction || cfg.extraInstruction || '',
     apiCfg,

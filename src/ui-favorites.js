@@ -20,6 +20,7 @@ import {
 } from './ui-common.js';
 import { appendNoteFromExternal } from './ui-notes.js';
 import { triggerQuickTagRepairLatestAi } from './ui-tag-repair.js';
+import { triggerQuickMvuRepairLatestAi } from './ui-mvu.js';
 
 const FAV_FILE_NAME = 'taverndeck_favorites.json';
 
@@ -462,8 +463,8 @@ function handleChatSelectionChange() {
       </div>
       <div class='td-sel-qb-row'>
         <button type='button' class='td-sel-qb-btn accent' data-sel-act='repairTags' title='直接对最新 AI 楼层执行标签修复'>${ICONS.sparkles} 修标签</button>
+        <button type='button' class='td-sel-qb-btn accent' data-sel-act='repairVars' title='直接对最新楼层执行 MVU 变量修复/更新'>${ICONS.sliders} 修变量</button>
         <button type='button' class='td-sel-qb-btn' data-sel-act='jumpFloor'>${ICONS.move} 楼层跳转</button>
-        <button type='button' class='td-sel-qb-btn' data-sel-act='scrollBottom'>↓ 回底</button>
         <button type='button' class='td-sel-qb-btn td-sel-qb-close' data-sel-act='close' title='关闭'>${ICONS.close}</button>
       </div>`;
     const stopEv = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
@@ -565,13 +566,8 @@ function handleChatSelectionChange() {
         });
       } else if (act === 'repairTags') {
         triggerQuickTagRepairLatestAi();
-      } else if (act === 'scrollBottom') {
-        const scrollEl = getChatScrollContainerForQuickBar();
-        if (scrollEl) {
-          const maxTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
-          if (typeof scrollEl.scrollTo === 'function') scrollEl.scrollTo({ top: maxTop, behavior: 'smooth' });
-          else scrollEl.scrollTop = maxTop;
-        }
+      } else if (act === 'repairVars') {
+        triggerQuickMvuRepairLatestAi();
       }
       try { window.getSelection()?.removeAllRanges(); } catch (e) {}
       hideSelectionQuickBar();
