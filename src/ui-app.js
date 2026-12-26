@@ -253,7 +253,7 @@ export function renderOrb() {
   const innerHtml = orbImg
     ? `<img class='td-orb-img ${orbFit === 'contain' ? 'fit-contain' : 'fit-cover'}' src='${escapeHtml(orbImg)}' alt='orb' />`
     : ICONS.deck;
-  orbEl.innerHTML = `<div class='td-orb-core'>${innerHtml}</div>`;
+  orbEl.innerHTML = `<div class='td-orb-core'>${innerHtml}</div><span class='td-orb-badge-dot' aria-hidden='true'></span>`;
   repositionUI();
   scheduleOrbIdle();
 }

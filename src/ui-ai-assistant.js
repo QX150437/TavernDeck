@@ -12,8 +12,10 @@ import {
   CUSTOM_API_PREFIX, getCustomApiList, getCustomApiById,
   isApiSecretsLocked, ensureApiSecretsLoaded, redactSecrets,
 } from './api-manager.js';
-import { ICONS, uiCtx, openConfirm, confirmBySetting } from './ui-common.js';
+import { ICONS, uiCtx, openConfirm, confirmBySetting, withBtnLoading } from './ui-common.js';
 import { notifyBgAiJobBubble } from './ui-api-monitor.js';
+import { estimateTokens } from './ai-usage-store.js';
+import { createAutoBackupSnapshot } from './snapshot.js';
 import {
   getAllSavedPresetNames, getAllWorldbookNames,
   hydrateSelectedRefData, resolveAllSelectedReferenceItems, ensureAiRefDefaults,
@@ -571,6 +573,66 @@ function getSharedAiSummaryText() {
   return jbName ? `${sourceLabel} · ${modelLabel} · ${jbName}` : `${sourceLabel} · ${modelLabel}`;
 }
 
+export function estimateAiRequestTokens(ai, selectedItemsText = '') {
+  if (!ai) return 0;
+  let total = 0;
+  if (selectedItemsText) total += estimateTokens(selectedItemsText);
+  if (ai.instruction) total += estimateTokens(ai.instruction);
+  if (ai.refExternalText) total += estimateTokens(ai.refExternalText);
+  if (ai.refSelectedData instanceof Map && ai.refSelectedKeys instanceof Set) {
+    ai.refSelectedKeys.forEach((k) => {
+      const item = ai.refSelectedData.get(k);
+      if (!item) return;
+      const txt = typeof item.content === 'string'
+        ? item.content
+        : [item.find_regex || '', item.replace_string || ''].join('\n');
+      if (txt) total += estimateTokens(txt);
+    });
+  }
+  return total;
+}
+
+export function renderAiTokenEstHtml(tokens, role = 'ai-token-est') {
+  const tok = Math.max(0, Math.round(Number(tokens) || 0));
+  const label = tok >= 1000 ? `${(tok / 1000).toFixed(1)}k` : String(tok);
+  const cls = tok >= 32000 ? 'is-danger' : (tok >= 16000 ? 'is-warn' : '');
+  const title = tok >= 32000
+    ? '预估输入已超过 32k tok，可能触发超限(413)或高额计费'
+    : (tok >= 16000 ? '预估输入已超过 16k tok，建议精简参考条目或指令' : '估算本次发送给 AI 的输入 Token（不含系统提示词）');
+  return `<span class='td-ai-token-est ${cls}' data-role='${escapeHtml(role)}' title='${escapeHtml(title)}'>≈ ${label} tok</span>`;
+}
+
+function computeAiEditEstTokens(ai) {
+  if (!ai) return 0;
+  let body = '';
+  if (ai.type === 'pmAiEdit' && state.modal?.type === 'presetDetail') {
+    ['prompts', 'prompts_unused'].forEach((listName) => {
+      (state.modal.data?.[listName] || []).forEach((p, idx) => {
+        if (ai.selectedKeys?.has(`${listName}::${idx}`) && p) {
+          body += `\n${p.name || ''}\n${typeof p.content === 'string' ? p.content : ''}`;
+        }
+      });
+    });
+  } else if (ai.type === 'wbAiEdit' && state.modal?.type === 'worldbookDetail') {
+    (state.modal.entries || []).forEach((e, idx) => {
+      if (ai.selectedKeys?.has(String(idx)) && e) {
+        body += `\n${e.name || ''}\n${typeof e.content === 'string' ? e.content : ''}`;
+      }
+    });
+  }
+  return estimateAiRequestTokens(ai, body);
+}
+
+function syncAiTokenEstDom(previewLayerEl, ai) {
+  const el = previewLayerEl?.querySelector("[data-role='ai-token-est']");
+  if (!el || !ai) return;
+  const tok = computeAiEditEstTokens(ai);
+  const label = tok >= 1000 ? `${(tok / 1000).toFixed(1)}k` : String(tok);
+  el.textContent = `≈ ${label} tok`;
+  el.classList.toggle('is-warn', tok >= 16000 && tok < 32000);
+  el.classList.toggle('is-danger', tok >= 32000);
+}
+
 export function renderCollapsibleAiApiBoxHtml(ai) {
   const expanded = !!ai?.apiExpanded;
   const summary = getSharedAiSummaryText();
@@ -693,6 +755,7 @@ function renderAiEditSetupHtml({ title, ai, items, itemLabelFn }) {
           </div>
         </div>` : ''}
       <div class='td-modal-foot'>
+        ${renderAiTokenEstHtml(computeAiEditEstTokens(ai), 'ai-token-est')}
         <button class='td-btn' data-action='close-preview'>取消</button>
         ${Array.isArray(ai.results) && ai.results.length > 0 ? `<button type='button' class='td-btn warn' data-action='ai-goto-review' ${ai.loading ? 'disabled' : ''}>返回检视 (${ai.results.length})</button>` : ''}
         <button class='td-btn ${ai.loading ? 'danger' : 'primary'}' data-action='ai-run' title='${ai.loading ? '点击手动终止本次 AI 请求' : ''}'>${escapeHtml(getAiRunIdleLabel(ai))}</button>
@@ -987,12 +1050,13 @@ export const aiAssistantUiModule = {
         }).join('');
 
         const hasAiNotes = !!(ai.summary && ai.summary.trim()) || (ai.results || []).some((x) => x.note && x.note.trim());
+        const backupBeforeApply = state.store.settings.aiBackupBeforeApply !== false;
         previewLayerEl.classList.add('is-open');
         previewLayerEl.innerHTML = `
           <div class='td-modal td-modal-tall'>
             <div class='td-modal-head'><div class='td-modal-title'>检视 AI 结果 (${acceptedList.length}/${(ai.results || []).length})</div><div class='td-modal-head-actions'><button type='button' class='td-btn xs ${hasAiNotes ? 'warn' : ''}' data-action='ai-open-notes' title='查看 AI 返回的说明与指导信息'>${ICONS.help} 说明</button><button class='td-icon-btn' data-action='open-help' data-help-key='aiEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
             <div class='td-modal-body td-picker-body'><div class='td-picker-list td-scroll'>${reviewRows}</div></div>
-            <div class='td-modal-foot'><button class='td-btn' data-action='ai-back-setup'>返回修改需求</button><button class='td-btn primary' data-action='ai-apply-results'>${ICONS.check} 写回（改 ${modCnt} · 新增 ${addCnt}）</button></div>
+            <div class='td-modal-foot'><span style='display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--td-text-muted);margin-right:auto;'><input type='checkbox' class='td-checkbox sm' data-action='ai-toggle-backup-before-apply' ${backupBeforeApply ? 'checked' : ''} /><span>写回前自动备份</span></span><button class='td-btn' data-action='ai-back-setup'>返回修改需求</button><button class='td-btn primary' data-action='ai-apply-results'>${ICONS.check} 写回（改 ${modCnt} · 新增 ${addCnt}）</button></div>
           </div>`;
         uiCtx.syncOverlayBounds();
         const pendingTop = Number(ai._pendingScrollTop) || 0;
@@ -1057,12 +1121,13 @@ export const aiAssistantUiModule = {
         }).join('');
 
         const hasAiNotes = !!(ai.summary && ai.summary.trim()) || (ai.results || []).some((x) => x.note && x.note.trim());
+        const backupBeforeApply = state.store.settings.aiBackupBeforeApply !== false;
         previewLayerEl.classList.add('is-open');
         previewLayerEl.innerHTML = `
           <div class='td-modal td-modal-tall'>
             <div class='td-modal-head'><div class='td-modal-title'>检视 AI 世界书结果 (${acceptedList.length}/${(ai.results || []).length})</div><div class='td-modal-head-actions'><button type='button' class='td-btn xs ${hasAiNotes ? 'warn' : ''}' data-action='ai-open-notes' title='查看 AI 返回的说明与指导信息'>${ICONS.help} 说明</button><button class='td-icon-btn' data-action='open-help' data-help-key='aiEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
             <div class='td-modal-body td-picker-body'><div class='td-picker-list td-scroll'>${reviewRows}</div></div>
-            <div class='td-modal-foot'><button class='td-btn' data-action='ai-back-setup'>返回修改需求</button><button class='td-btn primary' data-action='ai-apply-results'>${ICONS.check} 写回（改 ${modCnt} · 新增 ${addCnt}）</button></div>
+            <div class='td-modal-foot'><span style='display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--td-text-muted);margin-right:auto;'><input type='checkbox' class='td-checkbox sm' data-action='ai-toggle-backup-before-apply' ${backupBeforeApply ? 'checked' : ''} /><span>写回前自动备份</span></span><button class='td-btn' data-action='ai-back-setup'>返回修改需求</button><button class='td-btn primary' data-action='ai-apply-results'>${ICONS.check} 写回（改 ${modCnt} · 新增 ${addCnt}）</button></div>
           </div>`;
         uiCtx.syncOverlayBounds();
         return true;
@@ -1322,6 +1387,11 @@ export const aiAssistantUiModule = {
       });
       return true;
     }
+    if (action === 'ai-toggle-backup-before-apply') {
+      state.store.settings.aiBackupBeforeApply = !!actionEl.checked;
+      saveStore(state.store);
+      return true;
+    }
     if (action === 'ai-toggle-item' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
       const k = actionEl.getAttribute('data-key');
       if (state.previewCtx.selectedKeys.has(k)) state.previewCtx.selectedKeys.delete(k);
@@ -1338,6 +1408,7 @@ export const aiAssistantUiModule = {
       const clrBtn = previewLayerEl?.querySelector("[data-action='ai-clear-selected']");
       if (clrBtn) clrBtn.disabled = state.previewCtx.selectedKeys.size === 0;
       actionEl.closest('.td-picker-row')?.classList.toggle('checked', state.previewCtx.selectedKeys.has(k));
+      syncAiTokenEstDom(previewLayerEl, state.previewCtx);
       return true;
     }
     if (action === 'ai-run' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
@@ -1640,83 +1711,97 @@ export const aiAssistantUiModule = {
       return true;
     }
     if (action === 'ai-apply-results' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
-      let updated = 0;
-      let added = 0;
-      if (state.previewCtx.type === 'pmAiEdit' && state.modal?.type === 'presetDetail') {
-        const addedByList = { prompts: [], prompts_unused: [] };
-        (state.previewCtx.results || []).forEach((r) => {
-          if (!r.accepted) return;
-          if (r.writeMode === 'add') {
-            const targetList = r.targetList === 'prompts_unused' ? 'prompts_unused' : 'prompts';
-            const newPrompt = buildNewPromptEntry({
-              name: r.newName,
-              enabled: r.newEnabled,
-              role: r.newRole,
-              content: r.newContent,
-            });
-            newPrompt.extra = { tdAiTag: 'AI新增' };
-            addedByList[targetList].push(newPrompt);
-            added++;
-          } else {
-            const list = state.modal.data[r.listName] || [];
-            const target = (r.oldPrompt?.id ? list.find((p) => p && p.id === r.oldPrompt.id) : null) || list[r.index];
-            if (!target) return;
-            target.name = r.newName; target.role = r.newRole; target.enabled = r.newEnabled;
-            if (typeof target.content === 'string' || r.newContent.length > 0 || !PRESET_SYSTEM_IDS.has(target.id)) target.content = r.newContent;
-            updated++;
-          }
-        });
-        ['prompts', 'prompts_unused'].forEach((ln) => {
-          if (addedByList[ln].length > 0) {
-            state.modal.data[ln] = state.modal.data[ln] || [];
-            state.modal.data[ln].unshift(...addedByList[ln]);
-          }
-        });
-        if (updated + added > 0) state.modal.dirty = true;
-        if (state.previewCtx.draftKey) getAiJobsMap().delete(state.previewCtx.draftKey);
-        state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
-        notify('success', `已写回预设草稿（修改 ${updated} 项，新增 ${added} 项置于顶部，请点击「保存预设」持久化）`);
+      const doBackup = state.store.settings.aiBackupBeforeApply !== false;
+      const pc = state.previewCtx;
+      if (pc.type === 'pmAiEdit' && state.modal?.type === 'presetDetail') {
+        withBtnLoading(actionEl, async () => {
+          const backedUp = doBackup
+            ? await createAutoBackupSnapshot('preset', state.modal.presetName || state.presetName, 'AI写回前备份')
+            : null;
+          let updated = 0;
+          let added = 0;
+          const addedByList = { prompts: [], prompts_unused: [] };
+          (pc.results || []).forEach((r) => {
+            if (!r.accepted) return;
+            if (r.writeMode === 'add') {
+              const targetList = r.targetList === 'prompts_unused' ? 'prompts_unused' : 'prompts';
+              const newPrompt = buildNewPromptEntry({
+                name: r.newName,
+                enabled: r.newEnabled,
+                role: r.newRole,
+                content: r.newContent,
+              });
+              newPrompt.extra = { tdAiTag: 'AI新增' };
+              addedByList[targetList].push(newPrompt);
+              added++;
+            } else {
+              const list = state.modal.data[r.listName] || [];
+              const target = (r.oldPrompt?.id ? list.find((p) => p && p.id === r.oldPrompt.id) : null) || list[r.index];
+              if (!target) return;
+              target.name = r.newName; target.role = r.newRole; target.enabled = r.newEnabled;
+              if (typeof target.content === 'string' || r.newContent.length > 0 || !PRESET_SYSTEM_IDS.has(target.id)) target.content = r.newContent;
+              updated++;
+            }
+          });
+          ['prompts', 'prompts_unused'].forEach((ln) => {
+            if (addedByList[ln].length > 0) {
+              state.modal.data[ln] = state.modal.data[ln] || [];
+              state.modal.data[ln].unshift(...addedByList[ln]);
+            }
+          });
+          if (updated + added > 0) state.modal.dirty = true;
+          if (pc.draftKey) getAiJobsMap().delete(pc.draftKey);
+          state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
+          notify('success', `已写回预设草稿（修改 ${updated} 项，新增 ${added} 项置于顶部${backedUp ? '，已自动备份快照' : ''}，请点击「保存预设」持久化）`);
+        }, doBackup ? '备份中...' : '写回中...');
         return true;
       }
-      if (state.previewCtx.type === 'wbAiEdit' && state.modal?.type === 'worldbookDetail') {
-        let nextUid = (state.modal.entries || []).reduce((mx, x) => Math.max(mx, Number(x.uid) || 0), 0) + 1;
-        const addedEntries = [];
-        (state.previewCtx.results || []).forEach((r) => {
-          if (!r.accepted) return;
-          if (r.writeMode === 'add') {
-            const newEntry = buildDefaultWorldbookEntry({
-              name: r.newName,
-              enabled: r.newEnabled,
-              strategyType: r.newStrategyType || 'selective',
-              keys: parseKeysInput(r.newKeys),
-              content: r.newContent,
-            });
-            newEntry.uid = nextUid++;
-            newEntry.extra = { tdAiTag: 'AI新增' };
-            addedEntries.push(newEntry);
-            added++;
-          } else {
-            const list = state.modal.entries || [];
-            const target = (r.uid !== undefined && r.uid !== null && r.uid !== -1
-              ? list.find((e) => e && Number(e.uid) === Number(r.uid))
-              : null) || list[r.index];
-            if (!target) return;
-            target.name = r.newName; target.enabled = r.newEnabled; target.content = r.newContent;
-            target.strategy = target.strategy || { type: 'selective', keys: [], keys_secondary: { logic: 'and_any', keys: [] }, scan_depth: 'same_as_global' };
-            if (r.newStrategyType) target.strategy.type = r.newStrategyType;
-            target.strategy.keys = parseKeysInput(r.newKeys);
-            updated++;
+      if (pc.type === 'wbAiEdit' && state.modal?.type === 'worldbookDetail') {
+        withBtnLoading(actionEl, async () => {
+          const backedUp = doBackup
+            ? await createAutoBackupSnapshot('worldbook', state.modal.bookName, 'AI写回前备份')
+            : null;
+          let updated = 0;
+          let added = 0;
+          let nextUid = (state.modal.entries || []).reduce((mx, x) => Math.max(mx, Number(x.uid) || 0), 0) + 1;
+          const addedEntries = [];
+          (pc.results || []).forEach((r) => {
+            if (!r.accepted) return;
+            if (r.writeMode === 'add') {
+              const newEntry = buildDefaultWorldbookEntry({
+                name: r.newName,
+                enabled: r.newEnabled,
+                strategyType: r.newStrategyType || 'selective',
+                keys: parseKeysInput(r.newKeys),
+                content: r.newContent,
+              });
+              newEntry.uid = nextUid++;
+              newEntry.extra = { tdAiTag: 'AI新增' };
+              addedEntries.push(newEntry);
+              added++;
+            } else {
+              const list = state.modal.entries || [];
+              const target = (r.uid !== undefined && r.uid !== null && r.uid !== -1
+                ? list.find((e) => e && Number(e.uid) === Number(r.uid))
+                : null) || list[r.index];
+              if (!target) return;
+              target.name = r.newName; target.enabled = r.newEnabled; target.content = r.newContent;
+              target.strategy = target.strategy || { type: 'selective', keys: [], keys_secondary: { logic: 'and_any', keys: [] }, scan_depth: 'same_as_global' };
+              if (r.newStrategyType) target.strategy.type = r.newStrategyType;
+              target.strategy.keys = parseKeysInput(r.newKeys);
+              updated++;
+            }
+          });
+          if (addedEntries.length > 0) {
+            state.modal.entries.unshift(...addedEntries);
+            state.modal.query = '';
+            state.modal._pendingFocusIdx = 0;
           }
-        });
-        if (addedEntries.length > 0) {
-          state.modal.entries.unshift(...addedEntries);
-          state.modal.query = '';
-          state.modal._pendingFocusIdx = 0;
-        }
-        if (updated + added > 0) state.modal.dirty = true;
-        if (state.previewCtx.draftKey) getAiJobsMap().delete(state.previewCtx.draftKey);
-        state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
-        notify('success', `已写回世界书草稿（修改 ${updated} 项，新增 ${added} 项置于顶部，请点击「保存世界书」持久化）`);
+          if (updated + added > 0) state.modal.dirty = true;
+          if (pc.draftKey) getAiJobsMap().delete(pc.draftKey);
+          state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
+          notify('success', `已写回世界书草稿（修改 ${updated} 项，新增 ${added} 项置于顶部${backedUp ? '，已自动备份快照' : ''}，请点击「保存世界书」持久化）`);
+        }, doBackup ? '备份中...' : '写回中...');
         return true;
       }
     }
@@ -1737,8 +1822,10 @@ export const aiAssistantUiModule = {
     }
     if (id === 'td-ai-instruction' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
       state.previewCtx.instruction = target.value;
-      const clrBtn = uiCtx.getPreviewLayer()?.querySelector("[data-action='ai-clear-instruction']");
+      const pl = uiCtx.getPreviewLayer();
+      const clrBtn = pl?.querySelector("[data-action='ai-clear-instruction']");
       if (clrBtn) clrBtn.disabled = !target.value;
+      syncAiTokenEstDom(pl, state.previewCtx);
       scheduleSaveAiEditDraft(state.previewCtx);
       return true;
     }
@@ -1747,6 +1834,7 @@ export const aiAssistantUiModule = {
     if (id === 'td-ai-tpl-content' && state.previewCtx) { state.previewCtx.tplDraftContent = target.value; return true; }
     if (id === 'td-ai-ref-external-text' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
       state.previewCtx.refExternalText = target.value;
+      syncAiTokenEstDom(uiCtx.getPreviewLayer(), state.previewCtx);
       scheduleSaveAiEditDraft(state.previewCtx);
       return true;
     }

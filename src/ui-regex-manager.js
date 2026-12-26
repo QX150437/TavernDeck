@@ -16,7 +16,9 @@ import {
 } from './ui-regex-test.js';
 import {
   renderCollapsibleAiApiBoxHtml, saveSharedAiApiFieldsFromPreview, syncAiPreviewDraftInputs,
+  estimateAiRequestTokens, renderAiTokenEstHtml,
 } from './ui-ai-assistant.js';
+import { createAutoBackupSnapshot } from './snapshot.js';
 import {
   getAllSavedPresetNames, ensureAiRefDefaults, hydrateSelectedRefData,
   resolveAllSelectedReferenceItems, renderReferencePickerHtml, handleAiRefClick, handleAiRefChange,
@@ -302,6 +304,27 @@ function presentCompletedRegexAiJob(job) {
   });
 }
 
+function computeRmAiEstTokens(ai) {
+  if (!ai || state.modal?.type !== 'regexManager') return 0;
+  let body = '';
+  (state.modal.regexes || []).forEach((r, idx) => {
+    if (ai.selectedKeys?.has(String(idx)) && r) {
+      body += `\n${r.script_name || ''}\n${r.find_regex || ''}\n${r.replace_string || ''}`;
+    }
+  });
+  return estimateAiRequestTokens(ai, body);
+}
+
+function syncRmAiTokenEstDom(previewLayerEl, ai) {
+  const el = previewLayerEl?.querySelector("[data-role='rm-ai-token-est']");
+  if (!el || !ai) return;
+  const tok = computeRmAiEstTokens(ai);
+  const label = tok >= 1000 ? `${(tok / 1000).toFixed(1)}k` : String(tok);
+  el.textContent = `≈ ${label} tok`;
+  el.classList.toggle('is-warn', tok >= 16000 && tok < 32000);
+  el.classList.toggle('is-danger', tok >= 32000);
+}
+
 function getRmAiRunLabel(ai) {
   if (!ai?.loading) return '发送给 AI 编辑';
   const sec = Math.max(0, Math.floor((Date.now() - (ai.startedAt || Date.now())) / 1000));
@@ -478,6 +501,7 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
           <div class='td-picker-list td-scroll' style='flex:1;min-height:0;overflow-y:auto;'>${reviewRows}</div>
         </div>
         <div class='td-modal-foot'>
+          ${state.modal?.scopeType === 'preset' ? `<span style='display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--td-text-muted);margin-right:auto;'><input type='checkbox' class='td-checkbox sm' data-action='rm-ai-toggle-backup-before-apply' ${state.store.settings.aiBackupBeforeApply !== false ? 'checked' : ''} /><span>写回前自动备份</span></span>` : ''}
           <button type='button' class='td-btn' data-action='rm-ai-back-setup'>返回修改需求</button>
           <button type='button' class='td-btn primary' data-action='rm-ai-apply'>${ICONS.check} 保存写回（改 ${modCnt} · 新增 ${addCnt}）</button>
         </div>
@@ -549,6 +573,7 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
           </div>
         </div>` : ''}
       <div class='td-modal-foot'>
+        ${renderAiTokenEstHtml(computeRmAiEstTokens(ai), 'rm-ai-token-est')}
         <button type='button' class='td-btn' data-action='close-preview'>取消</button>
         ${Array.isArray(ai.results) && ai.results.length > 0 ? `<button type='button' class='td-btn warn' data-action='rm-ai-goto-review' ${ai.loading ? 'disabled' : ''}>返回检视 (${ai.results.length})</button>` : ''}
         <button type='button' class='td-btn ${ai.loading ? 'danger' : 'primary'}' data-action='rm-ai-run'>${escapeHtml(getRmAiRunLabel(ai))}</button>
@@ -975,6 +1000,11 @@ export const regexManagerUiModule = {
         });
         return true;
       }
+      if (action === 'rm-ai-toggle-backup-before-apply') {
+        state.store.settings.aiBackupBeforeApply = !!actionEl.checked;
+        saveStore(state.store);
+        return true;
+      }
       if (action === 'rm-ai-toggle-item') {
         const k = String(actionEl.getAttribute('data-idx'));
         if (ai.selectedKeys.has(k)) ai.selectedKeys.delete(k);
@@ -985,6 +1015,7 @@ export const regexManagerUiModule = {
         const clrBtn = previewLayerEl?.querySelector("[data-action='rm-ai-clear-selected']");
         if (clrBtn) clrBtn.disabled = ai.selectedKeys.size === 0;
         actionEl.closest('.td-picker-row')?.classList.toggle('checked', ai.selectedKeys.has(k));
+        syncRmAiTokenEstDom(previewLayerEl, ai);
         return true;
       }
       if (action === 'rm-ai-run') {
@@ -1154,15 +1185,18 @@ export const regexManagerUiModule = {
           m.query = '';
           m._pendingFocusIdx = 0;
         }
-        withBtnLoading(actionEl, () => saveRegexListForScope(m.scopeType, m.presetName, m.regexes)
-          .then(() => {
-            if (ai.draftKey) getRegexAiJobsMap().delete(ai.draftKey);
-            state.previewCtx = null;
-            uiCtx.renderPreviewModal();
-            uiCtx.renderModal();
-            notify('success', `已保存正则（修改 ${updated} 项，新增 ${added} 项）`);
-          })
-          .catch((err) => { logError('保存 AI 正则结果失败', err); notify('error', err.message || String(err)); }), '保存中...');
+        const doBackup = m.scopeType === 'preset' && state.store.settings.aiBackupBeforeApply !== false;
+        withBtnLoading(actionEl, async () => {
+          const backedUp = doBackup
+            ? await createAutoBackupSnapshot('preset', m.presetName || state.presetName, 'AI正则写回前备份')
+            : null;
+          await saveRegexListForScope(m.scopeType, m.presetName, m.regexes);
+          if (ai.draftKey) getRegexAiJobsMap().delete(ai.draftKey);
+          state.previewCtx = null;
+          uiCtx.renderPreviewModal();
+          uiCtx.renderModal();
+          notify('success', `已保存正则（修改 ${updated} 项，新增 ${added} 项${backedUp ? '，已自动备份快照' : ''}）`);
+        }, doBackup ? '备份中...' : '保存中...').catch((err) => { logError('保存 AI 正则结果失败', err); notify('error', err.message || String(err)); });
         return true;
       }
     }
@@ -1181,8 +1215,10 @@ export const regexManagerUiModule = {
     if (state.previewCtx?.type === 'regexAiEdit') {
       if (target.id === 'td-rm-ai-instruction') {
         state.previewCtx.instruction = target.value;
-        const clrBtn = uiCtx.getPreviewLayer()?.querySelector("[data-action='rm-ai-clear-instruction']");
+        const pl = uiCtx.getPreviewLayer();
+        const clrBtn = pl?.querySelector("[data-action='rm-ai-clear-instruction']");
         if (clrBtn) clrBtn.disabled = !target.value;
+        syncRmAiTokenEstDom(pl, state.previewCtx);
         scheduleSaveRegexAiDraft(state.previewCtx);
         return true;
       }
@@ -1194,6 +1230,7 @@ export const regexManagerUiModule = {
       }
       if (target.id === 'td-ai-ref-external-text') {
         state.previewCtx.refExternalText = target.value;
+        syncRmAiTokenEstDom(uiCtx.getPreviewLayer(), state.previewCtx);
         scheduleSaveRegexAiDraft(state.previewCtx);
         return true;
       }

@@ -2852,8 +2852,8 @@
 .td-orb.is-api-streaming {
   animation: tdOrbRingGreen 1.5s ease-in-out infinite;
 }
-.td-orb.has-api-badge::after {
-  content: '';
+.td-orb-badge-dot {
+  display: none;
   position: absolute;
   top: 2px;
   right: 2px;
@@ -2865,6 +2865,17 @@
   z-index: 4;
   pointer-events: none;
 }
+.td-orb.has-api-badge .td-orb-badge-dot { display: block; }
+.td-ai-token-est {
+  margin-right: auto;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--td-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: nowrap;
+}
+.td-ai-token-est.is-warn { color: var(--td-single); }
+.td-ai-token-est.is-danger { color: var(--td-danger); }
 @keyframes tdOrbRingIndigo {
   0%, 100% { box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.55), var(--td-orb-shadow); }
   50% { box-shadow: 0 0 0 6px rgba(167, 139, 250, 0.28), 0 0 18px rgba(129, 140, 248, 0.5), var(--td-orb-shadow); }
