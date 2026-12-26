@@ -1650,6 +1650,7 @@ export const aiAssistantUiModule = {
       state.selectPopup = null;
       uiCtx.renderSelectPopup();
       uiCtx.renderPreviewModal();
+      setTimeout(() => uiCtx.flushPendingMonitorBubble?.(), 120);
       notify('success', `已更新检视内容「${r?.newName || ''}」`);
       return true;
     }

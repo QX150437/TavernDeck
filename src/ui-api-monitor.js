@@ -13,6 +13,12 @@ import {
   computeMonitorHealthStats, countConsecutiveFailures, formatBriefRecordReport,
   formatLiveMetricsText, detectUnclosedTagsInText,
 } from './api-monitor-utils.js';
+import {
+  initAutoRetryHooks, getAutoRetryConfig, getAutoRetryCount, getLastManualStopAt,
+  markManualStop, cancelAutoRetry, classifyRetryKind, formatAutoRetryReason,
+  stopMainChatForTimeoutRetry, retryMainChatRequest, executeAutoRetryNow,
+  scheduleAutoRetry, onAutoRetryGenStarted,
+} from './api-auto-retry.js';
 
 const DEFAULT_SLOW_SEC = 45;
 const DEFAULT_STALL_SEC = 30;
@@ -31,15 +37,6 @@ let bubbleEl = null;
 let currentBubble = null;
 let lastAlertRecord = null;
 let reqSeq = 0;
-let autoRetryCount = 0;
-let autoRetryTimer = null;
-let autoRetryTickTimer = null;
-let autoRetryStartFallbackTimer = null;
-let autoRetryDeadline = 0;
-let autoRetryReason = '';
-let autoRetryInProgress = false;
-let lastManualStopAt = 0;
-let lastMainGenType = '';
 let pendingBadgeBubble = null;
 let savedDocTitle = null;
 let titleVisBound = false;
@@ -50,7 +47,7 @@ export function registerTagRepairTrigger(fn) {
 }
 
 function isFocusModeForBubble() {
-  if (state.previewCtx?.type === 'favDetail' && state.previewCtx.fullscreen) return true;
+  if (state.previewCtx?.type === 'favDetail' && (state.previewCtx.isFullscreen || state.previewCtx.fullscreen)) return true;
   if (state.selectPopup?.type === 'aiResultContentEdit') return true;
   return false;
 }
@@ -114,150 +111,12 @@ function getThresholds() {
   };
 }
 
-function getAutoRetryConfig() {
-  const s = state.store?.settings || {};
-  const maxRaw = Number(s.apiAutoRetryMax);
-  const delayRaw = Number(s.apiAutoRetryDelaySec);
-  return {
-    enabled: !!s.apiAutoRetryEnabled,
-    maxRetries: (!Number.isNaN(maxRaw) && maxRaw >= 1 && maxRaw <= 5) ? Math.round(maxRaw) : 2,
-    baseDelaySec: (!Number.isNaN(delayRaw) && delayRaw >= 2 && delayRaw <= 60) ? Math.round(delayRaw) : 4,
-    onNetwork: s.apiAutoRetryOnNetwork !== false,
-    onEmpty: s.apiAutoRetryOnEmpty !== false,
-    on429: !!s.apiAutoRetryOn429,
-    onTimeout: !!s.apiAutoRetryOnTimeout,
-  };
-}
-
-function clearAutoRetryStartFallbackTimer() {
-  if (autoRetryStartFallbackTimer) {
-    clearTimeout(autoRetryStartFallbackTimer);
-    autoRetryStartFallbackTimer = null;
-  }
-}
-
-function clearAutoRetryTimers() {
-  if (autoRetryTimer) {
-    clearTimeout(autoRetryTimer);
-    autoRetryTimer = null;
-  }
-  if (autoRetryTickTimer) {
-    clearInterval(autoRetryTickTimer);
-    autoRetryTickTimer = null;
-  }
-  clearAutoRetryStartFallbackTimer();
-  autoRetryDeadline = 0;
-}
-
-function cancelAutoRetry(resetCounter = true) {
-  clearAutoRetryTimers();
-  autoRetryReason = '';
-  if (resetCounter) {
-    autoRetryCount = 0;
-    autoRetryInProgress = false;
-  }
-}
-
-function classifyRetryKind(rec, errDetail = '') {
-  const errCode = Number(rec?.errorCode) || 0;
-  const httpCode = Number(rec?.status) || 0;
-  const code = errCode >= 400 ? errCode : httpCode;
-  if (code === 400 || code === 401 || code === 403 || code === 404 || code === 413) return 'fatal';
-  if (code === 429) return '429';
-  if (code === 408 || code >= 500) return 'network';
-  const low = String(errDetail || '').toLowerCase();
-  if (/invalid.?api.?key|unauthorized|forbidden|context.?length|max.?tokens.?exceed|model.?not.?found|content.?filter|safety/.test(low)) {
-    return 'fatal';
-  }
-  if (/429|rate.?limit|too many requests|quota|resource_exhausted|限流|限频|配额|请求过于频繁|请求太频繁|并发限制/.test(low)) {
-    return '429';
-  }
-  return 'network';
-}
-
-function formatAutoRetryReason(rec, retryKind) {
-  const isFake200 = rec.status >= 200 && rec.status < 300;
-  if (retryKind === '429') return isFake200 ? '伪200返回429/限流' : 'HTTP 429 限流';
-  if (isFake200 && rec.errorCode >= 400) return `伪200返回错误 (${rec.errorCode})`;
-  if (isFake200) return '接口返回错误内容';
-  return rec.status ? `HTTP ${rec.status} 异常` : '网络连接或流式中断';
-}
-
-function executeAutoRetryNow() {
-  clearAutoRetryTimers();
-  autoRetryInProgress = true;
-  autoRetryStartFallbackTimer = setTimeout(() => {
-    autoRetryStartFallbackTimer = null;
-    if (autoRetryInProgress) {
-      autoRetryInProgress = false;
-      notify('warning', '自动重试未能启动（酒馆可能正忙），请手动重试');
-    }
-  }, 5000);
-  retryMainChatRequest();
-}
-
-function scheduleAutoRetry(rec, reason, kind) {
-  if (!rec || !rec.isMainChat || rec.isMock || rec.aborted) return false;
-  if (Date.now() - lastManualStopAt < 3000) return false;
-  const cfg = getAutoRetryConfig();
-  if (!cfg.enabled) return false;
-  if (kind === 'fatal') return false;
-  if (kind === 'network' && !cfg.onNetwork) return false;
-  if (kind === '429' && !cfg.on429) return false;
-  if (kind === 'empty' && !cfg.onEmpty) return false;
-  if (kind === 'timeout' && !cfg.onTimeout) return false;
-  if (autoRetryCount >= cfg.maxRetries) return false;
-
-  clearAutoRetryTimers();
-  autoRetryCount++;
-  const baseWait = Math.min(60, Math.round(cfg.baseDelaySec * Math.pow(2, autoRetryCount - 1)));
-  let delaySec = baseWait;
-  if (kind === '429') {
-    const jitter = Math.floor(Math.random() * 4);
-    const serverWait = Number(rec.retryAfterSec) || 0;
-    delaySec = Math.min(60, Math.max(serverWait, Math.max(10, baseWait)) + jitter);
-  }
-  autoRetryReason = reason || '请求异常';
-  autoRetryDeadline = Date.now() + delaySec * 1000;
-
-  const msg = `${autoRetryReason}，将在 ${delaySec}s 后自动重试…`;
-  showOrbBubble({
-    reqId: rec.id,
-    level: 'warn',
-    title: `主对话 · 自动重试 (${autoRetryCount}/${cfg.maxRetries})`,
-    message: msg,
-    sub: rec.urlDisplay,
-    canCancelRetry: true,
-    canRetryNow: true,
-    record: snapshotRecord(rec),
-    forceShow: true,
-  }, 0);
-
-  autoRetryTickTimer = setInterval(() => {
-    const remain = Math.max(0, Math.ceil((autoRetryDeadline - Date.now()) / 1000));
-    if (remain <= 0) {
-      if (autoRetryTickTimer) { clearInterval(autoRetryTickTimer); autoRetryTickTimer = null; }
-      return;
-    }
-    updateActiveBubbleText(rec.id, `${autoRetryReason}，将在 ${remain}s 后自动重试…`);
-  }, 500);
-
-  autoRetryTimer = setTimeout(() => {
-    executeAutoRetryNow();
-  }, delaySec * 1000);
-  return true;
-}
-
-function stopMainChatForTimeoutRetry() {
-  try {
-    const st = getST();
-    if (typeof st?.stopGeneration === 'function') st.stopGeneration();
-  } catch (e) {}
-  try {
-    const stopBtn = document.getElementById('mes_stop');
-    if (stopBtn && stopBtn.offsetParent !== null) stopBtn.click();
-  } catch (e) {}
-}
+initAutoRetryHooks({
+  showBubble: (payload, autoHideMs) => showOrbBubble(payload, autoHideMs),
+  updateBubbleText: (reqId, msg, title) => updateActiveBubbleText(reqId, msg, title),
+  hideBubble: () => hideOrbBubble(),
+  snapshotRecord: (rec) => snapshotRecord(rec),
+});
 
 function sanitizeUrlForDisplay(rawUrl) {
   const raw = String(rawUrl || '').trim();
@@ -839,7 +698,7 @@ function runWatchdogTick() {
     if (!rec.firstByteAt) {
       if (elapsedSec >= effectiveSlowSec) {
         const retryCfg = getAutoRetryConfig();
-        if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
+        if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && getAutoRetryCount() < retryCfg.maxRetries && Date.now() - getLastManualStopAt() >= 3000) {
           rec.slowWarned = true;
           rec.outcome = 'warn';
           rec.errorText = `首响超时 (${elapsedSec}s)，已触发自动重试`;
@@ -876,7 +735,7 @@ function runWatchdogTick() {
       const idleSec = Math.floor((now - rec.lastChunkAt) / 1000);
       if (idleSec >= stallSec) {
         const retryCfg = getAutoRetryConfig();
-        if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
+        if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && getAutoRetryCount() < retryCfg.maxRetries && Date.now() - getLastManualStopAt() >= 3000) {
           rec.stallWarned = true;
           rec.outcome = 'warn';
           rec.errorText = `流式停滞 (${idleSec}s)，已触发自动重试`;
@@ -1330,8 +1189,7 @@ function handleInterceptedResponse(rec, res) {
 }
 
 function stopAllActiveGenerations() {
-  lastManualStopAt = Date.now();
-  cancelAutoRetry(true);
+  markManualStop();
   let stopped = false;
   try {
     const st = getST();
@@ -1381,52 +1239,8 @@ function stopAllActiveGenerations() {
   }, 2600);
 }
 
-function retryMainChatRequest() {
-  hideOrbBubble();
-  try {
-    const st = getST();
-    const chat = Array.isArray(st?.chat) ? st.chat : [];
-    const lastMsg = chat.length > 0 ? chat[chat.length - 1] : null;
-    const genType = lastMainGenType;
-    if (typeof st?.generate === 'function') {
-      if (genType === 'continue') {
-        st.generate('continue');
-        return;
-      }
-      if (genType === 'swipe') {
-        st.generate('swipe');
-        return;
-      }
-      if (genType === 'normal' || lastMsg?.is_user) {
-        st.generate('normal');
-        return;
-      }
-      st.generate('regenerate');
-      return;
-    }
-    if (genType === 'normal' || lastMsg?.is_user) {
-      const sendBtn = document.getElementById('send_but');
-      if (sendBtn && !sendBtn.disabled) { sendBtn.click(); return; }
-    }
-    const regenBtn = document.getElementById('option_regenerate');
-    if (regenBtn) { regenBtn.click(); return; }
-    notify('warning', '未找到可用的酒馆重试入口，请手动重新发送');
-  } catch (err) {
-    logWarn('API 监控一键重试失败', err);
-    notify('error', `重试失败: ${err?.message || err}`);
-  }
-}
-
 export function onApiMonitorGenStarted(type = '') {
-  if (typeof type === 'string' && type.trim()) {
-    lastMainGenType = type.trim().toLowerCase();
-  }
-  clearAutoRetryStartFallbackTimer();
-  if (autoRetryInProgress) {
-    autoRetryInProgress = false;
-  } else if (autoRetryTimer) {
-    cancelAutoRetry(true);
-  }
+  onAutoRetryGenStarted(type);
   syncOrbStatusRing();
 }
 

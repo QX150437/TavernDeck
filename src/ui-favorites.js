@@ -2723,6 +2723,9 @@ export const favoritesUiModule = {
         pc.isFullscreen = !pc.isFullscreen;
         if (pc.isFullscreen && !pc.fsMode) pc.fsMode = 'read';
         uiCtx.renderPreviewModal();
+        if (!pc.isFullscreen) {
+          setTimeout(() => uiCtx.flushPendingMonitorBubble?.(), 120);
+        }
         return true;
       }
       if (action === 'fav-fs-open-list') {

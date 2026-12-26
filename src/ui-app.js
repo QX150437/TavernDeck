@@ -914,6 +914,7 @@ function handleRootClick(e) {
           state.tagRepairJob = null;
         }
       }
+      const wasFavFs = prevType === 'favDetail' && !!(state.previewCtx?.isFullscreen || state.previewCtx?.fullscreen);
       discardPendingCustomMergeDraft();
       clearActiveEditDraftOnCancel(previewLayerEl, selectLayerEl);
       state.previewKey = null;
@@ -926,6 +927,7 @@ function handleRootClick(e) {
         && state.modal.session?.v === 3) {
         updateDualMergeBody(state.modal.session.kind);
       }
+      if (wasFavFs) setTimeout(() => flushPendingMonitorBubble(), 120);
       if (!state.panelOpen && !state.liteOpen) scheduleOrbIdle();
     };
     const pc = state.previewCtx;
@@ -964,11 +966,13 @@ function handleRootClick(e) {
       return;
     }
     if (state.selectPopup?.timer) clearTimeout(state.selectPopup.timer);
-    if (state.selectPopup?.type === 'aiResultContentEdit') {
+    const wasAiContentEdit = state.selectPopup?.type === 'aiResultContentEdit';
+    if (wasAiContentEdit) {
       clearActiveEditDraftOnCancel(previewLayerEl, selectLayerEl);
     }
     state.selectPopup = null;
     renderSelectPopup();
+    if (wasAiContentEdit) setTimeout(() => flushPendingMonitorBubble(), 120);
     return;
   }
   if (e.target === modalLayerEl) {

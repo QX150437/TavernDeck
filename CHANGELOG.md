@@ -1,6 +1,11 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-26)
+  - 悬浮球位置改为「比例 + 贴边」记忆（兼容旧 `{ x, y }` 数据），并为拖拽移动增加 `requestAnimationFrame` 帧合并优化。
+  - 修复收藏夹全屏状态判定（`isFullscreen`），退出全屏阅读或关闭/保存 AI 正文编辑弹窗时自动弹出暂存的监控提醒气泡。
+  - 轻量化拆分：从 `ui-api-monitor.js` 拆出 `src/api-auto-retry.js`，从 `ui-characters.js` 拆出 `src/ui-character-chats.js`，并同步更新 `dev-tools.js` 与 `AI_GUIDE.md`。
+
+- **本次提交** (2026-12-26)
   - 完成悬浮球暂存提醒角标闭环：`ui-app.js` 透传 `flushPendingMonitorBubble`，点击悬浮球时优先弹出暂存气泡。
 
 - **本次提交** (2026-12-26)

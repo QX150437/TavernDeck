@@ -8,6 +8,8 @@ let orbMoved = false;
 let orbLongPressTimer = null;
 let orbLongPressFired = false;
 let orbDragStart = { x: 0, y: 0, orbX: 0, orbY: 0 };
+let orbMoveRaf = 0;
+let orbPendingCoords = null;
 let winDragging = false;
 let winDragStart = { x: 0, y: 0, left: 0, top: 0 };
 let winResizing = false;
@@ -55,14 +57,71 @@ export function clampOrbPosition(x, y) {
   };
 }
 
+function buildOrbPositionMeta(x, y) {
+  const vp = getViewportRect();
+  const sz = getOrbSize();
+  const clamped = clampOrbPosition(x, y);
+  const availW = Math.max(1, vp.w - sz - 12);
+  const availH = Math.max(1, vp.h - sz - 12);
+  const edgeSnap = 46;
+  let edge = 'none';
+  if (clamped.x <= edgeSnap) edge = 'left';
+  else if (clamped.x >= vp.w - sz - edgeSnap) edge = 'right';
+  return {
+    x: clamped.x,
+    y: clamped.y,
+    edge,
+    xRatio: Math.max(0, Math.min(1, Number(((clamped.x - 6) / availW).toFixed(4)))),
+    yRatio: Math.max(0, Math.min(1, Number(((clamped.y - 6) / availH).toFixed(4)))),
+  };
+}
+
 export function getOrbPosition() {
   const saved = state.store.settings.orbPosition;
-  const sz = getOrbSize();
-  if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
-    return clampOrbPosition(saved.x, saved.y);
-  }
   const vp = getViewportRect();
+  const sz = getOrbSize();
+  if (saved && typeof saved === 'object') {
+    const hasRatio = typeof saved.yRatio === 'number' && !Number.isNaN(saved.yRatio);
+    const availW = Math.max(1, vp.w - sz - 12);
+    const availH = Math.max(1, vp.h - sz - 12);
+    if (hasRatio) {
+      const y = 6 + Math.max(0, Math.min(1, saved.yRatio)) * availH;
+      let x = typeof saved.x === 'number' ? saved.x : (vp.w - sz - 14);
+      if (saved.edge === 'left') x = 6;
+      else if (saved.edge === 'right') x = vp.w - sz - 6;
+      else if (typeof saved.xRatio === 'number' && !Number.isNaN(saved.xRatio)) {
+        x = 6 + Math.max(0, Math.min(1, saved.xRatio)) * availW;
+      }
+      return clampOrbPosition(x, y);
+    }
+    if (typeof saved.x === 'number' && typeof saved.y === 'number') {
+      return clampOrbPosition(saved.x, saved.y);
+    }
+  }
   return clampOrbPosition(vp.w - sz - 14, 110);
+}
+
+function cancelOrbMoveRaf() {
+  if (orbMoveRaf) {
+    cancelAnimationFrame(orbMoveRaf);
+    orbMoveRaf = 0;
+  }
+  orbPendingCoords = null;
+}
+
+function flushOrbMovePosition() {
+  orbMoveRaf = 0;
+  const orbEl = uiCtx.getOrbEl();
+  const next = orbPendingCoords;
+  orbPendingCoords = null;
+  if (!next || !orbEl) return;
+  const vp = getViewportRect();
+  state.store.settings.orbPosition = next.clamped;
+  orbEl.style.left = `${Math.round(vp.x + next.clamped.x)}px`;
+  orbEl.style.top = `${Math.round(vp.y + next.clamped.y)}px`;
+  if (state.liteOpen) positionLitePanel();
+  uiCtx.positionOrbBubble?.();
+  uiCtx.positionCompanionBubble?.();
 }
 
 function getIdleOrbCoords(pos, vp, sz) {
@@ -407,22 +466,32 @@ function onOrbPointerMove(e) {
   const dx = e.clientX - orbDragStart.x, dy = e.clientY - orbDragStart.y;
   if (Math.hypot(dx, dy) > 5) { orbMoved = true; clearOrbLongPress(); }
   if (!orbMoved) return;
-  const vp = getViewportRect(), clamped = clampOrbPosition(orbDragStart.orbX + dx, orbDragStart.orbY + dy);
-  state.store.settings.orbPosition = clamped;
-  orbEl.style.left = `${Math.round(vp.x + clamped.x)}px`; orbEl.style.top = `${Math.round(vp.y + clamped.y)}px`;
-  if (state.liteOpen) positionLitePanel();
-  uiCtx.positionOrbBubble?.();
-  uiCtx.positionCompanionBubble?.();
+  orbPendingCoords = { clamped: clampOrbPosition(orbDragStart.orbX + dx, orbDragStart.orbY + dy) };
+  if (!orbMoveRaf) {
+    orbMoveRaf = requestAnimationFrame(flushOrbMovePosition);
+  }
 }
 
 function onOrbPointerUp(e) {
+  if (orbPendingCoords) {
+    if (orbMoveRaf) {
+      cancelAnimationFrame(orbMoveRaf);
+      orbMoveRaf = 0;
+    }
+    flushOrbMovePosition();
+  } else {
+    cancelOrbMoveRaf();
+  }
   clearOrbLongPress();
   if (orbLongPressFired) { orbLongPressFired = false; return; }
   const orbEl = uiCtx.getOrbEl();
   if (!orbDragging) return;
   e.preventDefault(); e.stopPropagation(); orbDragging = false; orbEl?.classList.remove('is-dragging');
   if (orbMoved) {
+    const cur = getOrbPosition();
+    state.store.settings.orbPosition = buildOrbPositionMeta(cur.x, cur.y);
     saveStore(state.store);
+    applyOrbVisualState();
     if (state.liteOpen) positionLitePanel();
     scheduleOrbIdle();
   } else {
@@ -664,6 +733,7 @@ export function bindDragListeners() {
 export function unbindDragListeners() {
   clearOrbIdleTimer();
   clearOrbLongPress();
+  cancelOrbMoveRaf();
   if (typeof ttLayoutUnsub === 'function') {
     try { ttLayoutUnsub(); } catch (e) {}
     ttLayoutUnsub = null;

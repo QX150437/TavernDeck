@@ -1,0 +1,229 @@
+import { getST, notify, logWarn } from './utils.js';
+import { state } from './store.js';
+
+let autoRetryCount = 0;
+let autoRetryTimer = null;
+let autoRetryTickTimer = null;
+let autoRetryStartFallbackTimer = null;
+let autoRetryDeadline = 0;
+let autoRetryReason = '';
+let autoRetryInProgress = false;
+let lastManualStopAt = 0;
+let lastMainGenType = '';
+
+let hooks = {
+  showBubble: null,
+  updateBubbleText: null,
+  hideBubble: null,
+  snapshotRecord: null,
+};
+
+export function initAutoRetryHooks(nextHooks = {}) {
+  hooks = Object.assign({}, hooks, nextHooks);
+}
+
+export function getAutoRetryConfig() {
+  const s = state.store?.settings || {};
+  const maxRaw = Number(s.apiAutoRetryMax);
+  const delayRaw = Number(s.apiAutoRetryDelaySec);
+  return {
+    enabled: !!s.apiAutoRetryEnabled,
+    maxRetries: (!Number.isNaN(maxRaw) && maxRaw >= 1 && maxRaw <= 5) ? Math.round(maxRaw) : 2,
+    baseDelaySec: (!Number.isNaN(delayRaw) && delayRaw >= 2 && delayRaw <= 60) ? Math.round(delayRaw) : 4,
+    onNetwork: s.apiAutoRetryOnNetwork !== false,
+    onEmpty: s.apiAutoRetryOnEmpty !== false,
+    on429: !!s.apiAutoRetryOn429,
+    onTimeout: !!s.apiAutoRetryOnTimeout,
+  };
+}
+
+export function getAutoRetryCount() {
+  return autoRetryCount;
+}
+
+export function getLastManualStopAt() {
+  return lastManualStopAt;
+}
+
+export function markManualStop() {
+  lastManualStopAt = Date.now();
+  cancelAutoRetry(true);
+}
+
+export function clearAutoRetryStartFallbackTimer() {
+  if (autoRetryStartFallbackTimer) {
+    clearTimeout(autoRetryStartFallbackTimer);
+    autoRetryStartFallbackTimer = null;
+  }
+}
+
+export function clearAutoRetryTimers() {
+  if (autoRetryTimer) {
+    clearTimeout(autoRetryTimer);
+    autoRetryTimer = null;
+  }
+  if (autoRetryTickTimer) {
+    clearInterval(autoRetryTickTimer);
+    autoRetryTickTimer = null;
+  }
+  clearAutoRetryStartFallbackTimer();
+  autoRetryDeadline = 0;
+}
+
+export function cancelAutoRetry(resetCounter = true) {
+  clearAutoRetryTimers();
+  autoRetryReason = '';
+  if (resetCounter) {
+    autoRetryCount = 0;
+    autoRetryInProgress = false;
+  }
+}
+
+export function classifyRetryKind(rec, errDetail = '') {
+  const errCode = Number(rec?.errorCode) || 0;
+  const httpCode = Number(rec?.status) || 0;
+  const code = errCode >= 400 ? errCode : httpCode;
+  if (code === 400 || code === 401 || code === 403 || code === 404 || code === 413) return 'fatal';
+  if (code === 429) return '429';
+  if (code === 408 || code >= 500) return 'network';
+  const low = String(errDetail || '').toLowerCase();
+  if (/invalid.?api.?key|unauthorized|forbidden|context.?length|max.?tokens.?exceed|model.?not.?found|content.?filter|safety/.test(low)) {
+    return 'fatal';
+  }
+  if (/429|rate.?limit|too many requests|quota|resource_exhausted|限流|限频|配额|请求过于频繁|请求太频繁|并发限制/.test(low)) {
+    return '429';
+  }
+  return 'network';
+}
+
+export function formatAutoRetryReason(rec, retryKind) {
+  const isFake200 = rec.status >= 200 && rec.status < 300;
+  if (retryKind === '429') return isFake200 ? '伪200返回429/限流' : 'HTTP 429 限流';
+  if (isFake200 && rec.errorCode >= 400) return `伪200返回错误 (${rec.errorCode})`;
+  if (isFake200) return '接口返回错误内容';
+  return rec.status ? `HTTP ${rec.status} 异常` : '网络连接或流式中断';
+}
+
+export function stopMainChatForTimeoutRetry() {
+  try {
+    const st = getST();
+    if (typeof st?.stopGeneration === 'function') st.stopGeneration();
+  } catch (e) {}
+  try {
+    const stopBtn = document.getElementById('mes_stop');
+    if (stopBtn && stopBtn.offsetParent !== null) stopBtn.click();
+  } catch (e) {}
+}
+
+export function retryMainChatRequest() {
+  hooks.hideBubble?.();
+  try {
+    const st = getST();
+    const chat = Array.isArray(st?.chat) ? st.chat : [];
+    const lastMsg = chat.length > 0 ? chat[chat.length - 1] : null;
+    const genType = lastMainGenType;
+    if (typeof st?.generate === 'function') {
+      if (genType === 'continue') {
+        st.generate('continue');
+        return;
+      }
+      if (genType === 'swipe') {
+        st.generate('swipe');
+        return;
+      }
+      if (genType === 'normal' || lastMsg?.is_user) {
+        st.generate('normal');
+        return;
+      }
+      st.generate('regenerate');
+      return;
+    }
+    if (genType === 'normal' || lastMsg?.is_user) {
+      const sendBtn = document.getElementById('send_but');
+      if (sendBtn && !sendBtn.disabled) { sendBtn.click(); return; }
+    }
+    const regenBtn = document.getElementById('option_regenerate');
+    if (regenBtn) { regenBtn.click(); return; }
+    notify('warning', '未找到可用的酒馆重试入口，请手动重新发送');
+  } catch (err) {
+    logWarn('API 监控一键重试失败', err);
+    notify('error', `重试失败: ${err?.message || err}`);
+  }
+}
+
+export function executeAutoRetryNow() {
+  clearAutoRetryTimers();
+  autoRetryInProgress = true;
+  autoRetryStartFallbackTimer = setTimeout(() => {
+    autoRetryStartFallbackTimer = null;
+    if (autoRetryInProgress) {
+      autoRetryInProgress = false;
+      notify('warning', '自动重试未能启动（酒馆可能正忙），请手动重试');
+    }
+  }, 5000);
+  retryMainChatRequest();
+}
+
+export function scheduleAutoRetry(rec, reason, kind) {
+  if (!rec || !rec.isMainChat || rec.isMock || rec.aborted) return false;
+  if (Date.now() - lastManualStopAt < 3000) return false;
+  const cfg = getAutoRetryConfig();
+  if (!cfg.enabled) return false;
+  if (kind === 'fatal') return false;
+  if (kind === 'network' && !cfg.onNetwork) return false;
+  if (kind === '429' && !cfg.on429) return false;
+  if (kind === 'empty' && !cfg.onEmpty) return false;
+  if (kind === 'timeout' && !cfg.onTimeout) return false;
+  if (autoRetryCount >= cfg.maxRetries) return false;
+
+  clearAutoRetryTimers();
+  autoRetryCount++;
+  const baseWait = Math.min(60, Math.round(cfg.baseDelaySec * Math.pow(2, autoRetryCount - 1)));
+  let delaySec = baseWait;
+  if (kind === '429') {
+    const jitter = Math.floor(Math.random() * 4);
+    const serverWait = Number(rec.retryAfterSec) || 0;
+    delaySec = Math.min(60, Math.max(serverWait, Math.max(10, baseWait)) + jitter);
+  }
+  autoRetryReason = reason || '请求异常';
+  autoRetryDeadline = Date.now() + delaySec * 1000;
+
+  const msg = `${autoRetryReason}，将在 ${delaySec}s 后自动重试…`;
+  hooks.showBubble?.({
+    reqId: rec.id,
+    level: 'warn',
+    title: `主对话 · 自动重试 (${autoRetryCount}/${cfg.maxRetries})`,
+    message: msg,
+    sub: rec.urlDisplay,
+    canCancelRetry: true,
+    canRetryNow: true,
+    record: hooks.snapshotRecord?.(rec) || null,
+    forceShow: true,
+  }, 0);
+
+  autoRetryTickTimer = setInterval(() => {
+    const remain = Math.max(0, Math.ceil((autoRetryDeadline - Date.now()) / 1000));
+    if (remain <= 0) {
+      if (autoRetryTickTimer) { clearInterval(autoRetryTickTimer); autoRetryTickTimer = null; }
+      return;
+    }
+    hooks.updateBubbleText?.(rec.id, `${autoRetryReason}，将在 ${remain}s 后自动重试…`);
+  }, 500);
+
+  autoRetryTimer = setTimeout(() => {
+    executeAutoRetryNow();
+  }, delaySec * 1000);
+  return true;
+}
+
+export function onAutoRetryGenStarted(type = '') {
+  if (typeof type === 'string' && type.trim()) {
+    lastMainGenType = type.trim().toLowerCase();
+  }
+  clearAutoRetryStartFallbackTimer();
+  if (autoRetryInProgress) {
+    autoRetryInProgress = false;
+  } else if (autoRetryTimer) {
+    cancelAutoRetry(true);
+  }
+}
