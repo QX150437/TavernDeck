@@ -207,7 +207,7 @@ export async function getSnapshotPayload(snapOrId) {
     if (base && typeof fetch === 'function') {
       for (const url of [`/user/files/${encodeURIComponent(base)}`, `user/files/${encodeURIComponent(base)}`]) {
         try {
-          const res = await fetch(url);
+          const res = await fetch(url, { cache: 'no-store' });
           if (res && res.ok) {
             const text = await res.text();
             if (text) return parseWithRegExp(text);

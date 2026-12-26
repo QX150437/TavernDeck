@@ -88,6 +88,13 @@ function scheduleSaveRegexAiDraft(ai) {
   }, 260);
 }
 
+export function flushRegexAiDraft(previewLayerEl) {
+  const pc = state.previewCtx;
+  if (!pc || pc.type !== 'regexAiEdit') return;
+  syncAiPreviewDraftInputs(previewLayerEl);
+  persistRegexAiDraft(pc);
+}
+
 function createRegexAiEditCtx(draftKey, scopeLabel, regexes) {
   const rawDraft = draftKey ? state.store?.extensions?.aiEditDrafts?.[draftKey] : null;
   const tokenMap = buildRegexAiTokenMap(regexes);

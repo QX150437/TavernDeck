@@ -266,6 +266,7 @@ export function destroyBrowserFullscreenGuard() {
   try {
     screen?.orientation?.removeEventListener?.('change', onOrientationChanged);
   } catch (e) {}
+  tryUnlockOrientation();
   const docEl = document.documentElement;
   docEl.classList.remove('td-browser-fs-notch-safe');
   docEl.style.removeProperty('--td-fs-notch-top');

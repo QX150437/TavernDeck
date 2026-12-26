@@ -635,9 +635,10 @@ function runWatchdogTick() {
         if (rec.isMainChat && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
           rec.slowWarned = true;
           rec.outcome = 'warn';
+          rec.errorText = `首响超时 (${elapsedSec}s)，已触发自动重试`;
           stopMainChatForTimeoutRetry();
           rec.aborted = true;
-          finishRequest(rec, true);
+          finishRequest(rec, false);
           rec.aborted = false;
           scheduleAutoRetry(rec, `首响超时 (${elapsedSec}s)`, 'timeout');
           return;
@@ -672,9 +673,10 @@ function runWatchdogTick() {
         if (rec.isMainChat && retryCfg.enabled && retryCfg.onTimeout && autoRetryCount < retryCfg.maxRetries && Date.now() - lastManualStopAt >= 3000) {
           rec.stallWarned = true;
           rec.outcome = 'warn';
+          rec.errorText = `流式停滞 (${idleSec}s)，已触发自动重试`;
           stopMainChatForTimeoutRetry();
           rec.aborted = true;
-          finishRequest(rec, true);
+          finishRequest(rec, false);
           rec.aborted = false;
           scheduleAutoRetry(rec, `流式停滞 (${idleSec}s)`, 'timeout');
           return;
@@ -760,7 +762,7 @@ function finishRequest(rec, wasAbort = false) {
   stopWatchdogIfIdle();
 
   if (!wasAbort) checkCompletionSignals(rec);
-  if (rec.isMainChat && !wasAbort && !rec.errorAlerted && !rec.contentWarned && rec.status >= 200 && rec.status < 300) {
+  if (rec.isMainChat && !wasAbort && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300) {
     cancelAutoRetry(true);
   }
   if (!rec.outcome) {

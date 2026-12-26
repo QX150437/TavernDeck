@@ -49,6 +49,18 @@ function scheduleSaveExtraInstruction(text) {
   }, 260);
 }
 
+export function flushTagRepairDraft(previewLayerEl) {
+  const pc = state.previewCtx;
+  if (!pc || pc.type !== 'tagRepair') return;
+  const extraEl = previewLayerEl?.querySelector('#td-tr-extra-instr');
+  if (extraEl) pc.extraInstruction = extraEl.value;
+  if (trDraftSaveTimer) {
+    clearTimeout(trDraftSaveTimer);
+    trDraftSaveTimer = null;
+    saveTagRepairConfig({ extraInstruction: pc.extraInstruction || '' });
+  }
+}
+
 function makePresetPromptKey(p, idx) {
   if (p?.id) return `prompt::id::${p.id}`;
   const nm = String(p?.name || '').trim();

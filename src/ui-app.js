@@ -45,7 +45,7 @@ import { mergeDialogsUiModule } from './ui-merge-dialogs.js';
 import { mergePanelUiModule, updateDualMergeBody } from './ui-merge-panel.js';
 import { presetsUiModule } from './ui-presets.js';
 import { regexTestUiModule } from './ui-regex-test.js';
-import { regexManagerUiModule } from './ui-regex-manager.js';
+import { regexManagerUiModule, flushRegexAiDraft } from './ui-regex-manager.js';
 import { worldbooksUiModule } from './ui-worldbooks.js';
 import { personasUiModule, flushPersonaAiDraft } from './ui-personas.js';
 import { aiAssistantUiModule, flushAiEditDraft } from './ui-ai-assistant.js';
@@ -55,7 +55,7 @@ import {
   apiMonitorUiModule, initApiMonitor, destroyApiMonitor, positionOrbBubble, triggerTestApiBubble, syncOrbStatusRing, isApiMonitorBubbleOpen,
 } from './ui-api-monitor.js';
 import { assistUiModule, initBrowserFullscreenGuard, destroyBrowserFullscreenGuard } from './ui-assist.js';
-import { tagRepairUiModule } from './ui-tag-repair.js';
+import { tagRepairUiModule, flushTagRepairDraft } from './ui-tag-repair.js';
 import {
   companionUiModule, initCompanion, destroyCompanion, positionCompanionBubble, hideCompanionBubble, triggerCompanionOrbInteraction,
 } from './ui-companion.js';
@@ -1496,6 +1496,8 @@ function onHostBeforeUnload() {
     flushActiveMergeDraft(previewLayerEl);
     flushAiEditDraft(previewLayerEl);
     flushPersonaAiDraft(previewLayerEl);
+    flushRegexAiDraft(previewLayerEl);
+    flushTagRepairDraft(previewLayerEl);
     flushActiveEditDraft(previewLayerEl, selectLayerEl);
   }
   flushBackendLogQueue();
@@ -1508,6 +1510,8 @@ function onHostVisibilityChange() {
       flushActiveMergeDraft(previewLayerEl);
       flushAiEditDraft(previewLayerEl);
       flushPersonaAiDraft(previewLayerEl);
+      flushRegexAiDraft(previewLayerEl);
+      flushTagRepairDraft(previewLayerEl);
       flushActiveEditDraft(previewLayerEl, selectLayerEl);
     }
     flushBackendLogQueue();

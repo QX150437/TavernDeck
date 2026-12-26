@@ -1,4 +1,4 @@
-import { escapeHtml, notify, copyToClipboard, logError, callTH, hasTH } from './utils.js';
+import { escapeHtml, notify, copyToClipboard, logError, callTH, hasTH, parseKeysInput } from './utils.js';
 import { state, saveStore, serializeRegExpDeep } from './store.js';
 import {
   CUSTOM_API_PREFIX,
@@ -130,7 +130,7 @@ async function revertRecordOriginalData(rec) {
       target.strategy = target.strategy || { type: 'selective', keys: [], keys_secondary: { logic: 'and_any', keys: [] }, scan_depth: 'same_as_global' };
       if (r.oldStrategyType) target.strategy.type = r.oldStrategyType;
       if (typeof r.oldKeys === 'string') {
-        target.strategy.keys = r.oldKeys.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean);
+        target.strategy.keys = parseKeysInput(r.oldKeys);
       }
       cnt++;
     });
@@ -604,7 +604,7 @@ export const apiManagerUiModule = {
                   <span class='td-mgr-row-title is-wrap'>${escapeHtml(ch.label)}</span>
                   <span class='td-src-badge'>周期 ${ch.cycleKey || ''} · ${q.resetHour}:00 重置</span>
                 </div>
-                <div style='display:grid;grid-template-columns:1fr 1fr 0.78fr 0.78fr auto;gap:5px;align-items:end;'>
+                <div class='td-chq-grid'>
                   <div class='td-field' style='gap:3px;'>
                     <span class='td-label' style='font-size:10.5px;'>次数上限</span>
                     <input class='td-input' data-chq-field='calls' data-key='${escapeHtml(ch.channelKey)}' type='number' min='0' value='${q.dailyCallLimit}' style='height:29px;font-size:12px;padding:0 6px;' />

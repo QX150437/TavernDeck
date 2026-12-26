@@ -2954,6 +2954,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.td-chq-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.78fr 0.78fr auto;
+  gap: 5px;
+  align-items: end;
+}
+@media (max-width: 520px) {
+  .td-chq-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .td-chq-grid > button[data-action='api-chq-row-save'] {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
+
+/* === SECTION: 网页全屏刘海屏安全区适配 === */
 html.td-browser-fs-notch-safe {
   --td-fs-safe-top: max(env(safe-area-inset-top, 0px), var(--td-fs-notch-top, 28px));
   --td-fs-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--td-fs-notch-bottom, 12px));
