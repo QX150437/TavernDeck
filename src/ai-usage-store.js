@@ -26,37 +26,12 @@ export function getChannelCycleKey(resetHour = 0, ts = Date.now()) {
   return getTodayDateStr(shifted);
 }
 
-const DEFAULT_MODEL_BUCKET_KEY = '__default__';
 const alertedQuotaKeys = new Set();
-
-function normalizeModelName(model) {
-  return String(model || '').trim();
-}
-
-function getModelBucketKey(model) {
-  const m = normalizeModelName(model);
-  return m || DEFAULT_MODEL_BUCKET_KEY;
-}
 
 function normalizeWarnPercent(raw, fallback = 0) {
   if (raw === null || raw === undefined || raw === '') return fallback;
   const n = Number(raw);
   if (Number.isNaN(n)) return fallback;
-  if (n <= 0) return 0;
-  return Math.max(1, Math.min(99, Math.round(n)));
-}
-
-function normalizeNullableResetHour(raw) {
-  if (raw === null || raw === undefined || raw === '') return null;
-  const n = Number(raw);
-  if (Number.isNaN(n)) return null;
-  return Math.max(0, Math.min(23, Math.floor(n)));
-}
-
-function normalizeNullableWarnPercent(raw) {
-  if (raw === null || raw === undefined || raw === '') return null;
-  const n = Number(raw);
-  if (Number.isNaN(n)) return null;
   if (n <= 0) return 0;
   return Math.max(1, Math.min(99, Math.round(n)));
 }
@@ -147,44 +122,22 @@ export function getChannelQuotaConfig(channelKey) {
   const key = String(channelKey || '').trim();
   const raw = key ? state.store?.settings?.apiChannelQuotas?.[key] : null;
   if (!raw || typeof raw !== 'object') {
-    return { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0, warnPercent: 0, models: {} };
+    return { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0, warnPercent: 0 };
   }
   const callLim = Number(raw.dailyCallLimit);
   const tokLim = Number(raw.dailyTokenLimit);
   const rHour = Number(raw.resetHour);
-  const models = {};
-  if (raw.models && typeof raw.models === 'object' && !Array.isArray(raw.models)) {
-    Object.keys(raw.models).forEach((mKey) => {
-      const mr = raw.models[mKey];
-      const cleanName = normalizeModelName(mKey);
-      if (!cleanName || !mr || typeof mr !== 'object') return;
-      const mc = Number(mr.dailyCallLimit);
-      const mt = Number(mr.dailyTokenLimit);
-      const mrh = normalizeNullableResetHour(mr.resetHour);
-      const mwp = normalizeNullableWarnPercent(mr.warnPercent);
-      const normalized = {
-        dailyCallLimit: (!Number.isNaN(mc) && mc > 0) ? Math.round(mc) : 0,
-        dailyTokenLimit: (!Number.isNaN(mt) && mt > 0) ? Math.round(mt) : 0,
-        resetHour: mrh,
-        warnPercent: mwp,
-      };
-      if (normalized.dailyCallLimit > 0 || normalized.dailyTokenLimit > 0 || normalized.resetHour !== null || normalized.warnPercent !== null) {
-        models[cleanName] = normalized;
-      }
-    });
-  }
   return {
     dailyCallLimit: (!Number.isNaN(callLim) && callLim > 0) ? Math.round(callLim) : 0,
     dailyTokenLimit: (!Number.isNaN(tokLim) && tokLim > 0) ? Math.round(tokLim) : 0,
     resetHour: (!Number.isNaN(rHour) && rHour >= 0 && rHour <= 23) ? Math.floor(rHour) : 0,
     warnPercent: normalizeWarnPercent(raw.warnPercent, 0),
-    models,
   };
 }
 
 export function saveChannelQuotaConfig(channelKey, patch) {
   const key = String(channelKey || '').trim();
-  if (!key) return { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0, warnPercent: 0, models: {} };
+  if (!key) return { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: 0, warnPercent: 0 };
   const cur = getChannelQuotaConfig(key);
   const nextReset = patch?.resetHour !== undefined
     ? Math.max(0, Math.min(23, Math.floor(Number(patch.resetHour) || 0)))
@@ -197,67 +150,14 @@ export function saveChannelQuotaConfig(channelKey, patch) {
     dailyTokenLimit: patch?.dailyTokenLimit !== undefined ? Math.max(0, Math.round(Number(patch.dailyTokenLimit) || 0)) : cur.dailyTokenLimit,
     resetHour: nextReset,
     warnPercent: nextWarn,
-    models: (patch?.models && typeof patch.models === 'object') ? patch.models : cur.models,
   };
   const map = (state.store.settings.apiChannelQuotas = state.store.settings.apiChannelQuotas || {});
-  const hasModels = next.models && Object.keys(next.models).length > 0;
-  if (next.dailyCallLimit === 0 && next.dailyTokenLimit === 0 && next.resetHour === 0 && next.warnPercent === 0 && !hasModels) {
+  if (next.dailyCallLimit === 0 && next.dailyTokenLimit === 0 && next.resetHour === 0 && next.warnPercent === 0) {
     delete map[key];
   } else {
-    map[key] = hasModels ? next : {
-      dailyCallLimit: next.dailyCallLimit,
-      dailyTokenLimit: next.dailyTokenLimit,
-      resetHour: next.resetHour,
-      warnPercent: next.warnPercent,
-    };
+    map[key] = next;
   }
   saveStore(state.store);
-  return next;
-}
-
-export function getModelQuotaConfig(channelKey, modelName) {
-  const key = String(channelKey || '').trim();
-  const model = normalizeModelName(modelName);
-  const chCfg = getChannelQuotaConfig(key);
-  const mr = (model && chCfg.models?.[model]) ? chCfg.models[model] : null;
-  const resetHourOverride = mr ? mr.resetHour : null;
-  const warnPercentOverride = mr ? mr.warnPercent : null;
-  return {
-    channelKey: key,
-    model,
-    dailyCallLimit: mr ? mr.dailyCallLimit : 0,
-    dailyTokenLimit: mr ? mr.dailyTokenLimit : 0,
-    resetHour: resetHourOverride !== null ? resetHourOverride : chCfg.resetHour,
-    resetHourOverride,
-    warnPercent: warnPercentOverride !== null ? warnPercentOverride : chCfg.warnPercent,
-    warnPercentOverride,
-  };
-}
-
-export function saveModelQuotaConfig(channelKey, modelName, patch) {
-  const key = String(channelKey || '').trim();
-  const model = normalizeModelName(modelName);
-  if (!key || !model) return null;
-  const chCfg = getChannelQuotaConfig(key);
-  const nextModels = Object.assign({}, chCfg.models || {});
-  if (patch === null || patch?.remove) {
-    delete nextModels[model];
-    saveChannelQuotaConfig(key, { models: nextModels });
-    return null;
-  }
-  const cur = nextModels[model] || { dailyCallLimit: 0, dailyTokenLimit: 0, resetHour: null, warnPercent: null };
-  const next = {
-    dailyCallLimit: patch?.dailyCallLimit !== undefined ? Math.max(0, Math.round(Number(patch.dailyCallLimit) || 0)) : cur.dailyCallLimit,
-    dailyTokenLimit: patch?.dailyTokenLimit !== undefined ? Math.max(0, Math.round(Number(patch.dailyTokenLimit) || 0)) : cur.dailyTokenLimit,
-    resetHour: patch?.resetHour !== undefined ? normalizeNullableResetHour(patch.resetHour) : cur.resetHour,
-    warnPercent: patch?.warnPercent !== undefined ? normalizeNullableWarnPercent(patch.warnPercent) : cur.warnPercent,
-  };
-  if (next.dailyCallLimit === 0 && next.dailyTokenLimit === 0 && next.resetHour === null && next.warnPercent === null) {
-    delete nextModels[model];
-  } else {
-    nextModels[model] = next;
-  }
-  saveChannelQuotaConfig(key, { models: nextModels });
   return next;
 }
 
@@ -266,73 +166,6 @@ function getChannelBucketForCycle(channelKey, cycleKey) {
   return usageByDayCache?.[cycleKey]?.[channelKey]
     || (meta?.todayDate === cycleKey ? meta?.todayByChannel?.[channelKey] : null)
     || null;
-}
-
-export function getModelTodayStats(channelKey, modelName) {
-  const key = String(channelKey || '').trim();
-  const model = normalizeModelName(modelName);
-  const bKey = getModelBucketKey(model);
-  const mCfg = getModelQuotaConfig(key, model);
-  const cycleKey = getChannelCycleKey(mCfg.resetHour);
-  const empty = {
-    channelKey: key,
-    model,
-    displayModel: model || '未指定模型',
-    cycleKey,
-    resetHour: mCfg.resetHour,
-    calls: 0,
-    tokens: 0,
-    errors: 0,
-    pluginCalls: 0,
-    hostCalls: 0,
-    extCalls: 0,
-    lastAt: 0,
-    quota: mCfg,
-  };
-  if (!key) return empty;
-  const chBucket = getChannelBucketForCycle(key, cycleKey);
-  const mBucket = chBucket?.models?.[bKey];
-  if (!mBucket || typeof mBucket !== 'object') return empty;
-  return Object.assign({}, empty, mBucket, {
-    channelKey: key,
-    model,
-    displayModel: model || '未指定模型',
-    cycleKey,
-    resetHour: mCfg.resetHour,
-    calls: Number(mBucket.calls) || 0,
-    tokens: Number(mBucket.tokens) || 0,
-    errors: Number(mBucket.errors) || 0,
-    pluginCalls: Number(mBucket.pluginCalls) || 0,
-    hostCalls: Number(mBucket.hostCalls) || 0,
-    extCalls: Number(mBucket.extCalls) || 0,
-    lastAt: Number(mBucket.lastAt) || 0,
-    quota: mCfg,
-  });
-}
-
-function collectKnownModelsForChannel(channelKey, chCfg, customDefaultModel = '') {
-  const names = new Set();
-  if (customDefaultModel) names.add(normalizeModelName(customDefaultModel));
-  Object.keys(chCfg?.models || {}).forEach((mn) => {
-    const clean = normalizeModelName(mn);
-    if (clean) names.add(clean);
-  });
-  Object.values(usageByDayCache || {}).forEach((dayObj) => {
-    const mMap = dayObj?.[channelKey]?.models;
-    if (!mMap || typeof mMap !== 'object') return;
-    Object.keys(mMap).forEach((mk) => {
-      const clean = mk === DEFAULT_MODEL_BUCKET_KEY ? '' : normalizeModelName(mk);
-      if (clean) names.add(clean);
-    });
-  });
-  const metaMap = state.store?.extensions?.aiHistoryMeta?.todayByChannel?.[channelKey]?.models;
-  if (metaMap && typeof metaMap === 'object') {
-    Object.keys(metaMap).forEach((mk) => {
-      const clean = mk === DEFAULT_MODEL_BUCKET_KEY ? '' : normalizeModelName(mk);
-      if (clean) names.add(clean);
-    });
-  }
-  return Array.from(names);
 }
 
 export function getChannelTodayStats(channelKey) {
@@ -352,21 +185,10 @@ export function getChannelTodayStats(channelKey) {
     hostCalls: 0,
     extCalls: 0,
     lastAt: 0,
-    models: [],
   };
   if (!key) return empty;
   const bucket = getChannelBucketForCycle(key, cycleKey);
-  const customApi = key.startsWith(CUSTOM_API_PREFIX)
-    ? getCustomApiList().find((a) => `${CUSTOM_API_PREFIX}${a.id}` === key)
-    : null;
-  const modelNames = collectKnownModelsForChannel(key, q, customApi?.model || '');
-  const modelList = modelNames.map((mn) => getModelTodayStats(key, mn))
-    .filter((ms) => ms.calls > 0 || ms.tokens > 0 || ms.quota.dailyCallLimit > 0 || ms.quota.dailyTokenLimit > 0 || ms.quota.resetHourOverride !== null || ms.quota.warnPercentOverride !== null || (customApi?.model && ms.model === customApi.model))
-    .sort((a, b) => (b.calls - a.calls) || a.displayModel.localeCompare(b.displayModel));
-
-  if (!bucket || typeof bucket !== 'object') {
-    return Object.assign({}, empty, { models: modelList });
-  }
+  if (!bucket || typeof bucket !== 'object') return empty;
   return Object.assign({}, empty, bucket, {
     date: cycleKey,
     cycleKey,
@@ -379,19 +201,16 @@ export function getChannelTodayStats(channelKey) {
     hostCalls: Number(bucket.hostCalls) || 0,
     extCalls: Number(bucket.extCalls) || 0,
     lastAt: Number(bucket.lastAt) || 0,
-    models: modelList,
   });
 }
 
 export function getAllTodayChannelStats() {
   const byKey = new Map();
   const knownKeys = new Set();
-  const customByKey = new Map();
 
   getCustomApiList().forEach((api) => {
     const ck = `${CUSTOM_API_PREFIX}${api.id}`;
     knownKeys.add(ck);
-    customByKey.set(ck, api);
     byKey.set(ck, {
       channelKey: ck,
       label: api.name,
@@ -404,7 +223,6 @@ export function getAllTodayChannelStats() {
       extCalls: 0,
       lastAt: 0,
       quota: getChannelQuotaConfig(ck),
-      models: [],
     });
   });
 
@@ -422,13 +240,7 @@ export function getAllTodayChannelStats() {
     const q = prev?.quota || getChannelQuotaConfig(ck);
     const cycleKey = getChannelCycleKey(q.resetHour);
     const raw = getChannelBucketForCycle(ck, cycleKey) || {};
-    const customApi = customByKey.get(ck) || null;
-    const modelNames = collectKnownModelsForChannel(ck, q, customApi?.model || '');
-    const modelList = modelNames.map((mn) => getModelTodayStats(ck, mn))
-      .filter((ms) => ms.calls > 0 || ms.tokens > 0 || ms.quota.dailyCallLimit > 0 || ms.quota.dailyTokenLimit > 0 || ms.quota.resetHourOverride !== null || ms.quota.warnPercentOverride !== null || (customApi?.model && ms.model === customApi.model))
-      .sort((a, b) => (b.calls - a.calls) || a.displayModel.localeCompare(b.displayModel));
-    const hasConfiguredModel = Object.keys(q.models || {}).length > 0;
-    if (!prev && !raw.calls && !raw.tokens && q.dailyCallLimit === 0 && q.dailyTokenLimit === 0 && q.resetHour === 0 && q.warnPercent === 0 && !hasConfiguredModel) {
+    if (!prev && !raw.calls && !raw.tokens && q.dailyCallLimit === 0 && q.dailyTokenLimit === 0 && q.resetHour === 0 && q.warnPercent === 0) {
       return;
     }
     byKey.set(ck, {
@@ -445,7 +257,6 @@ export function getAllTodayChannelStats() {
       extCalls: Number(raw.extCalls) || 0,
       lastAt: Number(raw.lastAt) || 0,
       quota: q,
-      models: modelList,
     });
   });
 
@@ -457,15 +268,11 @@ export function getAllTodayChannelStats() {
 }
 
 function evaluateLimitPair({ label, calls, tokens, dailyCallLimit, dailyTokenLimit, warnPercent }) {
-  if (dailyCallLimit > 0) {
-    if (calls >= dailyCallLimit) {
-      return { level: 'limit', text: `${label}今日调用已达上限 (${calls}/${dailyCallLimit} 次)` };
-    }
+  if (dailyCallLimit > 0 && calls >= dailyCallLimit) {
+    return { level: 'limit', text: `${label}今日调用已达上限 (${calls}/${dailyCallLimit} 次)` };
   }
-  if (dailyTokenLimit > 0) {
-    if (tokens >= dailyTokenLimit) {
-      return { level: 'limit', text: `${label}今日 Token 已达软上限 (${tokens}/${dailyTokenLimit})` };
-    }
+  if (dailyTokenLimit > 0 && tokens >= dailyTokenLimit) {
+    return { level: 'limit', text: `${label}今日 Token 已达软上限 (${tokens}/${dailyTokenLimit})` };
   }
   if (warnPercent > 0) {
     if (dailyCallLimit > 0 && calls >= Math.ceil((dailyCallLimit * warnPercent) / 100)) {
@@ -478,75 +285,33 @@ function evaluateLimitPair({ label, calls, tokens, dailyCallLimit, dailyTokenLim
   return null;
 }
 
-export function checkQuotaAlert({ channelKey, labelFallback = '', model = '', consume = false } = {}) {
+export function checkQuotaAlert({ channelKey, labelFallback = '', consume = false } = {}) {
   const key = String(channelKey || '').trim();
   if (!key) return null;
   const chCfg = getChannelQuotaConfig(key);
+  if (!chCfg.dailyCallLimit && !chCfg.dailyTokenLimit) return null;
   const chStats = getChannelTodayStats(key);
   const chName = labelFallback || chStats.label || key;
-  const cleanModel = normalizeModelName(model);
-
-  const candidates = [];
-  if (cleanModel) {
-    const mStats = getModelTodayStats(key, cleanModel);
-    const mq = mStats.quota;
-    if (mq.dailyCallLimit > 0 || mq.dailyTokenLimit > 0) {
-      const mHit = evaluateLimitPair({
-        label: `渠道「${chName}」模型「${cleanModel}」`,
-        calls: mStats.calls,
-        tokens: mStats.tokens,
-        dailyCallLimit: mq.dailyCallLimit,
-        dailyTokenLimit: mq.dailyTokenLimit,
-        warnPercent: mq.warnPercent,
-      });
-      if (mHit) {
-        candidates.push({
-          ...mHit,
-          scope: 'model',
-          channelKey: key,
-          model: cleanModel,
-          cycleKey: mStats.cycleKey,
-        });
-      }
-    }
-  }
-  if (chCfg.dailyCallLimit > 0 || chCfg.dailyTokenLimit > 0) {
-    const cHit = evaluateLimitPair({
-      label: `渠道「${chName}」`,
-      calls: chStats.calls,
-      tokens: chStats.tokens,
-      dailyCallLimit: chCfg.dailyCallLimit,
-      dailyTokenLimit: chCfg.dailyTokenLimit,
-      warnPercent: chCfg.warnPercent,
-    });
-    if (cHit) {
-      candidates.push({
-        ...cHit,
-        scope: 'channel',
-        channelKey: key,
-        model: '',
-        cycleKey: chStats.cycleKey,
-      });
-    }
-  }
-
-  for (let i = 0; i < candidates.length; i++) {
-    const cand = candidates[i];
-    if (!consume) return cand;
-    const dedupeKey = `${cand.scope}::${cand.channelKey}::${cand.model}::${cand.cycleKey}::${cand.level}`;
-    if (!alertedQuotaKeys.has(dedupeKey)) {
-      alertedQuotaKeys.add(dedupeKey);
-      return cand;
-    }
-  }
-  return null;
+  const hit = evaluateLimitPair({
+    label: `渠道「${chName}」`,
+    calls: chStats.calls,
+    tokens: chStats.tokens,
+    dailyCallLimit: chCfg.dailyCallLimit,
+    dailyTokenLimit: chCfg.dailyTokenLimit,
+    warnPercent: chCfg.warnPercent,
+  });
+  if (!hit) return null;
+  if (!consume) return { ...hit, channelKey: key, cycleKey: chStats.cycleKey };
+  const dedupeKey = `channel::${key}::${chStats.cycleKey}::${hit.level}`;
+  if (alertedQuotaKeys.has(dedupeKey)) return null;
+  alertedQuotaKeys.add(dedupeKey);
+  return { ...hit, channelKey: key, cycleKey: chStats.cycleKey };
 }
 
-export function getChannelQuotaWarningText(channelKey, labelFallback = '', model = '', opts = {}) {
+export function getChannelQuotaWarningText(channelKey, labelFallback = '', opts = {}) {
   const hit = checkQuotaAlert({
     channelKey,
     labelFallback,
-    model,
     consume: !!opts?.consume,
   });
   return hit ? hit.text : '';
@@ -622,7 +387,7 @@ function syncHistoryMeta(list, usageMap) {
   };
 }
 
-function incrementUsageBucket({ channelKey, label, model = '', originKind = 'plugin', status = 'ok', totalTokens = 0, ts = Date.now() }) {
+function incrementUsageBucket({ channelKey, label, originKind = 'plugin', status = 'ok', totalTokens = 0, ts = Date.now() }) {
   if (!channelKey) return;
   const tok = Math.max(0, Math.round(Number(totalTokens) || 0));
   const q = getChannelQuotaConfig(channelKey);
@@ -638,7 +403,6 @@ function incrementUsageBucket({ channelKey, label, model = '', originKind = 'plu
     hostCalls: 0,
     extCalls: 0,
     lastAt: 0,
-    models: {},
   };
   if (label) b.label = label;
   b.calls = (Number(b.calls) || 0) + 1;
@@ -648,47 +412,7 @@ function incrementUsageBucket({ channelKey, label, model = '', originKind = 'plu
   else if (originKind === 'ext') b.extCalls = (Number(b.extCalls) || 0) + 1;
   else b.pluginCalls = (Number(b.pluginCalls) || 0) + 1;
   b.lastAt = ts;
-  if (!b.models || typeof b.models !== 'object') b.models = {};
   usageByDayCache[date][channelKey] = b;
-
-  const cleanModel = normalizeModelName(model);
-  const mKey = getModelBucketKey(cleanModel);
-  const mCfg = getModelQuotaConfig(channelKey, cleanModel);
-  const mDate = getChannelCycleKey(mCfg.resetHour, ts);
-  if (!usageByDayCache[mDate] || typeof usageByDayCache[mDate] !== 'object') usageByDayCache[mDate] = {};
-  const mbParent = usageByDayCache[mDate][channelKey] || {
-    label: label || channelKey,
-    calls: 0,
-    tokens: 0,
-    errors: 0,
-    pluginCalls: 0,
-    hostCalls: 0,
-    extCalls: 0,
-    lastAt: 0,
-    models: {},
-  };
-  if (!mbParent.models || typeof mbParent.models !== 'object') mbParent.models = {};
-  const mb = mbParent.models[mKey] || {
-    model: cleanModel,
-    calls: 0,
-    tokens: 0,
-    errors: 0,
-    pluginCalls: 0,
-    hostCalls: 0,
-    extCalls: 0,
-    lastAt: 0,
-  };
-  mb.model = cleanModel;
-  mb.calls = (Number(mb.calls) || 0) + 1;
-  mb.tokens = (Number(mb.tokens) || 0) + tok;
-  if (status === 'error') mb.errors = (Number(mb.errors) || 0) + 1;
-  if (originKind === 'host') mb.hostCalls = (Number(mb.hostCalls) || 0) + 1;
-  else if (originKind === 'ext') mb.extCalls = (Number(mb.extCalls) || 0) + 1;
-  else mb.pluginCalls = (Number(mb.pluginCalls) || 0) + 1;
-  mb.lastAt = ts;
-  mbParent.models[mKey] = mb;
-  usageByDayCache[mDate][channelKey] = mbParent;
-
   usageByDayCache = pruneUsageDays(usageByDayCache);
 }
 
@@ -778,10 +502,10 @@ async function persistHistoryState(list) {
   return task;
 }
 
-export function recordChannelUsage({ channelKey, label, model = '', originKind = 'host', status = 'ok', totalTokens = 0, ts = Date.now() }) {
+export function recordChannelUsage({ channelKey, label, originKind = 'host', status = 'ok', totalTokens = 0, ts = Date.now() }) {
   if (!channelKey) return;
   ensureAiHistoryLoaded(false).then((list) => {
-    incrementUsageBucket({ channelKey, label, model, originKind, status, totalTokens, ts });
+    incrementUsageBucket({ channelKey, label, originKind, status, totalTokens, ts });
     return persistHistoryState(list);
   }).catch(() => {});
 }
@@ -820,7 +544,6 @@ export function recordAiCall(entry) {
     incrementUsageBucket({
       channelKey,
       label: entry?.apiName || '跟随酒馆',
-      model: entry?.model || '',
       originKind: 'plugin',
       status: rec.status,
       totalTokens,

@@ -63,7 +63,7 @@ function detectRequestStreamFlag(init) {
 
 function extractBodyMetaLite(init) {
   const body = init?.body;
-  if (typeof body !== 'string' || !body) return { source: '', reverse_proxy: '', custom_url: '', model: '', estPromptTokens: 0 };
+  if (typeof body !== 'string' || !body) return { source: '', reverse_proxy: '', custom_url: '', estPromptTokens: 0 };
   const pickStr = (key) => {
     const m = body.match(new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{1,220})"`));
     return m ? m[1] : '';
@@ -72,7 +72,6 @@ function extractBodyMetaLite(init) {
     source: pickStr('chat_completion_source'),
     reverse_proxy: pickStr('reverse_proxy'),
     custom_url: pickStr('custom_url'),
-    model: pickStr('model'),
     estPromptTokens: Math.max(1, Math.round(body.length * 0.3)),
   };
 }
@@ -612,7 +611,6 @@ function finishRequest(rec, wasAbort = false) {
     recordChannelUsage({
       channelKey: rec.channelKey,
       label: rec.channelLabel,
-      model: rec.model || '',
       originKind: rec.isMainChat ? 'host' : 'ext',
       status: wasAbort ? 'abort' : (rec.errorAlerted ? 'error' : 'ok'),
       totalTokens: (rec.estPromptTokens || 0) + compTok,
@@ -968,10 +966,10 @@ export function initApiMonitor() {
     const bodyMeta = extractBodyMetaLite(init);
     const chInfo = resolveChannelInfo({ url: rawUrl, bodyMeta, isMainChat: meta.isMainChat });
     if (!isPluginManaged) {
-      const qWarn = getChannelQuotaWarningText(chInfo.channelKey, chInfo.label, bodyMeta.model || '', { consume: true });
+      const qWarn = getChannelQuotaWarningText(chInfo.channelKey, chInfo.label, { consume: true });
       if (qWarn) {
         notify('warning', qWarn);
-        try { notifyCompanionEvent('quotaWarn', { channelKey: chInfo.channelKey, label: chInfo.label, model: bodyMeta.model || '', warningText: qWarn }); } catch (e) {}
+        try { notifyCompanionEvent('quotaWarn', { channelKey: chInfo.channelKey, label: chInfo.label, warningText: qWarn }); } catch (e) {}
       }
     }
 
@@ -982,7 +980,6 @@ export function initApiMonitor() {
       isPluginManaged,
       channelKey: chInfo.channelKey,
       channelLabel: chInfo.label,
-      model: bodyMeta.model || '',
       estPromptTokens: bodyMeta.estPromptTokens || 0,
       usageRecorded: false,
       expectStream: meta.expectStream,

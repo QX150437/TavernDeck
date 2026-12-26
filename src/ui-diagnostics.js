@@ -130,26 +130,14 @@ async function runDeepHealthCheck() {
     )) {
       warnQuotaLabels.push(c.label);
     }
-    (c.models || []).forEach((ms) => {
-      const mq = ms.quota || {};
-      const mOver = (mq.dailyCallLimit > 0 && ms.calls >= mq.dailyCallLimit)
-        || (mq.dailyTokenLimit > 0 && ms.tokens >= mq.dailyTokenLimit);
-      if (mOver) overQuotaLabels.push(`${c.label}/${ms.displayModel}`);
-      else if (mq.warnPercent > 0 && (
-        (mq.dailyCallLimit > 0 && ms.calls >= Math.ceil((mq.dailyCallLimit * mq.warnPercent) / 100))
-        || (mq.dailyTokenLimit > 0 && ms.tokens >= Math.ceil((mq.dailyTokenLimit * mq.warnPercent) / 100))
-      )) {
-        warnQuotaLabels.push(`${c.label}/${ms.displayModel}`);
-      }
-    });
   });
   if (locked) push('API 与额度', 'warn', '后端 API 密钥库已锁定', '使用插件自有 API 前需在 API 管理中输入主密码解锁');
   if (badUrls.length > 0) push('API 与额度', 'error', `${badUrls.length} 个 API 地址格式异常`, badUrls.map((x) => x.name).join('、'));
   if (noModel.length > 0) push('API 与额度', 'warn', `${noModel.length} 个 API 未设默认模型`, noModel.map((x) => x.name).join('、'));
-  if (overQuotaLabels.length > 0) push('API 与额度', 'warn', `${overQuotaLabels.length} 项渠道/模型已达额度上限`, overQuotaLabels.join('、'));
-  else if (warnQuotaLabels.length > 0) push('API 与额度', 'warn', `${warnQuotaLabels.length} 项渠道/模型已达预警阈值`, warnQuotaLabels.join('、'));
+  if (overQuotaLabels.length > 0) push('API 与额度', 'warn', `${overQuotaLabels.length} 个渠道已达额度上限`, overQuotaLabels.join('、'));
+  else if (warnQuotaLabels.length > 0) push('API 与额度', 'warn', `${warnQuotaLabels.length} 个渠道已达预警阈值`, warnQuotaLabels.join('、'));
   if (!locked && badUrls.length === 0 && noModel.length === 0 && overQuotaLabels.length === 0 && warnQuotaLabels.length === 0) {
-    push('API 与额度', 'ok', `插件 API 健康（${apis.length} 个配置）`, 'URL 格式与渠道/模型额度状态均正常');
+    push('API 与额度', 'ok', `插件 API 健康（${apis.length} 个配置）`, 'URL 格式与渠道额度状态均正常');
   }
 
   // 7. 近期错误日志

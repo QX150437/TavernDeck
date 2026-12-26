@@ -8,7 +8,7 @@ import {
 import { CUSTOM_API_PREFIX, getCustomApiById, sendCustomApiRequest } from './api-manager.js';
 import {
   estimateTokens, resolveChannelInfo, getChannelQuotaWarningText,
-  recordAiCall, recordChannelUsage, getModelQuotaConfig, getChannelCycleKey,
+  recordAiCall, recordChannelUsage, getChannelQuotaConfig, getChannelCycleKey,
 } from './ai-usage-store.js';
 import { extractJailbreakPrompts, stopAiGenerationRequest } from './ai-preset-edit.js';
 import { syncNativePresetCollapse } from './native-ui.js';
@@ -263,15 +263,13 @@ export function notifyCompanionEvent(eventType, detail = {}) {
     return;
   }
   if (eventType === 'quotaWarn') {
-    const mCfg = getModelQuotaConfig(detail.channelKey || '', detail.model || '');
-    const cycleKey = getChannelCycleKey(mCfg.resetHour);
-    const key = `${cycleKey}::${detail.channelKey || 'default'}::${detail.model || ''}`;
+    const cCfg = getChannelQuotaConfig(detail.channelKey || '');
+    const cycleKey = getChannelCycleKey(cCfg.resetHour);
+    const key = `${cycleKey}::${detail.channelKey || 'default'}`;
     if (remindedQuotaKeys.has(key) || isInCompanionDnd(cfg) || uiCtx.isApiMonitorBubbleOpen?.()) return;
     remindedQuotaKeys.add(key);
     lastAutoBubbleAt = Date.now();
-    const targetName = detail.model
-      ? `${detail.label || '当前渠道'} / ${detail.model}`
-      : (detail.label || '当前渠道');
+    const targetName = detail.label || '当前渠道';
     const msg = cfg.personaId === 'tsundere'
       ? `提醒你一下！${targetName} 今日额度达到提醒线了，别一不小心烧光啦。`
       : (detail.warningText || `${targetName} 今日用量已达到你设的提醒阈值，要不要看一眼？`);
@@ -746,7 +744,7 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
     try { effectiveModel = String(getST()?.getChatCompletionModel?.() || '').trim(); } catch (e) {}
   }
   const chDisplayName = customApi ? customApi.name : ch.label;
-  const quotaWarn = getChannelQuotaWarningText(ch.channelKey, chDisplayName, effectiveModel, { consume: true });
+  const quotaWarn = getChannelQuotaWarningText(ch.channelKey, chDisplayName, { consume: true });
   if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
   const startedAt = Date.now();
   const promptTokens = estimateTokens(`${systemPrompt}\n${(messages || []).map((m) => m.content || '').join('\n')}`);
@@ -807,7 +805,6 @@ async function runCompanionAiCall(systemPrompt, messages, signal, generationId) 
       recordChannelUsage({
         channelKey: ch.channelKey,
         label: chDisplayName,
-        model: effectiveModel,
         originKind: 'plugin',
         status: 'abort',
         totalTokens: promptTokens,
