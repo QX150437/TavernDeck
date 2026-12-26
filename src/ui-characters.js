@@ -515,8 +515,6 @@ function renderCharDetailPreview(pc, previewLayerEl) {
         <span class='td-meta-tag'>开场白 ${(d.firstMessages || []).length}</span>
         <span class='td-meta-tag'>正则 ${(pc.extOverview?.regexes || []).length}</span>
         <span class='td-meta-tag'>脚本 ${(pc.extOverview?.scripts || []).length}</span>
-        <button type='button' class='td-btn xs' data-action='char-open-favorites' data-avatar='${escapeHtml(pc.avatar)}' data-name='${escapeHtml(d.name)}' data-from-detail='1'>${ICONS.bookmark} 收藏</button>
-        <button type='button' class='td-btn xs' data-action='char-open-notes' data-avatar='${escapeHtml(pc.avatar)}' data-name='${escapeHtml(d.name)}' data-from-detail='1'>${ICONS.note} 笔记</button>
       </div>
 
       <div class='td-field'>

@@ -447,8 +447,7 @@ function renderNotesModal(m, modalLayerEl) {
         <div class='td-modal-title'>${ICONS.note} 聊天笔记${(m.charFilter?.name || meta.charName) ? ` · ${escapeHtml(m.charFilter?.name || meta.charName)}` : ''} (${allNotes.length})</div>
         <div class='td-modal-head-actions'>
           ${m.returnModal ? `<button type='button' class='td-btn sm' data-action='note-back'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button>` : ''}
-          <button type='button' class='td-btn sm' data-action='open-favorites' title='跳转到收藏夹'>${ICONS.bookmark} 收藏</button>
-          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='note-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
+          <button type='button' class='td-btn sm' data-action='open-favorites' title='跳转到收藏夹'>${ICONS.bookmark} 去收藏</button>
           <button type='button' class='td-icon-btn' data-action='note-open-snapshots' title='笔记快照'>${ICONS.camera}</button>
           <button type='button' class='td-icon-btn' data-action='note-open-export' title='导出笔记本'>${ICONS.download}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='notes' title='功能说明'>${ICONS.help}</button>
@@ -456,6 +455,9 @@ function renderNotesModal(m, modalLayerEl) {
         </div>
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
+        <div style='display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-shrink:0;'>
+          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='note-toggle-batch'>${batchMode ? '退出批量' : '批量'}</button>
+        </div>
         ${m.charFilter ? `<div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;font-size:12px;'><span>当前按角色筛选：<strong>${escapeHtml(m.charFilter.name || m.charFilter.id)}</strong></span><button type='button' class='td-chip sm' data-action='note-clear-char-filter'>清除筛选</button></div>` : ''}
         ${folderChipsHtml}
         <div class='td-jrn-quick-box'>

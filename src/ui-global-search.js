@@ -211,7 +211,7 @@ function renderGlobalSearchModal(m, modalLayerEl) {
   const rowsHtml = matcher.error
     ? `<div class='td-attr-warn-banner'>正则表达式语法错误：${escapeHtml(matcher.error)}</div>`
     : (!q
-      ? "<div class='td-group-empty'>输入关键词、变量名、正则或点击上方快捷胶囊，即可跨预设 / 世界书 / 正则全局检索</div>"
+      ? "<div class='td-group-empty'>输入关键词、变量名或正则表达式，即可跨当前预设 / 世界书 / 正则检索</div>"
       : (shown.length === 0
         ? "<div class='td-group-empty'>未找到匹配内容（如需搜更多目标，可勾选「全部预设」或「全部世界书」）</div>"
         : shown.map((r, i) => {
@@ -239,6 +239,7 @@ function renderGlobalSearchModal(m, modalLayerEl) {
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.code} 全局搜索（预设 / 世界书 / 正则）</div>
         <div class='td-modal-head-actions'>
+          <button type='button' class='td-icon-btn' data-action='open-help' data-help-key='globalSearch' title='功能说明'>${ICONS.help}</button>
           <button type='button' class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
         </div>
       </div>
@@ -253,8 +254,6 @@ function renderGlobalSearchModal(m, modalLayerEl) {
               `<button type='button' class='td-chip sm ${scope === v ? 'active' : ''}' data-action='gs-set-scope' data-scope='${v}'>${label}</button>`
             )).join('')}
             <button type='button' class='td-chip sm ${useRegex ? 'active' : ''}' data-action='gs-toggle-regex'>正则模式</button>
-            <button type='button' class='td-chip sm' data-action='gs-quick' data-q='{{getvar::'>getvar</button>
-            <button type='button' class='td-chip sm' data-action='gs-quick' data-q='_.set('>_.set</button>
           </div>
           <div style='display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--td-text-muted);'>
             <span style='display:inline-flex;align-items:center;gap:4px;'>
@@ -307,7 +306,6 @@ export const globalSearchUiModule = {
 
     if (action === 'gs-clear') { m.query = ''; uiCtx.renderModal(); return true; }
     if (action === 'gs-toggle-regex') { m.useRegex = !m.useRegex; uiCtx.renderModal(); return true; }
-    if (action === 'gs-quick') { m.useRegex = false; m.query = actionEl.getAttribute('data-q') || ''; uiCtx.renderModal(); return true; }
     if (action === 'gs-set-scope') { m.scope = actionEl.getAttribute('data-scope') || 'all'; uiCtx.renderModal(); return true; }
     if (action === 'gs-copy-snippet') {
       const item = m._lastResults?.[Number(actionEl.getAttribute('data-ridx'))];

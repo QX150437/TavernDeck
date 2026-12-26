@@ -508,21 +508,6 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     logs: { action: 'open-logs', icon: ICONS.code, label: '运行日志' },
   };
 
-  const pinnedIds = (Array.isArray(state.store.settings.pinnedTools) ? state.store.settings.pinnedTools : [])
-    .filter((id) => defs[id] && defs[id].visible !== false);
-  const recentIds = (Array.isArray(state.store.settings.recentTools) ? state.store.settings.recentTools : [])
-    .filter((id) => defs[id] && defs[id].visible !== false && !pinnedIds.includes(id))
-    .slice(0, 3);
-  const quickIds = [...pinnedIds, ...recentIds];
-  const quickHtml = quickIds.length > 0 ? `
-    <div class='td-tools-quick-bar'>
-      ${quickIds.map((id) => {
-        const d = defs[id];
-        const isPin = pinnedIds.includes(id);
-        return `<button type='button' class='td-chip sm ${isPin ? 'active' : ''}' data-action='${escapeHtml(d.action)}' data-tool-id='${escapeHtml(id)}'>${isPin ? '★ ' : ''}${escapeHtml(d.label)}</button>`;
-      }).join('')}
-    </div>` : '';
-
   const hintHtml = dragEnabled
     ? "<div class='td-tools-drag-hint'>拖拽模式已开启：按住左侧手柄可排序或跨区移动</div>"
     : '';
@@ -533,7 +518,6 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
     const contentHtml = visibleIds.length > 0
       ? visibleIds.map((id, idx) => {
           const d = defs[id];
-          const isPin = pinnedIds.includes(id);
           const isFull = visibleIds.length % 2 === 1 && idx === visibleIds.length - 1;
           const gripHtml = dragEnabled
             ? `<span class='td-drag-grip td-tool-grip' data-drag-type='tool' data-tool-id='${escapeHtml(id)}' data-source-zone='${escapeHtml(zone.id)}' data-drag-label='${escapeHtml(d.label)}' title='按住拖拽排序或跨区移动'>${ICONS.gripDots}</span>`
@@ -541,8 +525,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
           return `
             <div class='td-tool-item ${dragEnabled ? 'is-draggable' : ''} ${isFull ? 'is-full' : ''}' data-tool-id='${escapeHtml(id)}' data-tools-zone='${escapeHtml(zone.id)}'>
               ${gripHtml}
-              <button class='td-btn td-tool-btn' data-action='${escapeHtml(d.action)}' data-tool-id='${escapeHtml(id)}'>${d.icon} <span>${escapeHtml(d.label)}${escapeHtml(d.badge || '')}</span></button>
-              <button type='button' class='td-tool-pin-btn ${isPin ? 'is-pinned' : ''}' data-action='toggle-pin-tool' data-tool-id='${escapeHtml(id)}' title='${isPin ? '取消快捷置顶' : '置顶到快捷条'}'>★</button>
+              <button class='td-btn td-tool-btn' data-action='${escapeHtml(d.action)}'>${d.icon} <span>${escapeHtml(d.label)}${escapeHtml(d.badge || '')}</span></button>
             </div>`;
         }).join('')
       : `<div class='td-tools-empty-zone' data-tools-zone='${escapeHtml(zone.id)}'>拖至此处放入「${escapeHtml(zone.label)}」</div>`;
@@ -557,7 +540,7 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
       </div>`;
   }).join('');
 
-  return `${quickHtml}${hintHtml}<div class='td-tools-sections'>${sectionsHtml}</div>`;
+  return `${hintHtml}<div class='td-tools-sections'>${sectionsHtml}</div>`;
 }
 
 function buildGroupListHtml() {
@@ -1138,28 +1121,6 @@ function handleRootClick(e) {
     syncLiteEntryStatesUI();
     task.then(() => syncLiteEntryStatesUI());
     return;
-  }
-  if (action === 'toggle-pin-tool') {
-    e.stopPropagation();
-    const tid = actionEl.getAttribute('data-tool-id') || '';
-    if (!tid) return;
-    const list = Array.isArray(state.store.settings.pinnedTools) ? state.store.settings.pinnedTools.slice() : [];
-    const idx = list.indexOf(tid);
-    if (idx >= 0) list.splice(idx, 1); else list.push(tid);
-    state.store.settings.pinnedTools = list;
-    saveStore(state.store);
-    const drawer = panelMainEl?.querySelector('#td-tools-drawer');
-    if (drawer) {
-      const inCharChat = (state.hasCharacter || (hasTH('getCurrentCharacterName') && !!callTH('getCurrentCharacterName'))) && isInActiveChat();
-      drawer.innerHTML = buildToolsDrawerHtml((state.store.snapshots || []).length, inCharChat);
-    }
-    return;
-  }
-  const toolIdAttr = actionEl.getAttribute('data-tool-id');
-  if (toolIdAttr && actionEl.closest('#td-tools-drawer') && action !== 'toggle-pin-tool') {
-    const rec = Array.isArray(state.store.settings.recentTools) ? state.store.settings.recentTools : [];
-    state.store.settings.recentTools = [toolIdAttr, ...rec.filter((x) => x !== toolIdAttr)].slice(0, 6);
-    saveStore(state.store, { silent: true });
   }
   if (action === 'close-panel') { setPanelOpen(false); return; }
   if (action === 'toggle-tools-drawer') {

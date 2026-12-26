@@ -927,9 +927,7 @@ function renderFavoritesModal(m, modalLayerEl) {
         <div class='td-modal-title'>${ICONS.bookmark} 收藏夹 (${list.length})</div>
         <div class='td-modal-head-actions'>
           ${m.returnModal ? `<button type='button' class='td-btn sm' data-action='fav-back'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button>` : ''}
-          <button type='button' class='td-btn sm primary' data-action='fav-open-reader' title='全屏小说阅读模式' ${filtered.length === 0 ? 'disabled' : ''}>${ICONS.fileText} 阅读</button>
-          <button type='button' class='td-btn sm' data-action='open-notes' title='跳转到聊天笔记'>${ICONS.note} 笔记</button>
-          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
+          <button type='button' class='td-btn sm' data-action='open-notes' title='跳转到聊天笔记'>${ICONS.note} 去笔记</button>
           <button type='button' class='td-icon-btn' data-action='fav-open-snapshots' title='收藏夹快照'>${ICONS.camera}</button>
           <button type='button' class='td-icon-btn' data-action='fav-open-export' title='导出故事档案'>${ICONS.download}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='favorites' title='功能说明'>${ICONS.help}</button>
@@ -937,6 +935,10 @@ function renderFavoritesModal(m, modalLayerEl) {
         </div>
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
+        <div class='td-dual-btn-row'>
+          <button type='button' class='td-btn sm primary' data-action='fav-open-reader' title='全屏小说阅读模式' ${filtered.length === 0 ? 'disabled' : ''}>${ICONS.fileText} 阅读</button>
+          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-toggle-batch'>${batchMode ? '退出批量' : '批量'}</button>
+        </div>
         ${m.charFilter ? `<div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;font-size:12px;'><span>当前按角色筛选：<strong>${escapeHtml(m.charFilter.name || m.charFilter.id)}</strong></span><button type='button' class='td-chip sm' data-action='fav-clear-char-filter'>清除筛选</button></div>` : ''}
         ${folderChipsHtml}
         ${meta.inChat ? `
