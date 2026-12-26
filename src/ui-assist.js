@@ -12,6 +12,8 @@ import {
   initCompanion, destroyCompanion, triggerProactiveCompanionNow,
 } from './ui-companion.js';
 
+let compModelSaveTimer = null;
+
 function getBrowserFullscreenEl() {
   if (typeof document === 'undefined') return null;
   return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
@@ -690,6 +692,25 @@ export const assistUiModule = {
     return false;
   },
 
+  handleInput(e) {
+    const target = e.target;
+    if (!target || state.modal?.type !== 'assistCenter') return false;
+    if (target.id === 'td-assist-comp-model') {
+      const nextModel = String(target.value || '').trim();
+      if (compModelSaveTimer) clearTimeout(compModelSaveTimer);
+      compModelSaveTimer = setTimeout(() => {
+        compModelSaveTimer = null;
+        const cfg = getCompanionConfig();
+        if (cfg.model !== nextModel) {
+          state.store.settings.companionConfig = Object.assign({}, cfg, { model: nextModel });
+          saveStore(state.store);
+        }
+      }, 300);
+      return true;
+    }
+    return false;
+  },
+
   handleChange(e) {
     const target = e.target;
     if (!target || state.modal?.type !== 'assistCenter') return false;
@@ -698,6 +719,26 @@ export const assistUiModule = {
       state.store.settings.companionConfig = Object.assign({}, cfg, { personaId: target.value });
       saveStore(state.store);
       uiCtx.renderModal();
+      return true;
+    }
+    if (target.id === 'td-assist-comp-api-target') {
+      const cfg = getCompanionConfig();
+      const apiTarget = String(target.value || '').trim();
+      state.store.settings.companionConfig = Object.assign({}, cfg, { apiTarget });
+      saveStore(state.store);
+      return true;
+    }
+    if (target.id === 'td-assist-comp-model') {
+      if (compModelSaveTimer) {
+        clearTimeout(compModelSaveTimer);
+        compModelSaveTimer = null;
+      }
+      const cfg = getCompanionConfig();
+      const nextModel = String(target.value || '').trim();
+      if (cfg.model !== nextModel) {
+        state.store.settings.companionConfig = Object.assign({}, cfg, { model: nextModel });
+        saveStore(state.store);
+      }
       return true;
     }
     return false;
