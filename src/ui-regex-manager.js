@@ -377,6 +377,7 @@ function renderRegexManagerModal(m, modalLayerEl) {
       <div class='td-modal-head'>
         <div class='td-modal-title' title='${escapeHtml(scopeInfo.label)}'>${ICONS.code} 正则管理 (${regexes.length})</div>
         <div class='td-modal-head-actions'>
+          ${m.returnModal ? `<button type='button' class='td-btn sm' data-action='rm-back'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button>` : ''}
           <button type='button' class='td-icon-btn' data-action='rm-refresh' title='刷新正则列表'>${ICONS.refresh}</button>
           <button type='button' class='td-icon-btn' data-action='open-help' data-help-key='regexManager' title='功能说明'>${ICONS.help}</button>
           <button type='button' class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
@@ -401,6 +402,7 @@ function renderRegexManagerModal(m, modalLayerEl) {
       </div>
       <div class='td-modal-foot'>
         <span style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>${escapeHtml(scopeInfo.label)} · 即时生效</span>
+        ${m.returnModal ? `<button type='button' class='td-btn' data-action='rm-back'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button>` : ''}
         <button type='button' class='td-btn primary' data-action='close-modal'>完成</button>
       </div>
     </div>`;
@@ -661,6 +663,17 @@ export const regexManagerUiModule = {
 
     if (state.modal?.type === 'regexManager') {
       const m = state.modal;
+      if (action === 'rm-back' && m.returnModal) {
+        const returnModal = m.returnModal;
+        const returnPreviewCtx = m.returnPreviewCtx;
+        state.modal = returnModal;
+        if (returnPreviewCtx) {
+          state.previewCtx = returnPreviewCtx;
+          uiCtx.renderPreviewModal();
+        }
+        uiCtx.renderModal();
+        return true;
+      }
       if (action === 'rm-set-scope') {
         m.scopeType = actionEl.getAttribute('data-scope') || 'global';
         m._loadedKey = '';

@@ -24,7 +24,7 @@ import {
   ensureAiHistoryLoaded, getAiHistoryListSync,
   getChannelQuotaConfig, saveChannelQuotaConfig,
   getChannelTodayStats, getAllTodayChannelStats,
-  deleteAiHistoryItem, clearAiHistoryErrors, clearAllAiHistory,
+  deleteAiHistoryItem, deleteAiHistoryItemsBatch, clearAiHistoryErrors, clearAllAiHistory,
 } from './ai-usage-store.js';
 import { getPresetDetail } from './preset-manager.js';
 import { cloneWorldbookEntry } from './utils.js';
@@ -70,6 +70,9 @@ function renderApiRecordsTabHtml(m) {
   });
 
   const shown = filtered.slice(0, limit);
+  m._lastShownRecIds = shown.map((x) => x.id);
+  const batchMode = !!m.recBatchMode;
+  const selSet = m.recSelectedIds instanceof Set ? m.recSelectedIds : (m.recSelectedIds = new Set());
   const rowsHtml = shown.length === 0
     ? "<div class='td-group-empty'>暂无匹配的调用记录</div>"
     : shown.map((r) => {
@@ -77,10 +80,12 @@ function renderApiRecordsTabHtml(m) {
           ? "<span class='td-mode-tag ok'>成功</span>"
           : (r.status === 'abort' ? "<span class='td-mode-tag is-ignored'>已停止</span>" : "<span class='td-mode-tag del'>失败</span>");
         const srcLabel = AI_SOURCE_LABELS[r.source] || r.source;
+        const checked = batchMode && selSet.has(r.id);
         return `
-          <div class='td-mgr-row' style='padding:8px 10px;gap:5px;'>
+          <div class='td-mgr-row ${checked ? 'is-active' : ''}' style='padding:8px 10px;gap:5px;'>
             <div class='td-mgr-row-head is-wrap-head'>
-              <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;'>
+              <div class='td-mgr-row-left' style='flex-wrap:wrap;gap:5px;align-items:center;'>
+                ${batchMode ? `<input type='checkbox' class='td-checkbox' data-action='api-rec-batch-check' data-id='${escapeHtml(r.id)}' ${checked ? 'checked' : ''} />` : ''}
                 ${badge}
                 <span class='td-mode-tag multi'>${escapeHtml(srcLabel)}</span>
                 ${r.recoverable ? "<span class='td-mode-tag single'>可恢复</span>" : ''}
@@ -95,11 +100,12 @@ function renderApiRecordsTabHtml(m) {
               ${r.resultCount > 0 ? `<span>· ${r.resultCount} 条结果</span>` : ''}
             </div>
             ${r.errorText ? `<div style='font-size:11px;color:var(--td-danger);word-break:break-word;'>${escapeHtml(r.errorText)}</div>` : ''}
-            <div class='td-mgr-row-actions'>
-              ${r.recoverable ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 恢复检视</button>` : ''}
-              <button type='button' class='td-btn xs' data-action='api-rec-view' data-id='${escapeHtml(r.id)}'>${ICONS.eye} 详情</button>
-              <button type='button' class='td-btn xs danger icon-only' data-action='api-rec-del' data-id='${escapeHtml(r.id)}' title='删除记录'>${ICONS.trash}</button>
-            </div>
+            ${batchMode ? '' : `
+              <div class='td-mgr-row-actions'>
+                ${r.recoverable ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 恢复检视</button>` : ''}
+                <button type='button' class='td-btn xs' data-action='api-rec-view' data-id='${escapeHtml(r.id)}'>${ICONS.eye} 详情</button>
+                <button type='button' class='td-btn xs danger icon-only' data-action='api-rec-del' data-id='${escapeHtml(r.id)}' title='删除记录'>${ICONS.trash}</button>
+              </div>`}
           </div>`;
       }).join('');
 
@@ -139,9 +145,19 @@ function renderApiRecordsTabHtml(m) {
     </div>
     <div class='td-compact-bar'>
       <input class='td-input' id='td-api-rec-search' type='text' placeholder='搜索目标/模型/错误...' value='${escapeHtml(m.recQuery || '')}' style='flex:1;min-width:110px;height:30px;font-size:12px;' />
+      <button type='button' class='td-btn xs ${batchMode ? 'primary' : ''}' data-action='api-rec-toggle-batch'>${batchMode ? '退出批量' : '批量'}</button>
       <button type='button' class='td-btn xs warn' data-action='api-rec-clear-err'>清失败</button>
       <button type='button' class='td-btn xs danger' data-action='api-rec-clear-all'>清空全部</button>
     </div>
+    ${batchMode ? `
+      <div class='td-char-batch-bar'>
+        <div style='display:flex;align-items:center;gap:5px;flex-wrap:wrap;'>
+          <span class='td-mode-tag multi' data-role='api-rec-batch-count'>已选 ${selSet.size}</span>
+          <button type='button' class='td-chip sm' data-action='api-rec-batch-all'>全选可见 (${shown.length})</button>
+          <button type='button' class='td-chip sm' data-action='api-rec-batch-none'>清空</button>
+          <button type='button' class='td-btn xs danger' data-action='api-rec-batch-del' data-role='api-rec-batch-del-btn' style='margin-left:auto;' ${selSet.size === 0 ? 'disabled' : ''}>${ICONS.trash} 批量删除 (${selSet.size})</button>
+        </div>
+      </div>` : ''}
     <div class='td-filter-bar' style='flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;'>
       ${[['all', '全部'], ['recoverable', '可恢复'], ['preset', '预设'], ['worldbook', '世界书'], ['regex', '正则'], ['companion', '陪伴'], ['error', '失败']].map(([v, label]) => {
         const isStatus = v === 'recoverable' || v === 'error';
@@ -209,6 +225,7 @@ function renderApiManagerModal(modalLayerEl) {
         <div class='td-modal-title'>${ICONS.link} 插件 API 管理 (${list.length})</div>
         <div class='td-modal-head-actions'>
           ${tab === 'configs' ? `<button type='button' class='td-btn sm primary' data-action='api-add'>${ICONS.plus} 新增 API</button>` : ''}
+          <button type='button' class='td-icon-btn' data-action='open-help' data-help-key='apiManager' title='功能说明'>${ICONS.help}</button>
           <button type='button' class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
         </div>
       </div>
@@ -563,6 +580,59 @@ export const apiManagerUiModule = {
     if (action === 'api-rec-more' && state.modal?.type === 'apiManager') {
       state.modal.recLimit = (Number(state.modal.recLimit) || 25) + 25;
       uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'api-rec-toggle-batch' && state.modal?.type === 'apiManager') {
+      state.modal.recBatchMode = !state.modal.recBatchMode;
+      state.modal.recSelectedIds = new Set();
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'api-rec-batch-check' && state.modal?.type === 'apiManager') {
+      const id = actionEl.getAttribute('data-id') || '';
+      if (!id) return true;
+      const selSet = state.modal.recSelectedIds instanceof Set ? state.modal.recSelectedIds : (state.modal.recSelectedIds = new Set());
+      if (selSet.has(id)) selSet.delete(id);
+      else selSet.add(id);
+      actionEl.closest('.td-mgr-row')?.classList.toggle('is-active', selSet.has(id));
+      const modalEl = uiCtx.getModalLayer();
+      const cntEl = modalEl?.querySelector("[data-role='api-rec-batch-count']");
+      if (cntEl) cntEl.textContent = `已选 ${selSet.size}`;
+      const delBtn = modalEl?.querySelector("[data-role='api-rec-batch-del-btn']");
+      if (delBtn) {
+        delBtn.disabled = selSet.size === 0;
+        delBtn.innerHTML = `${ICONS.trash} 批量删除 (${selSet.size})`;
+      }
+      return true;
+    }
+    if (action === 'api-rec-batch-all' && state.modal?.type === 'apiManager') {
+      const selSet = state.modal.recSelectedIds instanceof Set ? state.modal.recSelectedIds : (state.modal.recSelectedIds = new Set());
+      (state.modal._lastShownRecIds || []).forEach((id) => selSet.add(id));
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'api-rec-batch-none' && state.modal?.type === 'apiManager') {
+      state.modal.recSelectedIds = new Set();
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'api-rec-batch-del' && state.modal?.type === 'apiManager') {
+      const ids = Array.from(state.modal.recSelectedIds instanceof Set ? state.modal.recSelectedIds : []);
+      if (ids.length === 0) return true;
+      confirmBySetting('deleteData', {
+        title: `批量删除调用记录 (${ids.length} 条)`,
+        message: `确定要删除选中的 ${ids.length} 条 AI 调用记录及对应的可恢复结果吗？此操作不可撤销。`,
+        confirmText: '确认删除',
+        confirmClass: 'danger',
+        onConfirm: () => {
+          deleteAiHistoryItemsBatch(ids).then((cnt) => {
+            state.modal.recSelectedIds = new Set();
+            state.modal.recBatchMode = false;
+            if (state.modal?.type === 'apiManager') uiCtx.renderModal();
+            notify('info', `已批量删除 ${cnt} 条调用记录`);
+          });
+        },
+      });
       return true;
     }
     if (action === 'api-rec-view') {

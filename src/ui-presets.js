@@ -326,7 +326,7 @@ export const presetsUiModule = {
         <div class='td-modal td-modal-tall'>
           <div class='td-modal-head'>
             <div class='td-modal-title' title='${escapeHtml(detailTitle)}'>${escapeHtml(detailTitle)}</div>
-            <div class='td-modal-head-actions'><button class='td-btn sm' data-action='pm-open-snapshots'>${ICONS.camera} 快照</button><button class='td-btn sm' data-action='pm-back-list'>返回</button><button class='td-icon-btn' data-action='open-help' data-help-key='presetDetail' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div>
+            <div class='td-modal-head-actions'><button class='td-btn sm' data-action='pm-open-snapshots'>${ICONS.camera} 快照</button><button class='td-btn sm' data-action='pm-back-list'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button><button class='td-icon-btn' data-action='open-help' data-help-key='presetDetail' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div>
           </div>
           <div class='td-modal-body td-picker-body'>
             <div class='td-source-tabs' style='grid-template-columns:1fr 1fr 1fr;'>
@@ -336,7 +336,7 @@ export const presetsUiModule = {
             </div>
             ${bodyHtml}
           </div>
-          <div class='td-modal-foot'><span data-role='pm-dirty-label' style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>${isDirty ? '有未保存修改' : '已同步'}</span><button class='td-btn' data-action='pm-back-list'>返回</button><button class='td-btn primary' data-action='pm-save-detail'>${ICONS.save} 保存预设</button></div>
+          <div class='td-modal-foot'><span data-role='pm-dirty-label' style='margin-right:auto;font-size:11.5px;color:var(--td-text-muted);'>${isDirty ? '有未保存修改' : '已同步'}</span><button class='td-btn' data-action='pm-back-list'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button><button class='td-btn primary' data-action='pm-save-detail'>${ICONS.save} 保存预设</button></div>
         </div>`;
       uiCtx.syncOverlayBounds();
       if (typeof m._pendingFocusIdx === 'number' && m._pendingFocusIdx >= 0) {
@@ -911,7 +911,18 @@ export const presetsUiModule = {
     }
     if (action === 'pm-back-list' && state.modal?.type === 'presetDetail') {
       const prev = state.modal.prevManagerState;
+      const returnModal = state.modal.returnModal;
+      const returnPreviewCtx = state.modal.returnPreviewCtx;
       confirmDiscardDirtyModal(() => {
+        if (returnModal) {
+          state.modal = returnModal;
+          if (returnPreviewCtx) {
+            state.previewCtx = returnPreviewCtx;
+            uiCtx.renderPreviewModal();
+          }
+          uiCtx.renderModal();
+          return;
+        }
         state.modal = {
           type: 'presetManager',
           query: prev?.query || '',

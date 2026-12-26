@@ -1,6 +1,6 @@
 import {
   APP_NAME, APP_CN, APP_VERSION, STORAGE_KEY, SCHEMA_VERSION,
-  escapeHtml, genId, notify, normalizeColorInput, logWarn, logError,
+  escapeHtml, genId, notify, copyToClipboard, normalizeColorInput, logWarn, logError,
 } from './utils.js';
 import { state, saveStore, DEFAULT_CONFIRM_OPTIONS } from './store.js';
 import { getTopBarPositionOptions } from './native-ui.js';
@@ -9,11 +9,89 @@ import { moveWorldbookEntriesBatchBeforeIndex } from './worldbook-manager.js';
 import {
   ICONS, THEME_OPTIONS, ORB_STYLE_OPTIONS, TEXT_COLOR_PRESETS,
   TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS,
-  uiCtx, getOrbSize, confirmBySetting,
+  uiCtx, getOrbSize, openPrompt, confirmBySetting,
 } from './ui-common.js';
 import { clearActiveEditDraftOnCancel } from './edit-draft.js';
 
 let cropDrag = null;
+
+export const ORB_SHAPE_OPTIONS = [
+  { id: 'circle', name: '经典圆球', svg: '' },
+  {
+    id: 'cat',
+    name: '软萌猫耳',
+    svg: `<svg viewBox='0 0 64 64' class='td-orb-shape-svg'><path d='M14 26 L10 9 L26 19 A22 20 0 0 1 38 19 L54 9 L50 26 A22 21 0 1 1 14 26 Z' fill='var(--td-orb-bg)'/><circle cx='24' cy='34' r='3' fill='var(--td-orb-color)'/><circle cx='40' cy='34' r='3' fill='var(--td-orb-color)'/><path d='M29 40 Q32 43 35 40' fill='none' stroke='var(--td-orb-color)' stroke-width='2.4' stroke-linecap='round'/></svg>`,
+  },
+  {
+    id: 'bunny',
+    name: '长耳兔兔',
+    svg: `<svg viewBox='0 0 64 64' class='td-orb-shape-svg'><ellipse cx='22' cy='16' rx='6.5' ry='13' transform='rotate(-10 22 16)' fill='var(--td-orb-bg)'/><ellipse cx='42' cy='16' rx='6.5' ry='13' transform='rotate(10 42 16)' fill='var(--td-orb-bg)'/><circle cx='32' cy='39' r='20' fill='var(--td-orb-bg)'/><circle cx='24' cy='38' r='2.8' fill='var(--td-orb-color)'/><circle cx='40' cy='38' r='2.8' fill='var(--td-orb-color)'/><path d='M29 44 Q32 47 35 44' fill='none' stroke='var(--td-orb-color)' stroke-width='2.3' stroke-linecap='round'/></svg>`,
+  },
+  {
+    id: 'bear',
+    name: '圆耳小熊',
+    svg: `<svg viewBox='0 0 64 64' class='td-orb-shape-svg'><circle cx='16' cy='18' r='9' fill='var(--td-orb-bg)'/><circle cx='48' cy='18' r='9' fill='var(--td-orb-bg)'/><circle cx='32' cy='36' r='22' fill='var(--td-orb-bg)'/><circle cx='24' cy='33' r='2.8' fill='var(--td-orb-color)'/><circle cx='40' cy='33' r='2.8' fill='var(--td-orb-color)'/><ellipse cx='32' cy='40' rx='3.2' ry='2.4' fill='var(--td-orb-color)'/></svg>`,
+  },
+  {
+    id: 'cloud',
+    name: '蓬蓬云朵',
+    svg: `<svg viewBox='0 0 64 64' class='td-orb-shape-svg'><path d='M18 48 H47 A11 11 0 0 0 47 26 A14 14 0 0 0 21 21 A12 12 0 0 0 18 48 Z' fill='var(--td-orb-bg)'/><circle cx='25' cy='35' r='2.6' fill='var(--td-orb-color)'/><circle cx='39' cy='35' r='2.6' fill='var(--td-orb-color)'/><path d='M29 41 Q32 43.5 35 41' fill='none' stroke='var(--td-orb-color)' stroke-width='2.2' stroke-linecap='round'/></svg>`,
+  },
+  {
+    id: 'heart',
+    name: '甜心爱心',
+    svg: `<svg viewBox='0 0 64 64' class='td-orb-shape-svg'><path d='M32 56 C10 42 6 28 6 20 A14 14 0 0 1 32 16 A14 14 0 0 1 58 20 C58 28 54 42 32 56 Z' fill='var(--td-orb-bg)'/><circle cx='24' cy='27' r='2.5' fill='var(--td-orb-color)'/><circle cx='40' cy='27' r='2.5' fill='var(--td-orb-color)'/></svg>`,
+  },
+  {
+    id: 'star',
+    name: '闪耀星星',
+    svg: `<svg viewBox='0 0 64 64' class='td-orb-shape-svg'><path d='M32 6 L39.8 22.2 L57.6 24.6 L44.6 37 L47.8 54.8 L32 46.2 L16.2 54.8 L19.4 37 L6.4 24.6 L24.2 22.2 Z' fill='var(--td-orb-bg)' stroke='var(--td-orb-bg)' stroke-width='3' stroke-linejoin='round'/><circle cx='26' cy='33' r='2.5' fill='var(--td-orb-color)'/><circle cx='38' cy='33' r='2.5' fill='var(--td-orb-color)'/></svg>`,
+  },
+  {
+    id: 'paw',
+    name: '肉垫猫爪',
+    svg: `<svg viewBox='0 0 64 64' class='td-orb-shape-svg'><circle cx='16' cy='25' r='6.5' fill='var(--td-orb-bg)'/><circle cx='26.5' cy='15' r='6.5' fill='var(--td-orb-bg)'/><circle cx='39.5' cy='15' r='6.5' fill='var(--td-orb-bg)'/><circle cx='49' cy='25' r='6.5' fill='var(--td-orb-bg)'/><path d='M32 28 C41 28 49 36 47 45 C45 53 38 55 32 52 C26 55 19 53 17 45 C15 36 23 28 32 28 Z' fill='var(--td-orb-bg)'/></svg>`,
+  },
+  {
+    id: 'ghost',
+    name: '小幽灵',
+    svg: `<svg viewBox='0 0 64 64' class='td-orb-shape-svg'><path d='M12 52 V28 A20 20 0 0 1 52 28 V52 L45 46 L38 52 L32 46 L26 52 L19 46 Z' fill='var(--td-orb-bg)'/><circle cx='25' cy='30' r='3' fill='var(--td-orb-color)'/><circle cx='39' cy='30' r='3' fill='var(--td-orb-color)'/></svg>`,
+  },
+];
+
+const THEME_EDIT_FIELDS = [
+  { key: '--td-accent', label: '主强调色' },
+  { key: '--td-bg-solid', label: '弹窗背景色' },
+  { key: '--td-surface', label: '卡片底色' },
+  { key: '--td-text', label: '主文字色' },
+  { key: '--td-text-muted', label: '次要文字色' },
+  { key: '--td-border-strong', label: '边框颜色' },
+];
+
+function sanitizeThemeJsonInput(rawObj) {
+  const src = rawObj?.theme && typeof rawObj.theme === 'object' ? rawObj.theme : rawObj;
+  if (!src || typeof src !== 'object' || !src.vars || typeof src.vars !== 'object') return null;
+  const allowed = [
+    '--td-accent', '--td-accent-hover', '--td-accent-soft',
+    '--td-single', '--td-single-soft',
+    '--td-bg', '--td-bg-solid', '--td-surface', '--td-surface-hover',
+    '--td-border', '--td-border-strong',
+    '--td-text', '--td-text-muted', '--td-text-dim',
+    '--td-switch-off', '--td-code-bg',
+  ];
+  const vars = {};
+  allowed.forEach((k) => {
+    const v = String(src.vars[k] || '').trim();
+    if (v && !/[;{}<>]|url\s*\(/i.test(v)) vars[k] = v;
+  });
+  if (Object.keys(vars).length < 2) return null;
+  return {
+    id: `ct_${genId().slice(0, 8)}`,
+    name: String(src.name || '导入主题').trim().slice(0, 18) || '导入主题',
+    base: src.base === 'light' ? 'light' : 'dark',
+    vars,
+  };
+}
 
 const CONFIRM_OPT_META = {
   deleteData: {
@@ -428,15 +506,54 @@ export function renderSelectPopup() {
     return;
   }
 
+  if (sp.type === 'customThemeEdit') {
+    const t = (state.store.settings.customThemes || []).find((x) => x && x.id === sp.themeId);
+    if (!t) return;
+    const fieldsHtml = THEME_EDIT_FIELDS.map((f) => {
+      const val = String(t.vars?.[f.key] || '');
+      const hex = /^#[0-9a-fA-F]{6}$/.test(val) ? val : '#6366f1';
+      return `
+        <div class='td-field' style='gap:3px;'>
+          <label class='td-label' style='font-size:11.5px;'>${escapeHtml(f.label)} (${escapeHtml(f.key)})</label>
+          <div style='display:flex;align-items:center;gap:6px;'>
+            <input type='color' class='td-color-native' data-ct-native='${escapeHtml(f.key)}' value='${escapeHtml(hex)}' style='width:30px;height:30px;' />
+            <input type='text' class='td-input' data-ct-var='${escapeHtml(f.key)}' value='${escapeHtml(val)}' style='flex:1;height:32px;font-size:12px;font-family:ui-monospace,monospace;' />
+          </div>
+        </div>`;
+    }).join('');
+    layer.innerHTML = `
+      <div class='td-modal td-modal-sm'>
+        <div class='td-modal-head'>
+          <div class='td-modal-title'>微调主题 · ${escapeHtml(t.name)}</div>
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
+        <div class='td-modal-body' style='gap:8px;'>
+          <div class='td-form-grid'>
+            <div class='td-field'><label class='td-label'>主题名称</label><input class='td-input' id='td-ct-edit-name' type='text' value='${escapeHtml(t.name)}' style='height:34px;' /></div>
+            <div class='td-field'><label class='td-label'>底色基准</label><select class='td-select' id='td-ct-edit-base' style='height:34px;'><option value='dark' ${t.base !== 'light' ? 'selected' : ''}>深色基准</option><option value='light' ${t.base === 'light' ? 'selected' : ''}>浅色基准</option></select></div>
+          </div>
+          ${fieldsHtml}
+        </div>
+        <div class='td-modal-foot'>
+          <button type='button' class='td-btn' data-action='open-select-popup' data-select-type='theme'>返回</button>
+          <button type='button' class='td-btn primary' data-action='save-custom-theme-edit' data-id='${escapeHtml(t.id)}'>${ICONS.save} 保存并应用</button>
+        </div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return;
+  }
+
   if (sp.type === 'theme') {
     const curVal = state.store.settings.theme || 'dark';
     const customThemes = Array.isArray(state.store.settings.customThemes) ? state.store.settings.customThemes : [];
     const customHtml = customThemes.map((t) => `
-      <div style='display:flex;gap:5px;align-items:center;'>
+      <div style='display:flex;gap:4px;align-items:center;'>
         <button type='button' class='td-select-option ${t.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(t.id)}' style='flex:1;min-width:0;'>
           <span class='td-select-option-left'><span class='td-swatch' style='background:${escapeHtml(t.vars?.['--td-accent'] || '#6366f1')};'></span><span class='td-select-option-name'>${escapeHtml(t.name || '自定义主题')}</span></span>
-          <span class='td-mode-tag ${t.id === curVal ? 'multi' : 'ok'}'>${t.id === curVal ? '当前' : 'AI生成'}</span>
+          <span class='td-mode-tag ${t.id === curVal ? 'multi' : 'ok'}'>${t.id === curVal ? '当前' : '自定义'}</span>
         </button>
+        <button type='button' class='td-btn sm icon-only' data-action='edit-custom-theme' data-id='${escapeHtml(t.id)}' title='微调主题颜色'>${ICONS.edit}</button>
+        <button type='button' class='td-btn sm icon-only' data-action='export-custom-theme' data-id='${escapeHtml(t.id)}' title='复制主题 JSON 分享'>${ICONS.copy}</button>
         <button type='button' class='td-btn sm icon-only danger' data-action='delete-custom-theme' data-id='${escapeHtml(t.id)}' title='删除自定义主题'>${ICONS.trash}</button>
       </div>`).join('');
     const itemsHtml = THEME_OPTIONS.map((o) => `
@@ -449,7 +566,10 @@ export function renderSelectPopup() {
       <div class='td-modal td-modal-sm'>
         <div class='td-modal-head'><div class='td-modal-title'>选择界面主题</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
         <div class='td-modal-body' style='gap:8px;'>
-          <button type='button' class='td-btn primary' data-action='comp-gen-theme' style='width:100%;'>${ICONS.sparkles} 让陪伴助手生成新主题</button>
+          <div class='td-dual-btn-row'>
+            <button type='button' class='td-btn sm primary' data-action='comp-gen-theme'>${ICONS.sparkles} 助手生成主题</button>
+            <button type='button' class='td-btn sm' data-action='import-custom-theme'>${ICONS.upload} 导入主题 JSON</button>
+          </div>
           <div class='td-select-list td-scroll' style='max-height:360px;overflow-y:auto;'>${customHtml}${itemsHtml}</div>
         </div>
       </div>`;
@@ -459,11 +579,23 @@ export function renderSelectPopup() {
 
   if (sp.type === 'orbStyle') {
     const curVal = state.store.settings.orbStyle || 'indigo';
+    const curShape = state.store.settings.orbShape || 'circle';
     const customOrbs = Array.isArray(state.store.settings.customOrbStyles) ? state.store.settings.customOrbStyles : [];
+    const customShapes = Array.isArray(state.store.settings.customOrbShapes) ? state.store.settings.customOrbShapes : [];
     const isPreset = ORB_STYLE_OPTIONS.some((o) => o.id === curVal);
     const isCustomOrb = customOrbs.some((o) => o.id === curVal);
     const customVal = (isPreset || isCustomOrb) ? '' : curVal;
     const nativeVal = /^#[0-9a-fA-F]{6}$/.test(customVal) ? customVal : '#6366f1';
+
+    const shapeChipsHtml = [
+      ...ORB_SHAPE_OPTIONS.map((sh) => `<button type='button' class='td-chip sm ${sh.id === curShape ? 'active' : ''}' data-action='pick-orb-shape' data-shape='${escapeHtml(sh.id)}'>${escapeHtml(sh.name)}</button>`),
+      ...customShapes.map((sh) => `
+        <span class='td-qi-tpl-chip'>
+          <button type='button' class='td-qi-tpl-btn' data-action='pick-orb-shape' data-shape='${escapeHtml(sh.id)}'>${sh.id === curShape ? '✓ ' : ''}${escapeHtml(sh.name)}</button>
+          <button type='button' class='td-qi-tpl-del' data-action='delete-custom-orb-shape' data-id='${escapeHtml(sh.id)}' title='删除形象'>×</button>
+        </span>`),
+    ].join('');
+
     const customHtml = customOrbs.map((o) => `
       <div style='display:flex;gap:5px;align-items:center;'>
         <button type='button' class='td-select-option ${o.id === curVal ? 'active' : ''}' data-action='select-popup-pick' data-value='${escapeHtml(o.id)}' style='flex:1;min-width:0;'>
@@ -480,9 +612,16 @@ export function renderSelectPopup() {
 
     layer.innerHTML = `
       <div class='td-modal td-modal-sm'>
-        <div class='td-modal-head'><div class='td-modal-title'>选择悬浮球颜色样式</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
+        <div class='td-modal-head'><div class='td-modal-title'>悬浮球颜色与可爱形象</div><button class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button></div>
         <div class='td-modal-body' style='gap:8px;'>
-          <button type='button' class='td-btn primary' data-action='comp-gen-orb' style='width:100%;'>${ICONS.sparkles} 让陪伴助手生成悬浮球样式</button>
+          <div class='td-dual-btn-row'>
+            <button type='button' class='td-btn sm primary' data-action='comp-gen-orb'>${ICONS.sparkles} 生成配色样式</button>
+            <button type='button' class='td-btn sm primary' data-action='comp-gen-orb-shape'>${ICONS.sparkles} 生成可爱形象</button>
+          </div>
+          <div class='td-field' style='padding:8px 10px;border-radius:11px;background:var(--td-surface);border:1px solid var(--td-border-strong);gap:6px;'>
+            <label class='td-label' style='margin:0;'>可爱形象（无自定义图片时生效）</label>
+            <div style='display:flex;flex-wrap:wrap;gap:5px;'>${shapeChipsHtml}</div>
+          </div>
           <div class='td-field' style='padding:10px;border-radius:11px;background:var(--td-surface);border:1px solid var(--td-border-strong);'>
             <label class='td-label'>自定义颜色（支持粘贴 #RRGGBB / rgb(...) / 颜色名）</label>
             <div style='display:flex;align-items:center;gap:6px;'>
@@ -491,7 +630,7 @@ export function renderSelectPopup() {
               <button type='button' class='td-btn primary' data-action='select-popup-apply-color'>应用</button>
             </div>
           </div>
-          <div class='td-select-list td-scroll' style='max-height:310px;overflow-y:auto;'>${customHtml}${itemsHtml}</div>
+          <div class='td-select-list td-scroll' style='max-height:240px;overflow-y:auto;'>${customHtml}${itemsHtml}</div>
         </div>
       </div>`;
     uiCtx.syncOverlayBounds();
@@ -960,6 +1099,96 @@ export const settingsUiModule = {
       if (sec) state.modal[sec] = !state.modal[sec];
       return true;
     }
+    if (action === 'edit-custom-theme') {
+      const tid = actionEl.getAttribute('data-id') || '';
+      if (tid) { state.selectPopup = { type: 'customThemeEdit', themeId: tid }; renderSelectPopup(); }
+      return true;
+    }
+    if (action === 'save-custom-theme-edit') {
+      const tid = actionEl.getAttribute('data-id') || '';
+      const t = (state.store.settings.customThemes || []).find((x) => x && x.id === tid);
+      if (!t) return true;
+      const nextName = (selectLayerEl?.querySelector('#td-ct-edit-name')?.value || '').trim() || t.name;
+      const nextBase = selectLayerEl?.querySelector('#td-ct-edit-base')?.value === 'light' ? 'light' : 'dark';
+      t.name = nextName;
+      t.base = nextBase;
+      t.vars = t.vars || {};
+      selectLayerEl?.querySelectorAll('[data-ct-var]').forEach((inp) => {
+        const k = inp.getAttribute('data-ct-var');
+        const v = String(inp.value || '').trim();
+        if (k && v && !/[;{}<>]|url\s*\(/i.test(v)) t.vars[k] = v;
+      });
+      state.store.settings.theme = t.id;
+      saveStore(state.store);
+      uiCtx.applyThemeAttributes();
+      state.selectPopup = { type: 'theme' };
+      renderSelectPopup();
+      if (state.modal?.type === 'settings') uiCtx.renderModal();
+      notify('success', `已更新并应用主题「${t.name}」`);
+      return true;
+    }
+    if (action === 'export-custom-theme') {
+      const tid = actionEl.getAttribute('data-id') || '';
+      const t = (state.store.settings.customThemes || []).find((x) => x && x.id === tid);
+      if (!t) return true;
+      copyToClipboard(JSON.stringify({ app: APP_NAME, type: 'customTheme', version: 1, theme: t }, null, 2))
+        .then(() => notify('success', `已复制主题「${t.name}」JSON，可直接分享或导入`))
+        .catch(() => notify('error', '复制失败'));
+      return true;
+    }
+    if (action === 'import-custom-theme') {
+      openPrompt({
+        title: '导入自定义主题 JSON',
+        placeholder: '粘贴分享的主题 JSON...',
+        defaultValue: '',
+        confirmText: '导入并应用',
+        onConfirm: (rawText) => {
+          try {
+            const parsed = JSON.parse(String(rawText || '').trim());
+            const cleanTheme = sanitizeThemeJsonInput(parsed);
+            if (!cleanTheme) throw new Error('JSON 中缺少有效的主题配色变量 vars');
+            state.store.settings.customThemes = Array.isArray(state.store.settings.customThemes) ? state.store.settings.customThemes : [];
+            state.store.settings.customThemes.unshift(cleanTheme);
+            state.store.settings.theme = cleanTheme.id;
+            saveStore(state.store);
+            uiCtx.applyThemeAttributes();
+            renderSelectPopup();
+            if (state.modal?.type === 'settings') uiCtx.renderModal();
+            notify('success', `已导入并应用主题「${cleanTheme.name}」`);
+          } catch (err) {
+            notify('error', `导入失败：${err?.message || err}`);
+          }
+        },
+      });
+      return true;
+    }
+    if (action === 'pick-orb-shape') {
+      const shape = actionEl.getAttribute('data-shape') || 'circle';
+      state.store.settings.orbShape = shape;
+      saveStore(state.store);
+      uiCtx.renderOrb();
+      renderSelectPopup();
+      return true;
+    }
+    if (action === 'delete-custom-orb-shape') {
+      const sid = actionEl.getAttribute('data-id') || '';
+      const target = (state.store.settings.customOrbShapes || []).find((x) => x && x.id === sid);
+      if (!target) return true;
+      confirmBySetting('deleteData', {
+        title: '删除自定义悬浮球形象',
+        message: `确定删除形象「${target.name}」吗？`,
+        confirmText: '确认删除',
+        onConfirm: () => {
+          state.store.settings.customOrbShapes = (state.store.settings.customOrbShapes || []).filter((x) => x && x.id !== sid);
+          if (state.store.settings.orbShape === sid) state.store.settings.orbShape = 'circle';
+          saveStore(state.store);
+          uiCtx.renderOrb();
+          renderSelectPopup();
+          notify('info', `已删除形象「${target.name}」`);
+        },
+      });
+      return true;
+    }
     if (action === 'delete-custom-theme') {
       const tid = actionEl.getAttribute('data-id') || '';
       const target = (state.store.settings.customThemes || []).find((t) => t && t.id === tid);
@@ -1417,6 +1646,18 @@ export const settingsUiModule = {
       const lbl = uiCtx.getPreviewLayer()?.querySelector("[data-role='crop-zoom-label']");
       if (lbl) lbl.textContent = `缩放倍数 (${z}%)`;
       drawOrbCropCanvas();
+      return true;
+    }
+    if (target.hasAttribute('data-ct-native')) {
+      const k = target.getAttribute('data-ct-native');
+      const txt = uiCtx.getSelectLayer()?.querySelector(`[data-ct-var='${k}']`);
+      if (txt) txt.value = target.value;
+      return true;
+    }
+    if (target.hasAttribute('data-ct-var')) {
+      const k = target.getAttribute('data-ct-var');
+      const nat = uiCtx.getSelectLayer()?.querySelector(`[data-ct-native='${k}']`);
+      if (nat && /^#[0-9a-fA-F]{6}$/.test(target.value.trim())) nat.value = target.value.trim();
       return true;
     }
     if (id === 'td-sp-color-native') { const txt = uiCtx.getSelectLayer()?.querySelector('#td-sp-color-input'); if (txt) txt.value = target.value; return true; }

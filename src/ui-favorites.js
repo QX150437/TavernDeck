@@ -733,10 +733,32 @@ export function destroySelectionQuickBar() {
   selListenersBound = false;
 }
 
-function matchScope(item, scope, meta) {
+function matchScope(item, scope, meta, charFilter = null) {
+  if (charFilter && (charFilter.id || charFilter.name)) {
+    return (charFilter.id && item.charId === charFilter.id)
+      || (charFilter.name && item.charName === charFilter.name);
+  }
   if (scope === 'chat') return meta.chatId ? item.chatId === meta.chatId : !item.chatId;
   if (scope === 'char') return meta.charId ? item.charId === meta.charId : !item.charId;
   return true;
+}
+
+export function openFavoritesWithFilter({ charFilter = null, returnModal = null, returnPreviewCtx = null, returnLabel = '' } = {}) {
+  const meta = getCurrentChatMeta();
+  state.modal = {
+    type: 'favorites',
+    scope: charFilter ? 'all' : (meta.chatId ? 'chat' : 'all'),
+    charFilter: charFilter || null,
+    folderFilter: 'all',
+    kindFilter: 'all',
+    tagFilter: '',
+    query: '',
+    returnModal,
+    returnPreviewCtx,
+    returnLabel,
+  };
+  uiCtx.renderModal();
+  ensureFavoritesLoaded().then(() => { if (state.modal?.type === 'favorites') uiCtx.renderModal(); });
 }
 
 function getActiveFolderId(m) {
@@ -785,7 +807,7 @@ function getFilteredFavorites(m, meta, foldersList = favStore.folders, itemsList
   const q = (m.query || '').trim().toLowerCase();
   return itemsList
     .filter((it) => {
-      if (!matchScope(it, scope, meta)) return false;
+      if (!matchScope(it, scope, meta, m.charFilter)) return false;
       const fid = it.folderId || '';
       if (folderFilter === 'unfiled' && fid && folderById.has(fid)) return false;
       if (folderFilter !== 'all' && folderFilter !== 'unfiled' && fid !== folderFilter) return false;
@@ -818,7 +840,7 @@ function renderFavoritesModal(m, modalLayerEl) {
   const selectedSet = m.selectedIds instanceof Set ? m.selectedIds : (m.selectedIds = new Set());
 
   const tagFilter = m.tagFilter || '';
-  const scoped = list.filter((it) => matchScope(it, scope, meta));
+  const scoped = list.filter((it) => matchScope(it, scope, meta, m.charFilter));
   const unfiledCount = scoped.filter((it) => !it.folderId || !folderById.has(it.folderId)).length;
   const favTagSummary = getAllFavTagsSummary(scoped);
   const filtered = getFilteredFavorites(m, meta, folders, list);
@@ -904,9 +926,8 @@ function renderFavoritesModal(m, modalLayerEl) {
       <div class='td-modal-head'>
         <div class='td-modal-title'>${ICONS.bookmark} 收藏夹 (${list.length})</div>
         <div class='td-modal-head-actions'>
-          <button type='button' class='td-btn sm primary' data-action='fav-open-reader' title='全屏小说阅读模式' ${filtered.length === 0 ? 'disabled' : ''}>${ICONS.fileText} 阅读</button>
-          <button type='button' class='td-btn sm' data-action='open-notes' title='跳转到聊天笔记'>${ICONS.note} 笔记</button>
-          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
+          ${m.returnModal ? `<button type='button' class='td-btn sm' data-action='fav-back'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button>` : ''}
+          <button type='button' class='td-btn sm' data-action='open-notes' title='跳转到聊天笔记'>${ICONS.note} 去笔记</button>
           <button type='button' class='td-icon-btn' data-action='fav-open-snapshots' title='收藏夹快照'>${ICONS.camera}</button>
           <button type='button' class='td-icon-btn' data-action='fav-open-export' title='导出故事档案'>${ICONS.download}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='favorites' title='功能说明'>${ICONS.help}</button>
@@ -914,6 +935,11 @@ function renderFavoritesModal(m, modalLayerEl) {
         </div>
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
+        <div class='td-dual-btn-row'>
+          <button type='button' class='td-btn sm primary' data-action='fav-open-reader' title='全屏小说阅读模式' ${filtered.length === 0 ? 'disabled' : ''}>${ICONS.fileText} 阅读</button>
+          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='fav-toggle-batch'>${batchMode ? '退出批量' : '批量'}</button>
+        </div>
+        ${m.charFilter ? `<div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;font-size:12px;'><span>当前按角色筛选：<strong>${escapeHtml(m.charFilter.name || m.charFilter.id)}</strong></span><button type='button' class='td-chip sm' data-action='fav-clear-char-filter'>清除筛选</button></div>` : ''}
         ${folderChipsHtml}
         ${meta.inChat ? `
           <div class='td-dual-btn-row'>
@@ -2517,6 +2543,19 @@ export const favoritesUiModule = {
 
     if (state.modal?.type === 'favorites') {
       const m = state.modal;
+      if (action === 'fav-back' && m.returnModal) {
+        const rm = m.returnModal;
+        const rpc = m.returnPreviewCtx;
+        state.modal = rm;
+        if (rpc) { state.previewCtx = rpc; uiCtx.renderPreviewModal(); }
+        uiCtx.renderModal();
+        return true;
+      }
+      if (action === 'fav-clear-char-filter') {
+        m.charFilter = null;
+        uiCtx.renderModal();
+        return true;
+      }
       if (action === 'fav-open-snapshots') {
         state.selectPopup = {
           type: 'quickSnapshot',

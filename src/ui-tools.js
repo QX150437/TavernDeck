@@ -24,6 +24,7 @@ import {
   getDevLogs, clearDevLogs, formatLogsReport, formatSingleLogReport, formatDayLogsReport,
   getHostLogs, clearHostLogs, formatHostLogsReport, formatSingleHostLogReport, setHostLogCaptureEnabled,
 } from './dev-tools.js';
+import { getCustomApiList, getApiKeyValue, ensureApiSecretsLoaded, isApiSecretsLocked, saveCustomApiItem } from './api-manager.js';
 import { ICONS, uiCtx, formatByteSize, confirmBySetting, withBtnLoading } from './ui-common.js';
 
 const LOG_REMIND_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -499,6 +500,12 @@ export const toolsUiModule = {
             ${Array.isArray(imp.schemes) ? `<button type='button' class='td-check-pill ${m.impSchemes ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impSchemes'>导入方案</button>` : ''}
             ${Array.isArray(imp.snapshots) ? `<button type='button' class='td-check-pill ${m.impSnapshots ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impSnapshots'>导入快照</button>` : ''}
             ${imp.settings ? `<button type='button' class='td-check-pill ${m.impSettings ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impSettings'>导入设置</button>` : ''}
+            ${(Array.isArray(imp.customThemes) || Array.isArray(imp.customOrbStyles)) ? `<button type='button' class='td-check-pill ${m.impCustomThemes ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impCustomThemes'>自定义主题</button>` : ''}
+            ${imp.favoritesData ? `<button type='button' class='td-check-pill ${m.impFavorites ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impFavorites'>收藏夹</button>` : ''}
+            ${imp.notesData ? `<button type='button' class='td-check-pill ${m.impNotes ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impNotes'>聊天笔记</button>` : ''}
+            ${imp.companionMemory ? `<button type='button' class='td-check-pill ${m.impCompanion ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impCompanion'>陪伴记忆</button>` : ''}
+            ${imp.aiUsageHistory ? `<button type='button' class='td-check-pill ${m.impAiHistory ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impAiHistory'>AI 调用账本</button>` : ''}
+            ${Array.isArray(imp.apiConfigs) ? `<button type='button' class='td-check-pill ${m.impApiConfigs ? 'on' : ''}' data-action='toggle-io-imp-opt' data-key='impApiConfigs'>API 配置${imp.apiSecrets ? '（含密钥）' : ''}</button>` : ''}
           </div>
           <div class='td-seg-grid'>
             <button type='button' class='td-seg-card ${m.impMode === 'merge' ? 'active' : ''}' data-action='set-io-imp-mode' data-mode='merge'><div class='td-seg-title'>合并导入</div><div class='td-seg-desc'>保留现有数据并追加</div></button>
@@ -513,10 +520,21 @@ export const toolsUiModule = {
           <div class='td-modal-body'>
             <div class='td-field' style='padding:11px;border-radius:12px;background:var(--td-surface);border:1px solid var(--td-border-strong);'>
               <label class='td-label'>导出备份（全部或局部勾选）</label>
-              <div style='display:flex;gap:8px;flex-wrap:wrap;'><button type='button' class='td-btn primary' data-action='export-all-json'>${ICONS.download} 导出全部数据 (.json)</button></div>
+              <div style='display:flex;gap:8px;flex-wrap:wrap;'><button type='button' class='td-btn primary' data-action='export-all-json'>${ICONS.download} 导出跨设备全量迁移包 (.json)</button></div>
               <span class='td-label' style='margin-top:4px;'>局部导出勾选方案：</span>
               <div class='td-check-pills'>${schemeChecks}</div>
-              <div class='td-check-pills'><button type='button' class='td-check-pill ${m.expSnapshots ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expSnapshots'>包含快照 (${snaps.length})</button><button type='button' class='td-check-pill ${m.expSettings ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expSettings'>包含外观与习惯设置</button></div>
+              <div class='td-check-pills'>
+                <button type='button' class='td-check-pill ${m.expSnapshots ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expSnapshots'>包含快照 (${snaps.length})</button>
+                <button type='button' class='td-check-pill ${m.expSettings ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expSettings'>外观与设置</button>
+                <button type='button' class='td-check-pill ${m.expCustomThemes ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expCustomThemes'>自定义主题</button>
+                <button type='button' class='td-check-pill ${m.expFavorites ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expFavorites'>收藏夹</button>
+                <button type='button' class='td-check-pill ${m.expNotes ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expNotes'>聊天笔记</button>
+                <button type='button' class='td-check-pill ${m.expCompanion ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expCompanion'>陪伴记忆</button>
+                <button type='button' class='td-check-pill ${m.expAiHistory ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expAiHistory'>AI 账本</button>
+                <button type='button' class='td-check-pill ${m.expApiConfigs ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expApiConfigs'>API 配置</button>
+                <button type='button' class='td-check-pill ${m.expApiSecrets ? 'on' : ''}' data-action='toggle-io-exp-opt' data-key='expApiSecrets'>含 API 密钥（敏感）</button>
+              </div>
+              ${m.expApiSecrets ? `<div class='td-attr-warn-banner' style='font-size:11.5px;'>⚠️ 已勾选「含 API 密钥」：导出的 JSON 将包含明文 API Key，请妥善保管，切勿上传到公开网络！</div>` : ''}
               <button type='button' class='td-btn' data-action='export-partial-json'>${ICONS.download} 导出所选局部数据</button>
             </div>
             <div class='td-field' style='padding:11px;border-radius:12px;background:var(--td-surface);border:1px solid var(--td-border-strong);'>
@@ -1377,7 +1395,17 @@ export const toolsUiModule = {
 
     if (action === 'open-io-center') {
       const pool = ensureSchemesPool();
-      state.modal = { type: 'ioCenter', selectedSchemeIds: new Set(pool.map((s) => s.id)), expSnapshots: true, expSettings: true, rawText: '', importPreview: null, impSchemes: true, impSnapshots: true, impSettings: true, impMode: 'merge' };
+      state.modal = {
+        type: 'ioCenter', selectedSchemeIds: new Set(pool.map((s) => s.id)),
+        expSnapshots: true, expSettings: true, expCustomThemes: true,
+        expFavorites: true, expNotes: true, expCompanion: true,
+        expAiHistory: false, expApiConfigs: false, expApiSecrets: false,
+        rawText: '', importPreview: null,
+        impSchemes: true, impSnapshots: true, impSettings: true,
+        impCustomThemes: true, impFavorites: true, impNotes: true,
+        impCompanion: true, impAiHistory: true, impApiConfigs: true,
+        impMode: 'merge',
+      };
       uiCtx.renderModal();
       return true;
     }
@@ -1387,21 +1415,81 @@ export const toolsUiModule = {
       actionEl.classList.toggle('on', set.has(sid));
       return true;
     }
-    if (action === 'toggle-io-exp-opt' && state.modal?.type === 'ioCenter') { const k = actionEl.getAttribute('data-key'); state.modal[k] = !state.modal[k]; actionEl.classList.toggle('on', !!state.modal[k]); return true; }
-    if (action === 'export-all-json') {
-      withBtnLoading(actionEl, () => exportStoreData({ includeAll: true }).then((payload) => {
-        downloadJsonFile(payload, `TavernDeck-全量备份-${new Date().toISOString().slice(0, 10)}.json`);
-        notify('success', '已导出全量配置备份');
-      }).catch((err) => { logError('导出全部配置失败', err); notify('error', err.message || String(err)); }), '导出中...');
+    if (action === 'toggle-io-exp-opt' && state.modal?.type === 'ioCenter') {
+      const k = actionEl.getAttribute('data-key');
+      state.modal[k] = !state.modal[k];
+      if (k === 'expApiSecrets' && state.modal.expApiSecrets) state.modal.expApiConfigs = true;
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'export-all-json' && state.modal?.type === 'ioCenter') {
+      const m = state.modal;
+      withBtnLoading(actionEl, async () => {
+        const payload = await exportStoreData({
+          includeAll: true,
+          includeCustomThemes: true,
+          includeFavorites: true,
+          includeNotes: true,
+          includeCompanion: true,
+          includeAiHistory: !!m.expAiHistory,
+        });
+        if (m.expApiConfigs || m.expApiSecrets) {
+          payload.apiConfigs = getCustomApiList();
+          if (m.expApiSecrets) {
+            await ensureApiSecretsLoaded(false);
+            if (isApiSecretsLocked()) {
+              notify('warning', '后端 API 密钥库已锁定，请先解锁后再勾选导出密钥');
+              return;
+            }
+            const secrets = {};
+            payload.apiConfigs.forEach((api) => {
+              const kv = getApiKeyValue(api.id);
+              if (kv) secrets[api.id] = kv;
+            });
+            payload.apiSecrets = secrets;
+          }
+        }
+        downloadJsonFile(payload, `TavernDeck-迁移包-${new Date().toISOString().slice(0, 10)}.json`);
+        notify('success', payload.apiSecrets ? '已导出跨设备迁移包（含 API 密钥，请妥善保管）' : '已导出跨设备迁移包（不含密钥）');
+      }, '导出中...').catch((err) => { logError('导出全部配置失败', err); notify('error', err.message || String(err)); });
       return true;
     }
     if (action === 'export-partial-json' && state.modal?.type === 'ioCenter') {
-      const ids = Array.from(state.modal.selectedSchemeIds);
-      if (ids.length === 0 && !state.modal.expSnapshots && !state.modal.expSettings) { notify('warning', '请至少勾选一项要导出的内容'); return true; }
-      withBtnLoading(actionEl, () => exportStoreData({ schemeIds: ids, includeSnapshots: !!state.modal.expSnapshots, includeSettings: !!state.modal.expSettings }).then((payload) => {
+      const m = state.modal;
+      const ids = Array.from(m.selectedSchemeIds);
+      const hasAny = ids.length > 0 || m.expSnapshots || m.expSettings || m.expCustomThemes
+        || m.expFavorites || m.expNotes || m.expCompanion || m.expAiHistory || m.expApiConfigs || m.expApiSecrets;
+      if (!hasAny) { notify('warning', '请至少勾选一项要导出的内容'); return true; }
+      withBtnLoading(actionEl, async () => {
+        const payload = await exportStoreData({
+          schemeIds: ids,
+          includeSnapshots: !!m.expSnapshots,
+          includeSettings: !!m.expSettings,
+          includeCustomThemes: !!m.expCustomThemes,
+          includeFavorites: !!m.expFavorites,
+          includeNotes: !!m.expNotes,
+          includeCompanion: !!m.expCompanion,
+          includeAiHistory: !!m.expAiHistory,
+        });
+        if (m.expApiConfigs || m.expApiSecrets) {
+          payload.apiConfigs = getCustomApiList();
+          if (m.expApiSecrets) {
+            await ensureApiSecretsLoaded(false);
+            if (isApiSecretsLocked()) {
+              notify('warning', '后端 API 密钥库已锁定，请先解锁后再导出密钥');
+              return;
+            }
+            const secrets = {};
+            payload.apiConfigs.forEach((api) => {
+              const kv = getApiKeyValue(api.id);
+              if (kv) secrets[api.id] = kv;
+            });
+            payload.apiSecrets = secrets;
+          }
+        }
         downloadJsonFile(payload, `TavernDeck-局部备份-${new Date().toISOString().slice(0, 10)}.json`);
-        notify('success', '已导出局部配置备份');
-      }).catch((err) => { logError('导出局部配置失败', err); notify('error', err.message || String(err)); }), '导出中...');
+        notify('success', '已导出局部迁移备份');
+      }, '导出中...').catch((err) => { logError('导出局部配置失败', err); notify('error', err.message || String(err)); });
       return true;
     }
     if (action === 'trigger-io-file' && state.modal?.type === 'ioCenter') { modalLayerEl?.querySelector('#td-io-file-input')?.click(); return true; }
@@ -1411,8 +1499,17 @@ export const toolsUiModule = {
       try {
         const parsed = JSON.parse(txt);
         if (!parsed || parsed.app !== APP_NAME) throw new Error('非 TavernDeck 备份格式');
-        state.modal.importPreview = parsed; state.modal.impSchemes = Array.isArray(parsed.schemes);
-        state.modal.impSnapshots = Array.isArray(parsed.snapshots); state.modal.impSettings = !!parsed.settings;
+        const m = state.modal;
+        m.importPreview = parsed;
+        m.impSchemes = Array.isArray(parsed.schemes);
+        m.impSnapshots = Array.isArray(parsed.snapshots);
+        m.impSettings = !!parsed.settings;
+        m.impCustomThemes = Array.isArray(parsed.customThemes) || Array.isArray(parsed.customOrbStyles);
+        m.impFavorites = !!parsed.favoritesData;
+        m.impNotes = !!parsed.notesData;
+        m.impCompanion = !!parsed.companionMemory;
+        m.impAiHistory = !!parsed.aiUsageHistory;
+        m.impApiConfigs = Array.isArray(parsed.apiConfigs);
         uiCtx.renderModal();
       } catch (err) { logWarn('解析导入文本失败', err); notify('error', `JSON 解析失败: ${err.message || err}`); }
       return true;
@@ -1425,11 +1522,44 @@ export const toolsUiModule = {
         title: '确认导入配置', message: `将以「${m.impMode === 'overwrite' ? '覆盖模式' : '合并模式'}」导入所选配置数据，是否继续？`,
         confirmText: '确认导入', confirmClass: m.impMode === 'overwrite' ? 'danger' : 'primary',
         onConfirm: () => {
-          withBtnLoading(actionEl, () => importStoreData(m.importPreview, { mode: m.impMode, importSchemes: !!m.impSchemes, importSnapshots: !!m.impSnapshots, importSettings: !!m.impSettings })
-            .then(() => {
-              state.modal = null; uiCtx.renderModal(); uiCtx.renderOrb(); uiCtx.syncExtensionButton(); uiCtx.syncTopBarUI(); syncNativePresetCollapse(); syncNativeToastHook(); uiCtx.renderMain(); notify('success', '配置导入成功');
-            }), '导入中...')
-            .catch((err) => { logError('执行导入配置失败', err); notify('error', `导入失败: ${err.message || err}`); });
+          withBtnLoading(actionEl, async () => {
+            await importStoreData(m.importPreview, {
+              mode: m.impMode,
+              importSchemes: !!m.impSchemes,
+              importSnapshots: !!m.impSnapshots,
+              importSettings: !!m.impSettings,
+              importCustomThemes: !!m.impCustomThemes,
+              importFavorites: !!m.impFavorites,
+              importNotes: !!m.impNotes,
+              importCompanion: !!m.impCompanion,
+              importAiHistory: !!m.impAiHistory,
+            });
+            if (m.impApiConfigs && Array.isArray(m.importPreview.apiConfigs)) {
+              const secrets = m.importPreview.apiSecrets && typeof m.importPreview.apiSecrets === 'object' ? m.importPreview.apiSecrets : {};
+              for (const api of m.importPreview.apiConfigs) {
+                if (!api?.name || !api?.baseUrl) continue;
+                const keyVal = typeof secrets[api.id] === 'string' ? secrets[api.id] : '';
+                await saveCustomApiItem({
+                  id: api.id,
+                  name: api.name,
+                  baseUrl: api.baseUrl,
+                  model: api.model || '',
+                  apiKey: keyVal,
+                  keyStorage: api.keyStorage === 'session' ? 'session' : 'backend',
+                  keepOldKey: !keyVal,
+                }).catch((e) => logWarn('导入 API 配置项失败', e));
+              }
+            }
+            state.modal = null;
+            uiCtx.renderModal();
+            uiCtx.renderOrb();
+            uiCtx.syncExtensionButton();
+            uiCtx.syncTopBarUI();
+            syncNativePresetCollapse();
+            syncNativeToastHook();
+            uiCtx.renderMain();
+            notify('success', '迁移包导入成功');
+          }, '导入中...').catch((err) => { logError('执行导入配置失败', err); notify('error', `导入失败: ${err.message || err}`); });
         },
       });
       return true;
@@ -1466,8 +1596,16 @@ export const toolsUiModule = {
         state.modal.rawText = txt;
         const parsed = JSON.parse(txt);
         if (!parsed || parsed.app !== APP_NAME) throw new Error('非 TavernDeck 备份文件');
-        state.modal.importPreview = parsed; state.modal.impSchemes = Array.isArray(parsed.schemes);
-        state.modal.impSnapshots = Array.isArray(parsed.snapshots); state.modal.impSettings = !!parsed.settings;
+        state.modal.importPreview = parsed;
+        state.modal.impSchemes = Array.isArray(parsed.schemes);
+        state.modal.impSnapshots = Array.isArray(parsed.snapshots);
+        state.modal.impSettings = !!parsed.settings;
+        state.modal.impCustomThemes = Array.isArray(parsed.customThemes) || Array.isArray(parsed.customOrbStyles);
+        state.modal.impFavorites = !!parsed.favoritesData;
+        state.modal.impNotes = !!parsed.notesData;
+        state.modal.impCompanion = !!parsed.companionMemory;
+        state.modal.impAiHistory = !!parsed.aiUsageHistory;
+        state.modal.impApiConfigs = Array.isArray(parsed.apiConfigs);
         uiCtx.renderModal();
       }, '读取中...').catch((err) => { logError('读取导入文件失败', err); notify('error', `读取文件失败: ${err.message || err}`); });
       return true;

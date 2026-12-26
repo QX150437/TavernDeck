@@ -187,8 +187,7 @@ export function notifyCompanionEvent(eventType, detail = {}) {
       const msg = cfg.personaId === 'tsundere'
         ? `喂，渠道连续抽风 ${consecutiveApiErrors} 次了，要不要去 API 管理换个备用的？`
         : `刚刚连续遇到 ${consecutiveApiErrors} 次渠道异常了，要不要先切个备用 API 试试？`;
-      recordCompanionProactiveMessage(msg);
-      if (!uiCtx.isApiMonitorBubbleOpen?.()) showCompanionBubble(msg, 8500, false);
+      if (!uiCtx.isApiMonitorBubbleOpen?.()) showCompanionBubble(msg, 8500, false, 'local');
     }
   }
 }
@@ -413,7 +412,7 @@ export function positionCompanionBubble() {
   bubbleEl.style.top = `${Math.round(vp.y + top)}px`;
 }
 
-export function showCompanionBubble(text, autoHideMs = 7000, force = false) {
+export function showCompanionBubble(text, autoHideMs = 7000, force = false, source = 'local') {
   const cfg = getCompanionConfig();
   if (!cfg.enabled && !force) return;
   if (!force && isInCompanionDnd(cfg)) return;
@@ -426,11 +425,13 @@ export function showCompanionBubble(text, autoHideMs = 7000, force = false) {
 
   bubbleText = String(text || '').trim();
   if (!bubbleText) return;
+  const isAiSrc = source === 'ai';
   bubbleVisible = true;
   el.innerHTML = `
     <div class='td-orb-bubble-head'>
       <span class='td-orb-bubble-dot'></span>
       <span class='td-orb-bubble-title'>${escapeHtml(cfg.nickname)}</span>
+      <span class='td-mode-tag ${isAiSrc ? 'ok' : 'multi'}' style='font-size:10px;padding:1px 5px;flex-shrink:0;'>${isAiSrc ? 'AI' : '本地'}</span>
       <button type='button' class='td-orb-bubble-close' data-action='comp-bubble-close' title='关闭'>${ICONS.close}</button>
     </div>
     <div class='td-orb-bubble-msg'>${escapeHtml(bubbleText)}</div>
@@ -457,7 +458,7 @@ export function triggerCompanionOrbInteraction() {
     openCompanionChat();
     return;
   }
-  showCompanionBubble(pickLocalLine('tap'), 8000, true);
+  showCompanionBubble(pickLocalLine('tap'), 8000, true, 'local');
 }
 
 function executeCompanionAction(act) {
@@ -521,6 +522,38 @@ function executeCompanionAction(act) {
     saveStore(state.store);
     uiCtx.applyThemeAttributes?.();
     return `主题 → ${hit.name}`;
+  }
+  if (type === 'createOrbShape') {
+    const rawSvg = String(act.svg || '').trim();
+    if (!/^<svg[\s\S]*<\/svg>$/i.test(rawSvg)) return '';
+    const cleaned = rawSvg
+      .replace(/<(script|foreignobject|iframe|object|embed|style|image|use|a)\b[\s\S]*?<\/\1>/gi, '')
+      .replace(/<(script|foreignobject|iframe|object|embed|style|image|use|a)\b[^>]*\/?>/gi, '')
+      .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/\s+(?:xlink:)?href\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/url\s*\(/gi, '');
+    const withCls = cleaned.replace(/^<svg\b/i, "<svg class='td-orb-shape-svg'");
+    const shapeObj = {
+      id: `cs_${genId().slice(0, 8)}`,
+      name: String(act.name || 'AI 定制形象').trim().slice(0, 14) || 'AI 定制形象',
+      svg: withCls,
+    };
+    s.customOrbShapes = Array.isArray(s.customOrbShapes) ? s.customOrbShapes : [];
+    s.customOrbShapes.unshift(shapeObj);
+    s.orbShape = shapeObj.id;
+    saveStore(state.store);
+    uiCtx.renderOrb?.();
+    return `新建并应用形象「${shapeObj.name}」`;
+  }
+  if (type === 'setOrbShape') {
+    const allowed = ['circle', 'cat', 'bunny', 'bear', 'cloud', 'heart', 'star', 'paw', 'ghost'];
+    const customHit = (Array.isArray(s.customOrbShapes) ? s.customOrbShapes : []).find((x) => x && (x.id === val || x.name === val));
+    const target = allowed.includes(val) ? val : (customHit?.id || '');
+    if (!target) return '';
+    s.orbShape = target;
+    saveStore(state.store);
+    uiCtx.renderOrb?.();
+    return `悬浮球形象 → ${customHit ? customHit.name : target}`;
   }
   if (type === 'setOrbStyle') {
     const preset = ORB_STYLE_OPTIONS.find((o) => o.id === val || o.name === val)
@@ -751,6 +784,8 @@ function buildCompanionSystemPrompt(cfg, memory) {
     '- {"type":"setTheme","value":"dark|light|parchment|forest|cyber或已保存主题名"}',
     '- {"type":"createTheme","name":"简短中文名","base":"dark|light","vars":{"--td-accent":"#...","--td-accent-hover":"#...","--td-accent-soft":"rgba(...,0.16)","--td-bg":"rgba(...,0.96)","--td-bg-solid":"#...","--td-surface":"#...","--td-surface-hover":"#...","--td-border":"rgba(...,0.14)","--td-border-strong":"rgba(...,0.24)","--td-text":"#...","--td-text-muted":"#...","--td-text-dim":"#...","--td-code-bg":"#..."}}（按用户描述生成高对比度美观配色）',
     '- {"type":"createOrbStyle","name":"简短中文名","bg":"linear-gradient(135deg, #... 0%, #... 100%)","color":"#ffffff","shadow":"0 10px 28px rgba(...,0.45), 0 0 0 1px rgba(255,255,255,0.25) inset"}',
+    '- {"type":"setOrbShape","value":"circle|cat|bunny|bear|cloud|heart|star|paw|ghost或已保存形象名"}',
+    '- {"type":"createOrbShape","name":"简短中文名","svg":"<svg viewBox=\'0 0 64 64\'>...可爱简约矢量图形，主色用var(--td-orb-bg)，五官线条用var(--td-orb-color)，不含script...</svg>"}',
     '- {"type":"setOrbStyle","value":"indigo|amber|emerald|crimson|glass|#RRGGBB或已保存样式名"}',
     '- {"type":"setGroupTextColor","value":"#RRGGBB或空串"}',
     '- {"type":"setEntryTextColor","value":"#RRGGBB或空串"}',
@@ -955,8 +990,7 @@ async function runProactiveCheckIn(force = false) {
   if (cfg.mode !== 'ai') {
     const line = pickLocalLine('proactive');
     lastAutoBubbleAt = Date.now();
-    await recordCompanionProactiveMessage(line);
-    showCompanionBubble(line, 8500, force);
+    showCompanionBubble(line, 8500, force, 'local');
     return;
   }
 
@@ -973,17 +1007,18 @@ async function runProactiveCheckIn(force = false) {
       `现在是 ${nowStr}。请像真正的桌角伙伴一样，随口主动向用户说一句简短自然的话（不超过 30 字），可以延续刚才的话题、结合时段关心，或轻声分享一个小念头。不要像闹钟报时，只输出那句话。`,
     ].filter(Boolean).join('\n');
     const raw = await runCompanionAiCall(sys, [{ role: 'user', content: '（用户正在安静使用酒馆，请你自然地主动搭一句话）' }], null, '');
-    const line = String(raw || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').replace(/^["'「『]+|["'」』]+$/g, '').trim().slice(0, 90)
-      || pickLocalLine('proactive');
+    const aiLine = String(raw || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').replace(/^["'「『]+|["'」』]+$/g, '').trim().slice(0, 90);
     if (!force && (state.panelOpen || state.liteOpen || uiCtx.isApiMonitorBubbleOpen?.())) return;
     lastAutoBubbleAt = Date.now();
-    await recordCompanionProactiveMessage(line);
-    showCompanionBubble(line, 9500, force);
+    if (aiLine) {
+      await recordCompanionProactiveMessage(aiLine);
+      showCompanionBubble(aiLine, 9500, force, 'ai');
+    } else {
+      showCompanionBubble(pickLocalLine('proactive'), 8500, force, 'local');
+    }
   } catch (e) {
-    const line = pickLocalLine('proactive');
     lastAutoBubbleAt = Date.now();
-    await recordCompanionProactiveMessage(line);
-    showCompanionBubble(line, 8500, force);
+    showCompanionBubble(pickLocalLine('proactive'), 8500, force, 'local');
   } finally {
     proactiveInFlight = false;
   }
@@ -1005,8 +1040,7 @@ export function initCompanion() {
       if (!state.panelOpen && !state.liteOpen && !uiCtx.isApiMonitorBubbleOpen?.()) {
         const line = pickLocalLine(getTimeBucket());
         lastAutoBubbleAt = Date.now();
-        recordCompanionProactiveMessage(line);
-        showCompanionBubble(line, 7500, false);
+        showCompanionBubble(line, 7500, false, 'local');
       }
     }, 3500);
   }
@@ -1020,8 +1054,7 @@ export function initCompanion() {
       if (!state.panelOpen && !state.liteOpen && !uiCtx.isApiMonitorBubbleOpen?.()) {
         const line = pickLocalLine('care');
         lastAutoBubbleAt = Date.now();
-        recordCompanionProactiveMessage(line);
-        showCompanionBubble(line, 8500, false);
+        showCompanionBubble(line, 8500, false, 'local');
       }
     }, intervalMs);
   }
@@ -1204,14 +1237,16 @@ export const companionUiModule = {
   handleClick(e, actionEl, action) {
     if (action === 'comp-bubble-close') { hideCompanionBubble(); return true; }
     if (action === 'comp-open-chat') { openCompanionChat(); return true; }
-    if (action === 'comp-gen-theme' || action === 'comp-gen-orb') {
+    if (action === 'comp-gen-theme' || action === 'comp-gen-orb' || action === 'comp-gen-orb-shape') {
       state.selectPopup = null;
       uiCtx.renderSelectPopup();
       openCompanionChat();
       if (state.previewCtx?.type === 'companionChat') {
         state.previewCtx.draft = action === 'comp-gen-theme'
           ? '帮我生成一套新主题（如：雾蓝雨夜 / 樱花茶馆 / 复古暗金），配色要和谐清晰并直接应用：'
-          : '帮我生成一个好看的悬浮球渐变样式并直接应用（描述想要的质感与颜色）：';
+          : (action === 'comp-gen-orb-shape'
+            ? '帮我生成并应用一个可爱的悬浮球形象（如：小狐狸 / 饭团 / 魔法帽 / 小鲸鱼）：'
+            : '帮我生成一个好看的悬浮球渐变样式并直接应用（描述想要的质感与颜色）：');
         uiCtx.renderPreviewModal();
         uiCtx.getPreviewLayer()?.querySelector('#td-comp-input')?.focus();
       }

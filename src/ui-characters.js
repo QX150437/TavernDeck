@@ -22,6 +22,8 @@ import {
 } from './ui-common.js';
 import { renderQuickInsertHtml } from './ui-snippets.js';
 import { renderSearchableTextareaHtml, bindEditorSearchEvents } from './ui-editor-search.js';
+import { openFavoritesWithFilter } from './ui-favorites.js';
+import { openNotesWithFilter } from './ui-notes.js';
 
 let charSearchTimer = null;
 let fmHistTimer = null;
@@ -272,6 +274,8 @@ function renderListItemHtml(c, batchMode, checked) {
           <button type='button' class='td-btn sm' data-action='char-open-detail' data-avatar='${escapeHtml(c.avatar)}'>${ICONS.edit} 编辑</button>
           <button type='button' class='td-btn sm' data-action='char-open-wb-bind' data-avatar='${escapeHtml(c.avatar)}' title='快速绑定主/附加/聊天世界书'>${ICONS.layers} 世界书</button>
           <button type='button' class='td-btn sm' data-action='char-open-chats' data-avatar='${escapeHtml(c.avatar)}' title='查看并切换历史对话'>${ICONS.messageSquare} 对话</button>
+          <button type='button' class='td-btn sm icon-only' data-action='char-open-favorites' data-avatar='${escapeHtml(c.avatar)}' data-name='${escapeHtml(c.name)}' title='查看该角色收藏'>${ICONS.bookmark}</button>
+          <button type='button' class='td-btn sm icon-only' data-action='char-open-notes' data-avatar='${escapeHtml(c.avatar)}' data-name='${escapeHtml(c.name)}' title='查看该角色笔记'>${ICONS.note}</button>
           <button type='button' class='td-btn sm icon-only' data-action='char-dup' data-avatar='${escapeHtml(c.avatar)}' title='复制角色卡'>${ICONS.copy}</button>
           <button type='button' class='td-btn sm icon-only' data-action='char-export' data-avatar='${escapeHtml(c.avatar)}' title='导出 V2 JSON'>${ICONS.download}</button>
           <button type='button' class='td-btn sm icon-only danger' data-action='char-del' data-avatar='${escapeHtml(c.avatar)}' data-name='${escapeHtml(c.name)}' title='删除角色卡'>${ICONS.trash}</button>
@@ -1140,6 +1144,29 @@ export const charactersUiModule = {
         };
         uiCtx.renderModal();
       }, '加载中...');
+      return true;
+    }
+
+    if (action === 'char-open-favorites' || action === 'char-open-notes') {
+      e.stopPropagation();
+      const avatar = actionEl.getAttribute('data-avatar') || '';
+      const name = actionEl.getAttribute('data-name') || avatar;
+      const fromDetail = actionEl.getAttribute('data-from-detail') === '1';
+      if (fromDetail && state.previewCtx?.type === 'charDetail') {
+        syncDetailDraftFromDom(state.previewCtx, previewLayerEl);
+      }
+      const returnModal = state.modal?.type === 'characterManager' ? state.modal : null;
+      if (returnModal) {
+        returnModal._pendingScrollTop = uiCtx.getModalLayer()?.querySelector('.td-picker-list')?.scrollTop || 0;
+      }
+      const returnPreviewCtx = (fromDetail && state.previewCtx?.type === 'charDetail') ? state.previewCtx : null;
+      const returnLabel = returnPreviewCtx ? '返回角色卡编辑' : (returnModal ? '返回角色卡管理' : '');
+      state.previewKey = null;
+      state.previewCtx = null;
+      state.snapshotDetailId = null;
+      uiCtx.renderPreviewModal();
+      const openFn = action === 'char-open-favorites' ? openFavoritesWithFilter : openNotesWithFilter;
+      openFn({ charFilter: { id: avatar, name }, returnModal, returnPreviewCtx, returnLabel });
       return true;
     }
 

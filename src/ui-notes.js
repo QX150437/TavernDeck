@@ -182,10 +182,34 @@ function saveNoteCategories(list) {
   return noteStore.categories;
 }
 
-function matchScope(item, scope, meta) {
+function matchScope(item, scope, meta, charFilter = null) {
+  if (charFilter && (charFilter.id || charFilter.name)) {
+    return (charFilter.id && item.charId === charFilter.id)
+      || (charFilter.name && item.charName === charFilter.name);
+  }
   if (scope === 'chat') return meta.chatId ? item.chatId === meta.chatId : !item.chatId;
   if (scope === 'char') return meta.charId ? item.charId === meta.charId : !item.charId;
   return true;
+}
+
+export function openNotesWithFilter({ charFilter = null, returnModal = null, returnPreviewCtx = null, returnLabel = '' } = {}) {
+  const meta = getCurrentChatMeta();
+  state.modal = {
+    type: 'notes',
+    scope: charFilter ? 'all' : (meta.chatId ? 'chat' : 'all'),
+    charFilter: charFilter || null,
+    folderFilter: 'all',
+    tagFilter: 'all',
+    draftTags: [],
+    draftContent: '',
+    query: '',
+    editingId: null,
+    returnModal,
+    returnPreviewCtx,
+    returnLabel,
+  };
+  uiCtx.renderModal();
+  ensureNotesLoaded().then(() => { if (state.modal?.type === 'notes') uiCtx.renderModal(); });
 }
 
 function parseNoteTagsInput(raw) {
@@ -233,7 +257,7 @@ function getFilteredNotes(m, meta) {
 
   return noteStore.items
     .filter((it) => {
-      if (!matchScope(it, scope, meta)) return false;
+      if (!matchScope(it, scope, meta, m.charFilter)) return false;
       const fid = it.folderId || '';
       if (folderFilter === 'unfiled' && fid && folderById.has(fid)) return false;
       if (folderFilter !== 'all' && folderFilter !== 'unfiled' && fid !== folderFilter) return false;
@@ -325,7 +349,7 @@ function renderNotesModal(m, modalLayerEl) {
   const batchMode = !!m.batchMode;
   const selectedSet = m.selectedIds instanceof Set ? m.selectedIds : (m.selectedIds = new Set());
 
-  const scopedNotes = allNotes.filter((it) => matchScope(it, scope, meta));
+  const scopedNotes = allNotes.filter((it) => matchScope(it, scope, meta, m.charFilter));
   const unfiledCount = scopedNotes.filter((it) => !it.folderId || !folderById.has(it.folderId)).length;
   const filtered = getFilteredNotes(m, meta);
   m._lastVisibleIds = filtered.map((x) => x.id);
@@ -420,10 +444,10 @@ function renderNotesModal(m, modalLayerEl) {
   modalLayerEl.innerHTML = `
     <div class='td-modal td-modal-tall'>
       <div class='td-modal-head'>
-        <div class='td-modal-title'>${ICONS.note} 聊天笔记${meta.charName ? ` · ${escapeHtml(meta.charName)}` : ''} (${allNotes.length})</div>
+        <div class='td-modal-title'>${ICONS.note} 聊天笔记${(m.charFilter?.name || meta.charName) ? ` · ${escapeHtml(m.charFilter?.name || meta.charName)}` : ''} (${allNotes.length})</div>
         <div class='td-modal-head-actions'>
-          <button type='button' class='td-btn sm' data-action='open-favorites' title='跳转到收藏夹'>${ICONS.bookmark} 收藏</button>
-          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='note-toggle-batch'>${batchMode ? '退出' : '批量'}</button>
+          ${m.returnModal ? `<button type='button' class='td-btn sm' data-action='note-back'${m.returnLabel ? ` title='${escapeHtml(m.returnLabel)}'` : ''}>返回</button>` : ''}
+          <button type='button' class='td-btn sm' data-action='open-favorites' title='跳转到收藏夹'>${ICONS.bookmark} 去收藏</button>
           <button type='button' class='td-icon-btn' data-action='note-open-snapshots' title='笔记快照'>${ICONS.camera}</button>
           <button type='button' class='td-icon-btn' data-action='note-open-export' title='导出笔记本'>${ICONS.download}</button>
           <button class='td-icon-btn' data-action='open-help' data-help-key='notes' title='功能说明'>${ICONS.help}</button>
@@ -431,6 +455,10 @@ function renderNotesModal(m, modalLayerEl) {
         </div>
       </div>
       <div class='td-modal-body td-picker-body' style='gap:7px;'>
+        <div style='display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-shrink:0;'>
+          <button type='button' class='td-btn sm ${batchMode ? 'warn' : ''}' data-action='note-toggle-batch'>${batchMode ? '退出批量' : '批量'}</button>
+        </div>
+        ${m.charFilter ? `<div class='td-attr-warn-banner' style='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;font-size:12px;'><span>当前按角色筛选：<strong>${escapeHtml(m.charFilter.name || m.charFilter.id)}</strong></span><button type='button' class='td-chip sm' data-action='note-clear-char-filter'>清除筛选</button></div>` : ''}
         ${folderChipsHtml}
         <div class='td-jrn-quick-box'>
           <div style='display:flex;gap:6px;align-items:flex-end;'>
@@ -1254,6 +1282,19 @@ export const notesUiModule = {
     if (state.modal?.type !== 'notes') return false;
     const m = state.modal;
 
+    if (action === 'note-back' && m.returnModal) {
+      const rm = m.returnModal;
+      const rpc = m.returnPreviewCtx;
+      state.modal = rm;
+      if (rpc) { state.previewCtx = rpc; uiCtx.renderPreviewModal(); }
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'note-clear-char-filter') {
+      m.charFilter = null;
+      uiCtx.renderModal();
+      return true;
+    }
     if (action === 'note-open-snapshots') {
       state.selectPopup = {
         type: 'quickSnapshot',

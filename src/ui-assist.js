@@ -332,7 +332,8 @@ export const assistUiModule = {
               <div class='td-size-box' data-role='apimon-cfg-box' style='display:${apiMonOn ? 'flex' : 'none'};'>
                 <div class='td-size-box-head'>
                   <span class='td-setting-title'>预警阈值设置 (秒)</span>
-                  <div style='display:flex;gap:5px;'>
+                  <div style='display:flex;gap:5px;flex-wrap:wrap;'>
+                    <button type='button' class='td-chip sm' data-action='apimon-open-history'>查看记录</button>
                     <button type='button' class='td-chip sm' data-action='test-api-monitor-bubble' data-kind='warn'>测卡顿</button>
                     <button type='button' class='td-chip sm' data-action='test-api-monitor-bubble' data-kind='error'>测报错</button>
                   </div>
@@ -351,6 +352,14 @@ export const assistUiModule = {
               </div>
             </div>
           </details>
+
+          <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
+            <div>
+              <div class='td-setting-title'>插件深度健康自检 / 诊断</div>
+              <div class='td-setting-desc'>检测宿主接口、后端文件可读性、快照载荷、方案引用、API 额度与近期报错</div>
+            </div>
+            <button type='button' class='td-btn sm primary' data-action='open-health-check'>${ICONS.database} 开始自检</button>
+          </div>
         </div>
         <div class='td-modal-foot'><button class='td-btn primary' data-action='close-modal'>完成</button></div>
       </div>`;

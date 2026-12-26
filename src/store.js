@@ -249,7 +249,7 @@ export function clearMergeDraft(kind) {
 
 export const DEFAULT_TOOLS_LAYOUT = {
   common: ['presetManager', 'worldbookManager', 'characterManager', 'personaManager', 'mvuViewer', 'favorites', 'notes', 'assistCenter'],
-  tools: ['snapshots', 'presetMerge', 'wbMerge', 'regexManager', 'apiManager'],
+  tools: ['snapshots', 'globalSearch', 'presetMerge', 'wbMerge', 'regexManager', 'apiManager'],
   system: ['storageManager', 'logs'],
 };
 
@@ -304,10 +304,12 @@ export function createDefaultStore() {
       orbStyle: 'indigo',
       orbImage: '',
       orbImageFit: 'cover',
+      orbShape: 'circle',
       groupTextColor: '',
       entryTextColor: '',
       customThemes: [],
       customOrbStyles: [],
+      customOrbShapes: [],
       collapseNativePresetSettings: false,
       renderNativeOnToggle: true,
       autoScrollToBottomOnChatOpen: false,
@@ -458,11 +460,15 @@ export function loadStore() {
       settings.orbImage = '';
     }
     settings.orbImageFit = settings.orbImageFit === 'contain' ? 'contain' : 'cover';
+    settings.orbShape = typeof raw.settings?.orbShape === 'string' && raw.settings.orbShape.trim() ? raw.settings.orbShape.trim() : 'circle';
     settings.customThemes = Array.isArray(raw.settings?.customThemes)
       ? raw.settings.customThemes.filter((t) => t && typeof t === 'object' && t.id && t.vars && typeof t.vars === 'object')
       : [];
     settings.customOrbStyles = Array.isArray(raw.settings?.customOrbStyles)
       ? raw.settings.customOrbStyles.filter((o) => o && typeof o === 'object' && o.id && o.bg)
+      : [];
+    settings.customOrbShapes = Array.isArray(raw.settings?.customOrbShapes)
+      ? raw.settings.customOrbShapes.filter((o) => o && typeof o === 'object' && o.id && o.svg)
       : [];
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;
@@ -1042,6 +1048,33 @@ export async function exportStoreData(opts) {
     payload.presetBindings = JSON.parse(JSON.stringify(state.store.presetBindings || {}));
     payload.snapshots = await hydrateSnapshotsForExport(state.store.snapshots);
   }
+  if (opts.includeCustomThemes) {
+    payload.customThemes = JSON.parse(JSON.stringify(state.store.settings?.customThemes || []));
+    payload.customOrbStyles = JSON.parse(JSON.stringify(state.store.settings?.customOrbStyles || []));
+  }
+  const ext = state.store?.extensions || {};
+  if (opts.includeFavorites) {
+    const doc = await readBackendJsonFile('taverndeck_favorites.json', ext.favoritesMeta?.fileName || '').catch(() => null);
+    if (doc && typeof doc === 'object') payload.favoritesData = doc;
+  }
+  if (opts.includeNotes) {
+    const doc = await readBackendJsonFile('taverndeck_notes.json', ext.notesMeta?.fileName || '').catch(() => null);
+    if (doc && typeof doc === 'object') payload.notesData = doc;
+  }
+  if (opts.includeCompanion) {
+    let doc = await readBackendJsonFile('taverndeck_companion_memory.json', ext.companionMeta?.fileName || '').catch(() => null);
+    if (!doc && typeof localStorage !== 'undefined') {
+      try { const raw = localStorage.getItem('TavernDeck_companionMemory_v1'); if (raw) doc = JSON.parse(raw); } catch (e) {}
+    }
+    if (doc && typeof doc === 'object') payload.companionMemory = doc;
+  }
+  if (opts.includeAiHistory) {
+    let doc = await readBackendJsonFile('taverndeck_ai_history.json', ext.aiHistoryMeta?.fileName || '').catch(() => null);
+    if (!doc && typeof localStorage !== 'undefined') {
+      try { const raw = localStorage.getItem('TavernDeck_aiUsageHistory_v1'); if (raw) doc = JSON.parse(raw); } catch (e) {}
+    }
+    if (doc && typeof doc === 'object') payload.aiUsageHistory = doc;
+  }
   return payload;
 }
 
@@ -1054,6 +1087,81 @@ export async function importStoreData(data, opts) {
   if (opts.importSettings && data.settings && typeof data.settings === 'object') {
     state.store.settings = Object.assign(createDefaultStore().settings, state.store.settings, data.settings);
     ensureAtLeastOneEntry(state.store.settings);
+  }
+  if (opts.importCustomThemes) {
+    if (Array.isArray(data.customThemes)) {
+      const cur = Array.isArray(state.store.settings.customThemes) ? state.store.settings.customThemes : [];
+      if (mode === 'overwrite') {
+        state.store.settings.customThemes = JSON.parse(JSON.stringify(data.customThemes));
+      } else {
+        const ids = new Set(cur.map((x) => x?.id));
+        data.customThemes.forEach((t) => { if (t?.id && !ids.has(t.id)) { cur.push(t); ids.add(t.id); } });
+        state.store.settings.customThemes = cur;
+      }
+    }
+    if (Array.isArray(data.customOrbStyles)) {
+      const cur = Array.isArray(state.store.settings.customOrbStyles) ? state.store.settings.customOrbStyles : [];
+      if (mode === 'overwrite') {
+        state.store.settings.customOrbStyles = JSON.parse(JSON.stringify(data.customOrbStyles));
+      } else {
+        const ids = new Set(cur.map((x) => x?.id));
+        data.customOrbStyles.forEach((o) => { if (o?.id && !ids.has(o.id)) { cur.push(o); ids.add(o.id); } });
+        state.store.settings.customOrbStyles = cur;
+      }
+    }
+  }
+  const ext = (state.store.extensions = state.store.extensions || {});
+  if (opts.importFavorites && data.favoritesData && typeof data.favoritesData === 'object') {
+    try {
+      const res = await writeBackendJsonFile('taverndeck_favorites.json', data.favoritesData, { prevFileName: ext.favoritesMeta?.fileName || '' });
+      ext.favoritesMeta = {
+        fileName: res.fileName || 'taverndeck_favorites.json',
+        count: Array.isArray(data.favoritesData.items) ? data.favoritesData.items.length : 0,
+        folderCount: Array.isArray(data.favoritesData.folders) ? data.favoritesData.folders.length : 0,
+        bytes: Number(res.bytes) || 0,
+        updatedAt: Date.now(),
+      };
+    } catch (e) { logWarn('导入收藏夹文件失败', e); }
+  }
+  if (opts.importNotes && data.notesData && typeof data.notesData === 'object') {
+    try {
+      const res = await writeBackendJsonFile('taverndeck_notes.json', data.notesData, { prevFileName: ext.notesMeta?.fileName || '' });
+      ext.notesMeta = {
+        fileName: res.fileName || 'taverndeck_notes.json',
+        count: Array.isArray(data.notesData.items) ? data.notesData.items.length : 0,
+        folderCount: Array.isArray(data.notesData.folders) ? data.notesData.folders.length : 0,
+        bytes: Number(res.bytes) || 0,
+        updatedAt: Date.now(),
+      };
+    } catch (e) { logWarn('导入聊天笔记文件失败', e); }
+  }
+  if (opts.importCompanion && data.companionMemory && typeof data.companionMemory === 'object') {
+    try {
+      const res = await writeBackendJsonFile('taverndeck_companion_memory.json', data.companionMemory, { prevFileName: ext.companionMeta?.fileName || '' });
+      ext.companionMeta = {
+        fileName: res.fileName || 'taverndeck_companion_memory.json',
+        bytes: Number(res.bytes) || 0,
+        msgCount: Array.isArray(data.companionMemory.messages) ? data.companionMemory.messages.length : 0,
+        hasSummary: !!(typeof data.companionMemory.summary === 'string' && data.companionMemory.summary.trim()),
+        updatedAt: Date.now(),
+      };
+    } catch (e) {
+      try { localStorage.setItem('TavernDeck_companionMemory_v1', JSON.stringify(data.companionMemory)); } catch (e2) {}
+    }
+  }
+  if (opts.importAiHistory && data.aiUsageHistory && typeof data.aiUsageHistory === 'object') {
+    try {
+      const res = await writeBackendJsonFile('taverndeck_ai_history.json', data.aiUsageHistory, { prevFileName: ext.aiHistoryMeta?.fileName || '' });
+      const recs = Array.isArray(data.aiUsageHistory.records) ? data.aiUsageHistory.records : [];
+      ext.aiHistoryMeta = {
+        fileName: res.fileName || 'taverndeck_ai_history.json',
+        bytes: Number(res.bytes) || 0,
+        count: recs.length,
+        updatedAt: Date.now(),
+      };
+    } catch (e) {
+      try { localStorage.setItem('TavernDeck_aiUsageHistory_v1', JSON.stringify(data.aiUsageHistory)); } catch (e2) {}
+    }
   }
 
   if (opts.importSchemes && Array.isArray(data.schemes)) {

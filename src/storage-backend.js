@@ -234,8 +234,10 @@ export async function deleteBackendFileByName(rawFileName, opts = {}) {
       try {
         await ttStore.deleteBlob({ namespace: STORAGE_KEY, table: ttRef.table, key: ttRef.key });
       } catch (e) {
-        if (!opts.silent) logWarn(`删除 TauriTavern 扩展存储「${fileName}」失败`, e);
-        if (opts.strict) throw e;
+        if (!isNotFoundError(e)) {
+          if (!opts.silent) logWarn(`删除 TauriTavern 扩展存储「${fileName}」失败`, e);
+          if (opts.strict) throw e;
+        }
       }
     }
     return;
@@ -252,6 +254,10 @@ export async function deleteBackendFileByName(rawFileName, opts = {}) {
         deletedOk = true;
         break;
       } catch (e) {
+        if (isNotFoundError(e)) {
+          deletedOk = true;
+          break;
+        }
         lastErr = e;
       }
     }
@@ -263,12 +269,9 @@ export async function deleteBackendFileByName(rawFileName, opts = {}) {
       ? st.getRequestHeaders()
       : { 'Content-Type': 'application/json' };
     const apiCands = [
-      base,
       base ? `user/files/${base}` : '',
       base ? `/user/files/${base}` : '',
-      base ? `files/${base}` : '',
-      base ? `/files/${base}` : '',
-      fileName,
+      base,
     ].filter((v, i, a) => v && a.indexOf(v) === i);
 
     for (const p of apiCands) {
@@ -283,8 +286,16 @@ export async function deleteBackendFileByName(rawFileName, opts = {}) {
           break;
         }
         const errText = await res.text().catch(() => '');
+        if (isNotFoundError(errText)) {
+          deletedOk = true;
+          break;
+        }
         lastErr = new Error(errText || `HTTP ${res.status}`);
       } catch (e) {
+        if (isNotFoundError(e)) {
+          deletedOk = true;
+          break;
+        }
         lastErr = e;
       }
     }
@@ -791,13 +802,13 @@ export async function writeBackendJsonFile(defaultName, dataObj, opts = {}) {
 }
 
 export async function deleteBackendJsonFile(defaultName, metaFileName = '') {
-  const targets = [];
-  if (metaFileName) targets.push(metaFileName);
+  if (metaFileName) {
+    await deleteBackendFileByName(metaFileName, { silent: true });
+    return;
+  }
   const ttStore = getTTStore();
-  if (ttStore && defaultName) targets.push(makeTTStoreRef('journal', defaultName));
-  if (defaultName) targets.push(defaultName);
-  const uniq = targets.filter((v, i, a) => v && a.indexOf(v) === i);
-  for (const t of uniq) {
-    await deleteBackendFileByName(t, { silent: true });
+  const target = ttStore && defaultName ? makeTTStoreRef('journal', defaultName) : defaultName;
+  if (target) {
+    await deleteBackendFileByName(target, { silent: true });
   }
 }
