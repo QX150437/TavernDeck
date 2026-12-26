@@ -225,6 +225,7 @@ function renderApiManagerModal(modalLayerEl) {
         <div class='td-modal-title'>${ICONS.link} 插件 API 管理 (${list.length})</div>
         <div class='td-modal-head-actions'>
           ${tab === 'configs' ? `<button type='button' class='td-btn sm primary' data-action='api-add'>${ICONS.plus} 新增 API</button>` : ''}
+          <button type='button' class='td-icon-btn' data-action='open-help' data-help-key='apiManager' title='功能说明'>${ICONS.help}</button>
           <button type='button' class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button>
         </div>
       </div>
