@@ -367,7 +367,7 @@ function renderRegexManagerModal(m, modalLayerEl) {
   }).join('');
 
   const presetSelectHtml = m.scopeType === 'preset' ? `
-    <select class='td-select' id='td-rm-preset-sel' style='height:30px;font-size:12px;'>
+    <select class='td-select' id='td-rm-preset-sel' style='flex:0 0 auto;width:100%;height:30px;min-height:30px;max-height:30px;font-size:12px;'>
       <option value='in_use' ${m.presetName === 'in_use' ? 'selected' : ''}>当前实时预设 (${escapeHtml(state.presetName || 'in_use')})</option>
       ${presetNames.map((pn) => `<option value='${escapeHtml(pn)}' ${pn === m.presetName ? 'selected' : ''}>${escapeHtml(pn)}</option>`).join('')}
     </select>` : '';
