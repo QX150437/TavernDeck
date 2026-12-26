@@ -1529,6 +1529,7 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
 
 export async function runAiTagRepair({
   originalText,
+  prevAiText = '',
   rules = [],
   extraInstruction = '',
   apiCfg,
@@ -1553,16 +1554,21 @@ export async function runAiTagRepair({
 
   const systemPrompt = [
     '你是一个精准的 SillyTavern (酒馆) AI 回复标签修复助手。',
-    '你的唯一任务是：对照用户提供的「标签规则（正则与预设条目）」，补全或修正【待修复 AI 回复原文】中缺失、未闭合、拼写错误或格式不规范的结构标签（如思维链、正文、状态栏等 XML/自定义标签）。',
+    '你的唯一任务是：对照用户提供的「标签规则（正则与预设条目）」以及可选的「上一轮 AI 回复参考」，补全或修正【待修复 AI 回复原文】中缺失、未闭合、拼写错误或格式不规范的结构标签（如思维链、正文、状态栏等 XML/自定义标签）。',
     '必须严格遵守以下铁律：',
     '1. 绝对不要改动、重写、润色、扩写、删减、翻译或重排任何原文正文内容与标点符号！仅允许插入、补全或修正标签本身。',
-    '2. 若原文中的标签已经完整规范且无需修复，请原样输出原文。',
-    '3. 直接输出修复后的完整回复文本，不要添加任何解释、前缀、后缀或多余的 Markdown 代码块包裹。',
+    '2. 若提供了上一轮 AI 回复，仅将其作为标签结构、顺序与命名格式的参考，严禁把上一轮的任何正文内容混入本次输出。',
+    '3. 若原文中的标签已经完整规范且无需修复，请原样输出原文。',
+    '4. 直接输出修复后的完整回复文本，不要添加任何解释、前缀、后缀或多余的 Markdown 代码块包裹。',
   ].join('\n');
 
   const blocks = [
     `【标签规则参考】\n${ruleText}`,
   ];
+  const prevTrim = String(prevAiText || '').trim();
+  if (prevTrim) {
+    blocks.push(`【上一轮 AI 回复参考（仅参考标签结构与格式，严禁混入其正文）】\n${prevTrim}`);
+  }
   if (String(extraInstruction || '').trim()) {
     blocks.push(`【补充修复要求】\n${String(extraInstruction).trim()}`);
   }

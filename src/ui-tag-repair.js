@@ -24,16 +24,19 @@ export function getTagRepairConfig() {
     ? Array.from(new Set(cfg.selectedRuleKeys.map((k) => String(k || '').trim()).filter(Boolean)))
     : [];
   const extraInstruction = typeof cfg.extraInstruction === 'string' ? cfg.extraInstruction : '';
-  return { selectedRuleKeys, extraInstruction };
+  const includePrevAiReply = !!cfg.includePrevAiReply;
+  return { selectedRuleKeys, extraInstruction, includePrevAiReply };
 }
 
 function saveTagRepairConfig(nextCfg) {
+  const cur = getTagRepairConfig();
   state.store.extensions = state.store.extensions || {};
   state.store.extensions.tagRepairConfig = {
     selectedRuleKeys: Array.isArray(nextCfg?.selectedRuleKeys)
       ? Array.from(new Set(nextCfg.selectedRuleKeys.map((k) => String(k || '').trim()).filter(Boolean)))
-      : [],
-    extraInstruction: typeof nextCfg?.extraInstruction === 'string' ? nextCfg.extraInstruction : '',
+      : cur.selectedRuleKeys,
+    extraInstruction: typeof nextCfg?.extraInstruction === 'string' ? nextCfg.extraInstruction : cur.extraInstruction,
+    includePrevAiReply: typeof nextCfg?.includePrevAiReply === 'boolean' ? nextCfg.includePrevAiReply : cur.includePrevAiReply,
   };
   saveStore(state.store);
 }
@@ -42,9 +45,7 @@ function scheduleSaveExtraInstruction(text) {
   if (trDraftSaveTimer) clearTimeout(trDraftSaveTimer);
   trDraftSaveTimer = setTimeout(() => {
     trDraftSaveTimer = null;
-    const cfg = getTagRepairConfig();
-    cfg.extraInstruction = typeof text === 'string' ? text : '';
-    saveTagRepairConfig(cfg);
+    saveTagRepairConfig({ extraInstruction: typeof text === 'string' ? text : '' });
   }, 260);
 }
 
@@ -161,20 +162,25 @@ export function collectTagRepairRuleCandidates() {
   return candidates;
 }
 
-function getLatestAiMessageSafe() {
-  if (!hasTH('getLastMessageId') || !hasTH('getChatMessages')) return null;
+function getRecentAiMessagesSafe() {
+  if (!hasTH('getLastMessageId') || !hasTH('getChatMessages')) return { latest: null, prev: null };
   try {
     const lastId = Number(callTH('getLastMessageId'));
-    if (Number.isNaN(lastId) || lastId < 0) return null;
+    if (Number.isNaN(lastId) || lastId < 0) return { latest: null, prev: null };
     const msgs = callTH('getChatMessages', `0-${lastId}`) || [];
+    let latest = null;
+    let prev = null;
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i];
-      if (m && m.role === 'assistant') return m;
+      if (m && m.role === 'assistant') {
+        if (!latest) latest = m;
+        else { prev = m; break; }
+      }
     }
-    return null;
+    return { latest, prev };
   } catch (e) {
     logWarn('读取最新 AI 楼层失败', e);
-    return null;
+    return { latest: null, prev: null };
   }
 }
 
@@ -234,7 +240,7 @@ function syncTrRunButtonDom(ctx) {
 }
 
 function startTagRepairExecution(ctx) {
-  const latestMsg = getLatestAiMessageSafe();
+  const { latest: latestMsg, prev: prevMsg } = getRecentAiMessagesSafe();
   if (!latestMsg || typeof latestMsg.message !== 'string' || !latestMsg.message.trim()) {
     notify('warning', '当前聊天中未找到可修复的 AI 回复楼层');
     return false;
@@ -249,10 +255,13 @@ function startTagRepairExecution(ctx) {
     return false;
   }
 
+  const usePrev = typeof ctx.includePrevAiReply === 'boolean' ? ctx.includePrevAiReply : cfg.includePrevAiReply;
   const apiCfg = Object.assign({ proxyPreset: '', jailbreakPreset: '', model: '' }, state.store.settings.aiEditConfig || {});
   ctx.floorId = latestMsg.message_id;
   ctx.speaker = latestMsg.name || 'AI';
   ctx.originalText = latestMsg.message;
+  ctx.prevFloorId = prevMsg ? prevMsg.message_id : null;
+  ctx.prevAiText = prevMsg && typeof prevMsg.message === 'string' ? prevMsg.message : '';
   ctx.repairedText = '';
   ctx.lastError = null;
   ctx._cancelled = false;
@@ -269,6 +278,7 @@ function startTagRepairExecution(ctx) {
 
   runAiTagRepair({
     originalText: ctx.originalText,
+    prevAiText: usePrev ? ctx.prevAiText : '',
     rules: chosenRules,
     extraInstruction: ctx.extraInstruction || cfg.extraInstruction || '',
     apiCfg,
@@ -317,7 +327,7 @@ function startTagRepairExecution(ctx) {
 function createTagRepairCtx() {
   const cfg = getTagRepairConfig();
   const candidates = collectTagRepairRuleCandidates();
-  const latestMsg = getLatestAiMessageSafe();
+  const { latest: latestMsg, prev: prevMsg } = getRecentAiMessagesSafe();
   return {
     type: 'tagRepair',
     step: 'setup',
@@ -326,9 +336,12 @@ function createTagRepairCtx() {
     candidates,
     selectedKeys: new Set(cfg.selectedRuleKeys),
     extraInstruction: cfg.extraInstruction || '',
+    includePrevAiReply: !!cfg.includePrevAiReply,
     floorId: latestMsg ? latestMsg.message_id : null,
     speaker: latestMsg ? (latestMsg.name || 'AI') : '',
     originalText: latestMsg ? (latestMsg.message || '') : '',
+    prevFloorId: prevMsg ? prevMsg.message_id : null,
+    prevAiText: prevMsg && typeof prevMsg.message === 'string' ? prevMsg.message : '',
     repairedText: '',
     loading: false,
     lastError: null,
@@ -345,8 +358,7 @@ export function openTagRepairSetup() {
 }
 
 export function triggerQuickTagRepairLatestAi() {
-  const cfg = getTagRepairConfig();
-  const latestMsg = getLatestAiMessageSafe();
+  const { latest: latestMsg } = getRecentAiMessagesSafe();
   if (!latestMsg || !String(latestMsg.message || '').trim()) {
     notify('warning', '当前聊天中未找到可修复的 AI 回复楼层');
     return;
@@ -487,6 +499,10 @@ function renderTagRepairPreview(ctx, previewLayerEl) {
       </div>
       <div class='td-modal-body ${anySubExpanded ? '' : 'td-picker-body'}' style='gap:7px;'>
         ${renderCollapsibleAiApiBoxHtml(ctx)}
+        <div style='display:flex;align-items:center;gap:6px;padding:6px 9px;border-radius:9px;background:var(--td-surface);border:1px solid var(--td-border);flex-shrink:0;font-size:12px;'>
+          <input type='checkbox' class='td-checkbox' id='td-tr-include-prev' data-action='tr-toggle-prev' ${ctx.includePrevAiReply ? 'checked' : ''} />
+          <span style='flex:1;min-width:0;color:var(--td-text);'>将上一轮 AI 回复作为格式参考${ctx.prevFloorId !== null ? ` <span style='color:var(--td-text-muted);'>(#${ctx.prevFloorId})</span>` : " <span style='color:var(--td-text-dim);'>(当前无上一轮 AI 回复)</span>"}</span>
+        </div>
         <div class='td-field' style='flex-shrink:0;gap:4px;'>
           <label class='td-label' style='margin:0;'>补充修复要求（可选，自动保存）</label>
           <textarea class='td-textarea td-scroll' id='td-tr-extra-instr' style='min-height:56px;height:66px;padding:7px 9px;font-size:12.5px;font-family:inherit;' placeholder='例如：优先保证 &lt;thinking&gt; 和 &lt;content&gt; 成对闭合，严禁修改任何对话与描写正文...'>${escapeHtml(ctx.extraInstruction || '')}</textarea>
@@ -558,13 +574,20 @@ export const tagRepairUiModule = {
     const ctx = state.previewCtx;
 
     if (action === 'tr-refresh') {
-      const latestMsg = getLatestAiMessageSafe();
+      const { latest: latestMsg, prev: prevMsg } = getRecentAiMessagesSafe();
       ctx.candidates = collectTagRepairRuleCandidates();
       ctx.floorId = latestMsg ? latestMsg.message_id : null;
       ctx.speaker = latestMsg ? (latestMsg.name || 'AI') : '';
       ctx.originalText = latestMsg ? (latestMsg.message || '') : '';
+      ctx.prevFloorId = prevMsg ? prevMsg.message_id : null;
+      ctx.prevAiText = prevMsg && typeof prevMsg.message === 'string' ? prevMsg.message : '';
       uiCtx.renderPreviewModal();
       notify('success', '已刷新规则与最新 AI 楼层');
+      return true;
+    }
+    if (action === 'tr-toggle-prev') {
+      ctx.includePrevAiReply = !!actionEl.checked;
+      saveTagRepairConfig({ includePrevAiReply: ctx.includePrevAiReply });
       return true;
     }
     if (action === 'tr-set-filter') {
