@@ -327,8 +327,6 @@ export function createDefaultStore() {
       topBarPosition: 'after_extensions',
       enablePanelDrag: false,
       enableDragSort: false,
-      enableModalSwipeClose: false,
-      enableEdgeSwipeBack: false,
       showControlBar: false,
       showToolsDrawer: false,
       toolsLayout: normalizeToolsLayout(DEFAULT_TOOLS_LAYOUT),
@@ -468,8 +466,6 @@ export function loadStore() {
       : [];
     settings.unlockOrbSliders = !!settings.unlockOrbSliders;
     settings.enablePanelDrag = !!settings.enablePanelDrag;
-    settings.enableModalSwipeClose = !!raw.settings?.enableModalSwipeClose;
-    settings.enableEdgeSwipeBack = !!raw.settings?.enableEdgeSwipeBack;
     settings.orbAutoEdge = raw.settings?.orbAutoEdge !== false;
     settings.liteMode = !!settings.liteMode;
     settings.renderNativeOnToggle = !!settings.renderNativeOnToggle;

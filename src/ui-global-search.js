@@ -168,6 +168,15 @@ function renderGlobalSearchModal(m, modalLayerEl) {
       <div class='td-modal-foot'><button type='button' class='td-btn primary' data-action='close-modal'>完成</button></div>
     </div>`;
   uiCtx.syncOverlayBounds();
+  const pendingTop = Number(m._pendingScrollTop) || 0;
+  m._pendingScrollTop = 0;
+  if (pendingTop > 0) {
+    const box = modalLayerEl.querySelector('.td-picker-list');
+    if (box) {
+      box.scrollTop = pendingTop;
+      requestAnimationFrame(() => { box.scrollTop = pendingTop; });
+    }
+  }
 }
 
 export const globalSearchUiModule = {
@@ -203,6 +212,10 @@ export const globalSearchUiModule = {
     if (action === 'gs-open-item') {
       const item = m._lastResults?.[Number(actionEl.getAttribute('data-ridx'))];
       if (!item) return true;
+      const returnModal = Object.assign({}, m, {
+        _pendingScrollTop: uiCtx.getModalLayer()?.querySelector('.td-picker-list')?.scrollTop || 0,
+      });
+      const returnLabel = '返回全局搜索';
       if (item.kind === 'preset') {
         try {
           const detailData = getPresetDetail(item.presetName);
@@ -215,6 +228,8 @@ export const globalSearchUiModule = {
             query: '',
             dirty: false,
             _pendingFocusIdx: item.idx,
+            returnModal,
+            returnLabel,
           };
           uiCtx.renderModal();
         } catch (err) { logError('打开预设条目失败', err); notify('error', err?.message || String(err)); }
@@ -232,6 +247,8 @@ export const globalSearchUiModule = {
             query: '',
             dirty: false,
             _pendingFocusIdx: targetIdx >= 0 ? targetIdx : item.idx,
+            returnModal,
+            returnLabel,
           };
           uiCtx.renderModal();
         }).catch((err) => { logError('打开世界书条目失败', err); notify('error', err?.message || String(err)); }));
@@ -246,6 +263,8 @@ export const globalSearchUiModule = {
           regexes: null,
           _loadedKey: '',
           _pendingFocusIdx: item.idx,
+          returnModal,
+          returnLabel,
         };
         uiCtx.renderModal();
         return true;

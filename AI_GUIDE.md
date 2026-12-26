@@ -51,6 +51,7 @@
    - **全屏预览与移动端兼容**：`.td-modal.td-preview-fullscreen` 必须设置 `isolation: isolate`；全屏内浮动操作条必须使用 `position: absolute` + `transform: translateZ(0)`（禁止在 `overflow: hidden` / `backdrop-filter` 容器内使用 `position: fixed`）；阅读/编辑切换及高亮/批注更新优先通过 `postMessage` 原地更新，避免重建 `iframe` 回顶。
    - **三层存储与快照统一入口**：轻量配置与元数据索引存酒馆全局变量（`TavernDeck` / `SCHEMA_VERSION = 3`）；大载荷（完整快照、收藏夹、笔记、按天警告/错误日志、`localStorage` 回收站）存酒馆后端文件；临时草稿存 `localStorage`。所有类型快照（预设/世界书/聊天/收藏夹/笔记）统一归入「快照中心」管理，各模块顶部「快照」按钮统一打开 `quickSnapshot` 快捷新建弹窗。
    - **性能与日志去重**：搜索框统一 120ms~150ms 防抖；详情草稿 600ms 防抖写盘；避免 `logWarn` / `logError` 与 `notify` 并用导致重复日志。
+   - **跨模块跳转必带返回**：从任一模块跳转打开另一模块的弹窗时（如全局搜索 → 预设/世界书/正则、角色卡 → 世界书），须透传 `returnModal`（可选 `returnPreviewCtx` 与 `returnLabel`）并保存源列表滚动位置；目标模块的「返回」按钮优先恢复 `returnModal`（若目标有未保存修改仍须经过 `confirmDiscardDirtyModal`）。
 
 7. **增量补丁输出格式规范（严格校验语法与可复制性）**
    - **修改已有文件**：使用指令 `FILE:`（后接路径），配合成对的 `<<<<<<< SEARCH`、`=======`、`>>>>>>> REPLACE` 块；严禁对不存在的文件使用 `FILE:`。
