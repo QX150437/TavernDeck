@@ -5,10 +5,11 @@ import {
 } from './utils.js';
 import { setDevUiContext, recordOpStep } from './dev-tools.js';
 import {
-  state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, getSchemeSources, findGroupNode,
+  state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, getSchemeSources, getSharedGroups, findGroupNode,
   setActiveSchemeId, getEntryAlias, normalizeToolsLayout, flushBackendLogQueue, flushBackendHostLogQueue,
 } from './store.js';
 import { refreshAllCatalogs, resolveGroupItemStatus, toggleEntryInGroup, toggleMultiGroupAll } from './catalog.js';
+import { findAnyGroupNode, resolveEffectiveGroupItems, collectGroupSummaryText } from './group-rules.js';
 import { syncTopBarButton, cleanupNativeUiHooks } from './native-ui.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { stopAiGenerationRequest } from './ai-preset-edit.js';
@@ -39,6 +40,7 @@ import {
 import {
   renderConfirmModal, renderModal, syncPreviewStatusUi, renderPreviewModal,
 } from './ui-views.js';
+import { groupEnhancementsUiModule, renderMainGroupToolbarHtml, renderVirtualViewHtml } from './ui-group-enhancements.js';
 import { groupsUiModule, renderGroupHtml, renderGroupItemsListHtml, updatePickerList } from './ui-groups.js';
 import { snapshotsUiModule, updateSnapshotList } from './ui-snapshots.js';
 import { mergeDialogsUiModule } from './ui-merge-dialogs.js';
@@ -72,6 +74,7 @@ const UI_MODULES = [
   helpUiModule,
   mergeDialogsUiModule,
   mergePanelUiModule,
+  groupEnhancementsUiModule,
   groupsUiModule,
   snapshotsUiModule,
   presetsUiModule,
@@ -262,15 +265,21 @@ export function syncEntryStatesUI() {
   if (!panelMainEl || !state.panelOpen) return;
   const activeScheme = getActiveScheme();
 
-  panelMainEl.querySelectorAll('.td-item[data-item-key]').forEach((itemEl) => {
+  panelMainEl.querySelectorAll('.td-item[data-item-key], .td-entry-chip[data-item-key]').forEach((itemEl) => {
     const k = itemEl.getAttribute('data-item-key');
     const gid = itemEl.getAttribute('data-group-id');
-    const found = gid ? findGroupNode(activeScheme.groups, gid) : null;
+    const found = gid ? findAnyGroupNode(activeScheme, gid) : null;
     const refInGroup = found ? (found.group.items || []).find((it) => (it.key || makeItemKey(it)) === k) : null;
     const entry = refInGroup
-      ? resolveGroupItemStatus(refInGroup, activeScheme).entry
+      ? (resolveGroupItemStatus(refInGroup, activeScheme).entry || state.catalog.byKey.get(k))
       : state.catalog.byKey.get(k);
     const enabled = entry ? !!entry.enabled : false;
+    if (itemEl.classList.contains('td-entry-chip')) {
+      const isMulti = found ? found.group.mode === 'multi' : true;
+      itemEl.classList.toggle('is-on-multi', enabled && isMulti);
+      itemEl.classList.toggle('is-on-single', enabled && !isMulti);
+      return;
+    }
     const sw = itemEl.querySelector('.td-switch');
     if (sw) sw.classList.toggle('on', enabled);
     const dot = itemEl.querySelector('.td-radio-dot');
@@ -279,21 +288,20 @@ export function syncEntryStatesUI() {
 
   panelMainEl.querySelectorAll('.td-group[data-group-id]').forEach((groupEl) => {
     const gid = groupEl.getAttribute('data-group-id');
-    const found = findGroupNode(activeScheme.groups, gid);
+    const found = findAnyGroupNode(activeScheme, gid);
     if (!found) return;
     const g = found.group;
-    const items = g.items || [];
+    const rows = resolveEffectiveGroupItems(g, activeScheme);
     let validCount = 0;
     let activeCount = 0;
-    items.forEach((ref) => {
-      const entry = resolveGroupItemStatus(ref, activeScheme).entry;
-      if (entry) { validCount++; if (entry.enabled) activeCount++; }
+    rows.forEach((r) => {
+      if (r.entry) { validCount++; if (r.entry.enabled) activeCount++; }
     });
     const stickyTop = Array.from(groupEl.children).find((el) => el.classList.contains('td-group-sticky-top'));
     const headEl = stickyTop ? Array.from(stickyTop.children).find((el) => el.classList.contains('td-group-head')) : null;
     if (headEl) {
       const countEl = headEl.querySelector('.td-count-tag');
-      if (countEl) countEl.textContent = `${activeCount}/${items.length}`;
+      if (countEl) countEl.textContent = `${activeCount}/${rows.length}`;
       if (g.mode === 'multi') {
         const groupSw = headEl.querySelector("[data-action='toggle-multi-group']");
         const isSwitchOn = g.meta?.memoryToggle
@@ -301,6 +309,15 @@ export function syncEntryStatesUI() {
           : (validCount > 0 && activeCount === validCount);
         if (groupSw) groupSw.classList.toggle('on', isSwitchOn);
       }
+    }
+    const sumEl = stickyTop?.querySelector("[data-role='group-summary']");
+    if (sumEl) {
+      sumEl.textContent = collectGroupSummaryText(g, activeScheme);
+    }
+    const selEl = groupEl.querySelector(`select[data-role='group-single-select'][data-group-id='${gid}']`);
+    if (selEl) {
+      const onRow = rows.find((r) => !!r.entry?.enabled);
+      selEl.value = onRow ? onRow.key : '';
     }
   });
 
@@ -377,8 +394,9 @@ export function renderLitePanel() {
     return;
   }
   const activeScheme = getActiveScheme();
-  const groupsHtml = activeScheme.groups.length > 0
-    ? activeScheme.groups.map((g) => renderLiteGroupHtml(g, 0)).join('')
+  const allLiteGroups = [...getSharedGroups(false), ...activeScheme.groups];
+  const groupsHtml = allLiteGroups.length > 0
+    ? allLiteGroups.map((g) => renderLiteGroupHtml(g, 0)).join('')
     : `<div class='td-lite-empty' style='padding:18px 8px;'>当前方案暂无分组，可点击右上角展开完整版添加</div>`;
 
   liteEl.innerHTML = `
@@ -454,7 +472,7 @@ export function setLiteOpen(open) {
 
 function updateGroupItemsDom(groupId) {
   if (!panelMainEl || !state.panelOpen) return;
-  const found = findGroupNode(getActiveScheme().groups, groupId);
+  const found = findAnyGroupNode(getActiveScheme(), groupId);
   if (!found) return;
   const groupEl = panelMainEl.querySelector(`.td-group[data-group-id='${groupId}']`);
   if (!groupEl) return;
@@ -540,9 +558,23 @@ function buildToolsDrawerHtml(snapCount, inCharChat) {
   return `${hintHtml}<div class='td-tools-sections'>${sectionsHtml}</div>`;
 }
 
+function matchesCategoryFilter(group, cat) {
+  if (!cat) return true;
+  if (String(group?.meta?.category || '').trim() === cat) return true;
+  return Array.isArray(group?.children) && group.children.some((c) => matchesCategoryFilter(c, cat));
+}
+
 function buildGroupListHtml() {
+  if (state.virtualView === 'enabled' || state.virtualView === 'ungrouped') {
+    return renderVirtualViewHtml(state.virtualView);
+  }
   const activeScheme = getActiveScheme();
-  if (activeScheme.groups.length === 0) {
+  const shared = getSharedGroups(false);
+  const cat = String(state.groupCategoryFilter || '').trim();
+  const visShared = shared.filter((g) => matchesCategoryFilter(g, cat));
+  const visOwn = activeScheme.groups.filter((g) => matchesCategoryFilter(g, cat));
+
+  if (shared.length === 0 && activeScheme.groups.length === 0) {
     return `
       <div class='td-empty'>
         <div class='td-empty-icon'>${ICONS.layers}</div>
@@ -551,9 +583,13 @@ function buildGroupListHtml() {
         <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建第一个分组</button>
       </div>`;
   }
+  if (visShared.length === 0 && visOwn.length === 0) {
+    return `<div class='td-empty'><div class='td-empty-title'>分类「${escapeHtml(cat)}」下暂无分组</div><button class='td-btn' data-action='vview-set' data-view=''>显示全部</button></div>`;
+  }
   return `
+    ${visShared.map((g) => renderGroupHtml(g, 0, true)).join('')}
     <div class='td-root-dropzone' data-root-pos='top'>拖至此处放到顶部（设为顶级分组）</div>
-    ${activeScheme.groups.map((g) => renderGroupHtml(g, 0)).join('')}
+    ${visOwn.map((g) => renderGroupHtml(g, 0, false)).join('')}
     <div class='td-root-dropzone' data-root-pos='bottom'>拖至此处放到底部（设为顶级分组）</div>`;
 }
 
@@ -654,6 +690,7 @@ export function renderMain() {
           </div>
         </div>` : ''}
     </div>
+    ${renderMainGroupToolbarHtml()}
     <div class='td-body'>${buildGroupListHtml()}</div>`;
 
   const nextBody = panelMainEl.querySelector('.td-body');
@@ -1085,7 +1122,7 @@ function handleRootClick(e) {
   if (action === 'lite-toggle-collapse') {
     if (e.target.closest('[data-stop-collapse]')) return;
     const gid = actionEl.getAttribute('data-group-id');
-    const found = findGroupNode(getActiveScheme().groups, gid);
+    const found = findAnyGroupNode(getActiveScheme(), gid);
     if (!found) return;
     found.group.collapsed = !found.group.collapsed;
     saveStore(state.store);
