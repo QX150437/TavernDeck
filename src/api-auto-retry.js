@@ -171,6 +171,10 @@ export function retryMainChatRequest() {
 }
 
 export function executeAutoRetryNow() {
+  if (!getAutoRetryConfig().enabled) {
+    cancelAutoRetry(true);
+    return;
+  }
   if (!autoRetryTimer && !autoRetryTickTimer && !autoRetryDeadline && autoRetryInProgress) {
     return;
   }
@@ -273,5 +277,7 @@ export function onAutoRetryGenStarted(type = '', options = null, dryRun = false)
     const optsKeys = opts ? Object.keys(opts).filter((k) => opts[k] !== undefined && opts[k] !== false && opts[k] !== '').join(',') : '';
     logWarn(`检测到新主对话生成 (${normType || 'unknown'}, dryRun=${isDryRun}, quiet=${hasQuietOpt}, auto=${!!opts?.automatic_trigger}, elapsed=${elapsedMs}ms${optsKeys ? `, opts=[${optsKeys}]` : ''})，已取消待执行的自动重试倒计时`);
     cancelAutoRetry(true);
+  } else if (autoRetryCount > 0) {
+    autoRetryCount = 0;
   }
 }

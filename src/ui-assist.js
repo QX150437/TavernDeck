@@ -4,6 +4,7 @@ import {
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
+import { cancelAutoRetry } from './api-auto-retry.js';
 import {
   ICONS, TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS, uiCtx,
 } from './ui-common.js';
@@ -1103,6 +1104,7 @@ export const assistUiModule = {
     if (action === 'toggle-api-auto-retry') {
       const nextVal = !state.store.settings.apiAutoRetryEnabled;
       state.store.settings.apiAutoRetryEnabled = nextVal;
+      if (!nextVal) cancelAutoRetry(true);
       saveStore(state.store);
       actionEl.classList.toggle('on', nextVal);
       const box = modalLayerEl?.querySelector("[data-role='apimon-retry-cfg-box']");

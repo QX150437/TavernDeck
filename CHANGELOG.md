@@ -1,6 +1,10 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-27)
+  - 完善正文请求自动重试：新主对话启动及手动重试时自动重置 `autoRetryCount`、关闭开关或点击倒计时气泡 `×` 同步取消倒计时并做二次校验。
+  - 修复超时/停滞分支在 `scheduleAutoRetry` 返回 `false` 时提前标记 `slowWarned / stallWarned` 的问题，并补全 `store.js` 的 `apiAutoRetryOnShort` / `apiAutoRetryMinChars` 默认值与归一化。
+
+- **本次提交** (2026-12-27)
   - 修复 API 监控「超时 / 停滞」触发自动重试时，因先调用 `stopMainChatForTimeoutRetry()` 同步触发 `abort` 导致 `rec.aborted = true` 从而直接放弃重试的 Bug。
 
 - **本次提交** (2026-12-27)

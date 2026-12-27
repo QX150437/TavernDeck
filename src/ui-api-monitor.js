@@ -702,10 +702,10 @@ function runWatchdogTick() {
       if (elapsedSec >= effectiveSlowSec) {
         const retryCfg = getAutoRetryConfig();
         if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && getAutoRetryCount() < retryCfg.maxRetries && Date.now() - getLastManualStopAt() >= 3000) {
-          rec.slowWarned = true;
-          rec.outcome = 'warn';
-          rec.errorText = `首响超时 (${elapsedSec}s)，已触发自动重试`;
           if (scheduleAutoRetry(rec, `首响超时 (${elapsedSec}s)`, 'timeout')) {
+            rec.slowWarned = true;
+            rec.outcome = 'warn';
+            rec.errorText = `首响超时 (${elapsedSec}s)，已触发自动重试`;
             rec.stoppedForRetry = true;
             stopMainChatForTimeoutRetry();
             finishRequest(rec, false);
@@ -740,10 +740,10 @@ function runWatchdogTick() {
       if (idleSec >= stallSec) {
         const retryCfg = getAutoRetryConfig();
         if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && getAutoRetryCount() < retryCfg.maxRetries && Date.now() - getLastManualStopAt() >= 3000) {
-          rec.stallWarned = true;
-          rec.outcome = 'warn';
-          rec.errorText = `流式停滞 (${idleSec}s)，已触发自动重试`;
           if (scheduleAutoRetry(rec, `流式停滞 (${idleSec}s)`, 'timeout')) {
+            rec.stallWarned = true;
+            rec.outcome = 'warn';
+            rec.errorText = `流式停滞 (${idleSec}s)，已触发自动重试`;
             rec.stoppedForRetry = true;
             stopMainChatForTimeoutRetry();
             finishRequest(rec, false);
@@ -1585,7 +1585,12 @@ export const apiMonitorUiModule = {
 
   handleClick(e, actionEl, action) {
     if (action === 'apimon-close') {
-      hideOrbBubble();
+      if (currentBubble?.canCancelRetry && isAutoRetryPending()) {
+        cancelAutoRetry(true);
+        notify('info', '已取消自动重试', { skipLog: true });
+      } else {
+        hideOrbBubble();
+      }
       return true;
     }
     if (action === 'apimon-stop') {
@@ -1615,6 +1620,7 @@ export const apiMonitorUiModule = {
       return true;
     }
     if (action === 'apimon-retry') {
+      cancelAutoRetry(true);
       retryMainChatRequest();
       return true;
     }

@@ -380,6 +380,8 @@ export function createDefaultStore() {
       apiAutoRetryDelaySec: 4,
       apiAutoRetryOnNetwork: true,
       apiAutoRetryOnEmpty: true,
+      apiAutoRetryOnShort: false,
+      apiAutoRetryMinChars: 50,
       apiAutoRetryOn429: false,
       apiAutoRetryOnTimeout: false,
       apiChannelQuotas: {},
@@ -562,6 +564,9 @@ export function loadStore() {
     settings.apiAutoRetryDelaySec = (!Number.isNaN(rawRetryDelay) && rawRetryDelay >= 2 && rawRetryDelay <= 60) ? Math.round(rawRetryDelay) : 4;
     settings.apiAutoRetryOnNetwork = raw.settings?.apiAutoRetryOnNetwork !== false;
     settings.apiAutoRetryOnEmpty = raw.settings?.apiAutoRetryOnEmpty !== false;
+    settings.apiAutoRetryOnShort = !!raw.settings?.apiAutoRetryOnShort;
+    const rawRetryMinChars = Number(raw.settings?.apiAutoRetryMinChars);
+    settings.apiAutoRetryMinChars = (!Number.isNaN(rawRetryMinChars) && rawRetryMinChars >= 1 && rawRetryMinChars <= 2000) ? Math.round(rawRetryMinChars) : 50;
     settings.apiAutoRetryOn429 = !!raw.settings?.apiAutoRetryOn429;
     settings.apiAutoRetryOnTimeout = !!raw.settings?.apiAutoRetryOnTimeout;
     const rawComp = (raw.settings && raw.settings.companionConfig) || {};
