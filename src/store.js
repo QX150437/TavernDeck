@@ -448,6 +448,9 @@ export const state = {
   extraLoadedBooks: {},
   panelOpen: false,
   liteOpen: false,
+  liteSearch: '',
+  liteSearchOpen: false,
+  liteEnabledOnly: false,
   activeGroupMenuId: null,
   groupSearch: {},
   groupPanelSearch: '',
@@ -1168,6 +1171,17 @@ export function toggleGroupLockedKey(groupId, itemKey) {
   else delete meta.lockedKeys;
   saveStore(state.store);
   return locked;
+}
+
+export function setGroupLockedKeys(groupId, keys) {
+  const found = findGroupNode(getActiveScheme().groups, groupId);
+  if (!found) return false;
+  const meta = (found.group.meta = found.group.meta || {});
+  const clean = Array.from(new Set((Array.isArray(keys) ? keys : []).filter(Boolean).map(String)));
+  if (clean.length > 0) meta.lockedKeys = clean;
+  else delete meta.lockedKeys;
+  saveStore(state.store);
+  return true;
 }
 
 export function saveSchemeScene(sceneData) {

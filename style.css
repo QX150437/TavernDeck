@@ -885,8 +885,15 @@
 .td-color-dot.active { border-color: var(--td-text); box-shadow: 0 0 0 2px var(--td-accent-soft); transform: scale(1.08); }
 
 .td-lite-scheme-sel { flex: 1 1 0; width: auto; height: 26px !important; min-height: 26px !important; max-height: 26px !important; font-size: 11.5px !important; padding: 0 6px !important; border-radius: 7px !important; }
+.td-lite-title { flex: 1 1 0; min-width: 0; font-size: 12px; font-weight: 700; color: var(--td-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 2px; }
+.td-lite-search-row { padding: 5px 7px; border-bottom: 1px solid var(--td-border); background: var(--td-bg-solid); flex-shrink: 0; }
+.td-lite-search-inp { height: 28px !important; font-size: 12px !important; padding: 0 26px 0 8px !important; border-radius: 8px !important; }
+.td-lite-items.is-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 2px 0; }
+.td-lite-items.is-segmented { display: flex; flex-wrap: wrap; gap: 3px; padding: 2px; border-radius: 8px; background: var(--td-surface); border: 1px solid var(--td-border); }
+.td-lite-chip { min-height: 28px; padding: 3px 7px; font-size: 11.5px; border-radius: 7px; gap: 4px; }
 .td-lite-divider { font-size: 11px; font-weight: 800; color: var(--td-text-muted); padding: 4px 4px 1px; border-bottom: 1px dashed var(--td-border); }
 .td-lite-item.is-combo { background: var(--td-accent-soft); }
+.td-lite-item.is-locked { background: rgba(245, 158, 11, 0.06); }
 
 /* === SECTION: 弹窗层与表单 === */
 .td-modal-layer, .td-preview-layer, .td-select-layer, .td-confirm-layer, .td-help-layer {

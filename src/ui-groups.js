@@ -306,6 +306,7 @@ export function renderGroupHtml(group, depth) {
     foldAdd ? `<button class='td-group-menu-btn' data-action='open-picker' data-group-id='${escapeHtml(group.id)}'>${ICONS.plus} 添加条目</button>` : '',
     foldSub ? `<button class='td-group-menu-btn' data-action='new-subgroup' data-group-id='${escapeHtml(group.id)}'>${ICONS.folderPlus} 子分组</button>` : '',
     foldEdit ? `<button class='td-group-menu-btn' data-action='edit-group' data-group-id='${escapeHtml(group.id)}'>${ICONS.edit} 编辑</button>` : '',
+    `<button class='td-group-menu-btn' data-action='gt-open-locks' data-group-id='${escapeHtml(group.id)}'>🔒 批量锁定</button>`,
     `<button class='td-group-menu-btn' data-action='gt-open-scenes' data-group-id='${escapeHtml(group.id)}'>${ICONS.sparkles} 场景</button>`,
     `<button class='td-group-menu-btn' data-action='gt-open-combos' data-group-id='${escapeHtml(group.id)}'>${ICONS.link} 复合</button>`,
     `<button class='td-group-menu-btn' data-action='gt-open-sort' data-group-id='${escapeHtml(group.id)}'>${ICONS.list} 排序</button>`,
@@ -554,7 +555,7 @@ export const groupsUiModule = {
         </div>
         <div class='td-modal-body td-picker-body' style='gap:8px;'>
           <div style='font-size:11.5px;color:var(--td-text-muted);line-height:1.45;'>
-            仅用于轻量模式显示精简名称，<strong>绝不修改原预设或条目</strong>。AI 生成时仅发送条目名称（不带正文，极省 token）。
+            用于轻量模式及主面板（开启「主面板短别名」后）显示精简名称，<strong>绝不修改原预设或条目</strong>。AI 生成仅发送条目名称，极省 token。
           </div>
           <div class='td-form-grid' style='gap:6px;flex-shrink:0;'>
             <select class='td-select' id='td-alias-api-select' style='height:30px;font-size:12px;'>${apiOpts}</select>
