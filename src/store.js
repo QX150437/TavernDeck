@@ -1,6 +1,7 @@
 import {
   STORAGE_KEY, SCHEMA_VERSION,
   getTTStore, hasTH, callTH, notify, genId, makeItemKey, cloneItemRef, logWarn, logError,
+  normToastSec, normToastMaxCount, normToastDedupeMode,
 } from './utils.js';
 import {
   SNAPSHOT_PAYLOADS_STORAGE_KEY,
@@ -325,9 +326,21 @@ export function createDefaultStore() {
       nativeToastTheme: 'glass',
       nativeToastPosition: 'top-right',
       nativeCompactToast: false,
+      nativeToastInfoSec: 0,
+      nativeToastWarnSec: 0,
+      nativeToastErrorSec: 0,
+      nativeToastMaxCount: 0,
+      nativeToastErrorSticky: false,
+      nativeToastDedupe: 'compact',
       tdToastTheme: 'panel',
       tdSilentToast: false,
       tdCompactToast: false,
+      tdToastInfoSec: 0,
+      tdToastWarnSec: 0,
+      tdToastErrorSec: 0,
+      tdToastMaxCount: 0,
+      tdToastErrorSticky: false,
+      tdToastDedupe: 'compact',
       showOrb: true,
       orbAutoEdge: true,
       liteMode: false,
@@ -510,9 +523,21 @@ export function loadStore() {
       settings.nativeToastPosition = 'top-right';
     }
     settings.nativeCompactToast = !!settings.nativeCompactToast;
+    settings.nativeToastInfoSec = normToastSec(raw.settings?.nativeToastInfoSec);
+    settings.nativeToastWarnSec = normToastSec(raw.settings?.nativeToastWarnSec);
+    settings.nativeToastErrorSec = normToastSec(raw.settings?.nativeToastErrorSec);
+    settings.nativeToastMaxCount = normToastMaxCount(raw.settings?.nativeToastMaxCount);
+    settings.nativeToastErrorSticky = !!raw.settings?.nativeToastErrorSticky;
+    settings.nativeToastDedupe = normToastDedupeMode(raw.settings?.nativeToastDedupe);
     if (!settings.tdToastTheme) settings.tdToastTheme = 'panel';
     settings.tdSilentToast = !!settings.tdSilentToast;
     settings.tdCompactToast = !!settings.tdCompactToast;
+    settings.tdToastInfoSec = normToastSec(raw.settings?.tdToastInfoSec);
+    settings.tdToastWarnSec = normToastSec(raw.settings?.tdToastWarnSec);
+    settings.tdToastErrorSec = normToastSec(raw.settings?.tdToastErrorSec);
+    settings.tdToastMaxCount = normToastMaxCount(raw.settings?.tdToastMaxCount);
+    settings.tdToastErrorSticky = !!raw.settings?.tdToastErrorSticky;
+    settings.tdToastDedupe = normToastDedupeMode(raw.settings?.tdToastDedupe);
     settings.toolsLayout = normalizeToolsLayout(raw.settings?.toolsLayout);
     settings.collapsedGroupItems = Object.assign(
       {},
