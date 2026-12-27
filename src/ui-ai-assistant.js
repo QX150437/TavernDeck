@@ -479,19 +479,19 @@ function renderSharedAiApiFieldsHtml() {
     <div class='td-form-grid'>
       <div class='td-field'>
         <span class='td-label' style='font-size:11.5px;'>API 连接</span>
-        <select class='td-select' id='td-ai-api-select' style='width:100%;min-width:0;height:34px;font-size:12.5px;'>${apiOpts}</select>
+        <select class='td-select' id='td-ai-api-select'>${apiOpts}</select>
       </div>
       <div class='td-field'>
         <span class='td-label' style='font-size:11.5px;'>模型名</span>
         <div style='display:flex;gap:5px;align-items:center;'>
-          <select class='td-select' id='td-ai-model-select' style='flex:1;min-width:0;height:34px;font-size:12.5px;'>${modelOpts}</select>
-          <button type='button' class='td-btn sm' data-action='ai-fetch-models' style='height:34px;flex-shrink:0;' ${fetching ? 'disabled' : ''}>${fetching ? '拉取中...' : '拉取'}</button>
+          <select class='td-select' id='td-ai-model-select' style='flex:1 1 0;width:auto;'>${modelOpts}</select>
+          <button type='button' class='td-btn sm' data-action='ai-fetch-models' style='height:30px;flex-shrink:0;' ${fetching ? 'disabled' : ''}>${fetching ? '拉取中...' : '拉取'}</button>
         </div>
       </div>
     </div>
     <div class='td-field'>
       <span class='td-label' style='font-size:11.5px;'>破甲预设（NSFW 场景可选）</span>
-      <select class='td-select' id='td-ai-jailbreak-preset' style='width:100%;min-width:0;'>${jbOpts}</select>
+      <select class='td-select' id='td-ai-jailbreak-preset'>${jbOpts}</select>
     </div>`;
 }
 

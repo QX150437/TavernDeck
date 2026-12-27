@@ -15,7 +15,7 @@ import {
 } from './api-monitor-utils.js';
 import {
   initAutoRetryHooks, getAutoRetryConfig, getAutoRetryCount, getLastManualStopAt,
-  markManualStop, cancelAutoRetry, classifyRetryKind, formatAutoRetryReason,
+  isAutoRetryPending, markManualStop, cancelAutoRetry, classifyRetryKind, formatAutoRetryReason,
   stopMainChatForTimeoutRetry, retryMainChatRequest, executeAutoRetryNow,
   scheduleAutoRetry, onAutoRetryGenStarted,
 } from './api-auto-retry.js';
@@ -115,6 +115,9 @@ initAutoRetryHooks({
   showBubble: (payload, autoHideMs) => showOrbBubble(payload, autoHideMs),
   updateBubbleText: (reqId, msg, title) => updateActiveBubbleText(reqId, msg, title),
   hideBubble: () => hideOrbBubble(),
+  hideRetryBubble: () => {
+    if (currentBubble?.canCancelRetry) hideOrbBubble();
+  },
   snapshotRecord: (rec) => snapshotRecord(rec),
 });
 
@@ -861,7 +864,7 @@ function finishRequest(rec, wasAbort = false) {
   stopWatchdogIfIdle();
 
   if (!wasAbort && !rec.stoppedForRetry) checkCompletionSignals(rec);
-  if (rec.isMainChat && !wasAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300) {
+  if (rec.isMainChat && !wasAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300 && !isAutoRetryPending()) {
     cancelAutoRetry(true);
   }
   if (!rec.outcome) {
