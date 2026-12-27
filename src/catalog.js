@@ -1,9 +1,9 @@
 import {
   SCOPE_LABELS,
-  getST, hasTH, callTH, notify, makeItemKey, logInfo, logWarn, logError,
+  getST, hasTH, callTH, notify, genId, makeItemKey, cloneItemRef, logInfo, logWarn, logError,
 } from './utils.js';
 import { recordOpStep } from './dev-tools.js';
-import { state, saveStore, getActiveScheme, getSchemeSources, findGroupPath } from './store.js';
+import { state, saveStore, getActiveScheme, getSchemeSources, findGroupNode, findGroupPath } from './store.js';
 
 let mutationQueue = Promise.resolve();
 let pendingMutationOps = 0;
@@ -13,11 +13,63 @@ let pendingRefreshWb = false;
 let pendingRefreshScript = false;
 let pendingRefreshRegex = false;
 
+const toggleUndoStack = [];
+const MAX_TOGGLE_UNDO = 10;
+
+export function getToggleUndoInfo() {
+  if (toggleUndoStack.length === 0) return null;
+  const top = toggleUndoStack[toggleUndoStack.length - 1];
+  return { label: top.label, count: top.prevStates.length, depth: toggleUndoStack.length };
+}
+
+export function clearToggleUndo() {
+  toggleUndoStack.length = 0;
+}
+
+function recordUndoFromMutations(label, mutations) {
+  if (!Array.isArray(mutations) || mutations.length === 0) return;
+  const prevStates = [];
+  const seen = new Set();
+  mutations.forEach((m) => {
+    const k = makeItemKey(m.ref);
+    if (seen.has(k)) return;
+    const item = state.catalog.byKey.get(k);
+    if (!item) return;
+    const prevEnabled = !!item.enabled;
+    const nextEnabled = !!m.enabled;
+    if (prevEnabled === nextEnabled) return;
+    seen.add(k);
+    prevStates.push({ ref: cloneItemRef(item.ref) || m.ref, enabled: prevEnabled });
+  });
+  if (prevStates.length === 0) return;
+  toggleUndoStack.push({ label: String(label || '开关变更'), prevStates, ts: Date.now() });
+  if (toggleUndoStack.length > MAX_TOGGLE_UNDO) toggleUndoStack.shift();
+}
+
+export function undoLastToggleMutation() {
+  if (toggleUndoStack.length === 0) {
+    notify('info', '暂无可撤销的开关操作');
+    return Promise.resolve(false);
+  }
+  const top = toggleUndoStack.pop();
+  const muts = top.prevStates.map((p) => ({ ref: p.ref, enabled: p.enabled }));
+  return applyItemMutations(muts).then((ok) => {
+    if (ok) notify('success', `已撤销「${top.label}」（恢复 ${muts.length} 项）`);
+    return ok;
+  });
+}
+
 function collectWorldbooksFromGroups(groups, set) {
   if (!Array.isArray(groups)) return;
   groups.forEach((g) => {
     (g.items || []).forEach((it) => {
       if (it && it.type === 'worldbook' && it.book) set.add(it.book);
+    });
+    if (g.meta?.rule?.source === 'worldbook' && g.meta.rule.book) set.add(g.meta.rule.book);
+    (g.meta?.combos || []).forEach((cb) => {
+      (cb.refs || []).forEach((it) => {
+        if (it && it.type === 'worldbook' && it.book) set.add(it.book);
+      });
     });
     if (Array.isArray(g.children)) collectWorldbooksFromGroups(g.children, set);
   });
@@ -561,13 +613,159 @@ export function resolveGroupItemStatus(ref, scheme = getActiveScheme()) {
   };
 }
 
+export function isItemLockedInGroup(group, itemKey) {
+  return !!(group?.meta?.lockedKeys && Array.isArray(group.meta.lockedKeys) && group.meta.lockedKeys.includes(itemKey));
+}
+
+export function resolveDynamicRuleItems(rule) {
+  if (!rule || typeof rule !== 'object' || !rule.source) return [];
+  let candidates = [];
+  if (rule.source === 'preset') {
+    candidates = state.catalog.preset || [];
+  } else if (rule.source === 'worldbook') {
+    (state.catalog.worldbook.groups || []).forEach((g) => {
+      if (rule.book && g.bookName !== rule.book) return;
+      (g.items || []).forEach((it) => candidates.push(it));
+    });
+    if (rule.strategy) {
+      candidates = candidates.filter((it) => {
+        const strat = it.raw?.strategy?.type || (it.raw?.constant ? 'constant' : (it.raw?.vectorized ? 'vectorized' : 'selective'));
+        return strat === rule.strategy;
+      });
+    }
+  } else if (rule.source === 'script') {
+    (state.catalog.script || []).forEach((g) => {
+      (g.items || []).forEach((it) => {
+        if (rule.scope && it.scope !== rule.scope) return;
+        candidates.push(it);
+      });
+    });
+  } else if (rule.source === 'regex') {
+    (state.catalog.regex || []).forEach((g) => {
+      (g.items || []).forEach((it) => {
+        if (rule.scope && it.scope !== rule.scope) return;
+        candidates.push(it);
+      });
+    });
+  }
+
+  const kw = (rule.keyword || '').trim().toLowerCase();
+  if (kw) {
+    candidates = candidates.filter((it) => {
+      const hay = `${it.name || ''} ${it.key || ''} ${it.folder || ''}`.toLowerCase();
+      return hay.includes(kw);
+    });
+  }
+
+  const rxStr = (rule.regex || '').trim();
+  if (rxStr) {
+    let re = null;
+    try { re = new RegExp(rxStr, 'i'); } catch (e) { return []; }
+    candidates = candidates.filter((it) => re.test(`${it.name || ''} ${it.folder || ''}`));
+  }
+
+  return candidates;
+}
+
+export function getGroupEffectiveRefs(group) {
+  const seen = new Set();
+  const out = [];
+  (group?.items || []).forEach((ref) => {
+    const k = ref?.key || makeItemKey(ref);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    out.push({ ref, key: k, isRule: false });
+  });
+  if (group?.meta?.rule) {
+    resolveDynamicRuleItems(group.meta.rule).forEach((it) => {
+      if (!it || seen.has(it.key)) return;
+      seen.add(it.key);
+      out.push({ ref: it.ref, key: it.key, isRule: true });
+    });
+  }
+  return out;
+}
+
+export function getGroupSubtreeStats(group, activeScheme = getActiveScheme()) {
+  let directTotal = 0;
+  let directValid = 0;
+  let directActive = 0;
+  let directIssues = 0;
+
+  if (group && group.meta?.kind !== 'divider') {
+    const refs = getGroupEffectiveRefs(group);
+    directTotal = refs.length;
+    refs.forEach(({ ref }) => {
+      const st = resolveGroupItemStatus(ref, activeScheme);
+      if (st.entry) {
+        directValid++;
+        if (st.entry.enabled) directActive++;
+      } else {
+        directIssues++;
+      }
+    });
+  }
+
+  let childTotal = 0;
+  let childValid = 0;
+  let childActive = 0;
+  let childIssues = 0;
+  const children = group?.children || [];
+  children.forEach((cg) => {
+    const sub = getGroupSubtreeStats(cg, activeScheme);
+    childTotal += sub.total;
+    childValid += sub.valid;
+    childActive += sub.active;
+    childIssues += sub.issues;
+  });
+
+  return {
+    directTotal,
+    directValid,
+    directActive,
+    directIssues,
+    childTotal,
+    childValid,
+    childActive,
+    childIssues,
+    total: directTotal + childTotal,
+    valid: directValid + childValid,
+    active: directActive + childActive,
+    issues: directIssues + childIssues,
+    hasChildren: children.length > 0,
+  };
+}
+
+export function getComboStatus(combo, activeScheme = getActiveScheme()) {
+  const refs = combo?.refs || [];
+  let valid = 0;
+  let active = 0;
+  refs.forEach((ref) => {
+    const st = resolveGroupItemStatus(ref, activeScheme);
+    if (st.entry) {
+      valid++;
+      if (st.entry.enabled) active++;
+    }
+  });
+  const stateLabel = valid === 0 ? 'empty' : (active === valid ? 'on' : (active > 0 ? 'partial' : 'off'));
+  return { total: refs.length, valid, active, state: stateLabel };
+}
+
+function collectLockedKeySetInScheme(groups, out = new Set()) {
+  (groups || []).forEach((g) => {
+    (g.meta?.lockedKeys || []).forEach((k) => out.add(k));
+    if (Array.isArray(g.children)) collectLockedKeySetInScheme(g.children, out);
+  });
+  return out;
+}
+
 function collectSubtreeDisableMutations(node, mutationMap, activeScheme = getActiveScheme()) {
   if (!node) return false;
   let storeChanged = false;
-  const validRows = (node.items || [])
-    .map((ref) => {
+  const validRows = getGroupEffectiveRefs(node)
+    .map(({ ref }) => {
       const st = resolveGroupItemStatus(ref, activeScheme);
-      return st.entry ? { refKey: st.key, entry: st.entry } : null;
+      return st.entry ? { refKey: st.key, entry: st.entry, locked: isItemLockedInGroup(node, st.key) } : null;
     })
     .filter(Boolean);
 
@@ -581,6 +779,7 @@ function collectSubtreeDisableMutations(node, mutationMap, activeScheme = getAct
   }
 
   validRows.forEach((r) => {
+    if (r.locked) return;
     if (!mutationMap.has(r.entry.key)) {
       mutationMap.set(r.entry.key, { ref: r.entry.ref, enabled: false });
     }
@@ -615,8 +814,13 @@ export function toggleEntryInGroup(groupId, itemKey) {
   const path = findGroupPath(activeScheme.groups, groupId);
   if (!path) return Promise.resolve(false);
   const group = path[path.length - 1];
-  const refInGroup = (group.items || []).find((it) => (it.key || makeItemKey(it)) === itemKey);
-  const resolved = resolveGroupItemStatus(refInGroup || { key: itemKey }, activeScheme);
+  if (isItemLockedInGroup(group, itemKey)) {
+    notify('warning', '该条目已锁定防误触，请先在菜单中解锁后再切换');
+    return Promise.resolve(false);
+  }
+  const refs = getGroupEffectiveRefs(group);
+  const refObj = refs.find((r) => r.key === itemKey);
+  const resolved = resolveGroupItemStatus(refObj ? refObj.ref : { key: itemKey }, activeScheme);
   if (resolved.blockedReason) {
     notify('warning', resolved.blockedReason);
     return Promise.resolve(false);
@@ -627,20 +831,56 @@ export function toggleEntryInGroup(groupId, itemKey) {
     return Promise.resolve(false);
   }
   const nextEnabled = !targetItem.enabled;
+  if (!nextEnabled && group.mode === 'single' && group.meta?.required) {
+    const defKey = group.meta?.defaultKey;
+    if (defKey && defKey !== itemKey) {
+      const defRef = refs.find((r) => r.key === defKey);
+      const defSt = defRef ? resolveGroupItemStatus(defRef.ref, activeScheme) : null;
+      if (defSt?.entry) {
+        const muts = [];
+        refs.forEach((r) => {
+          const st = resolveGroupItemStatus(r.ref, activeScheme);
+          if (!st.entry) return;
+          if (r.key !== defKey && isItemLockedInGroup(group, r.key)) return;
+          muts.push({ ref: st.entry.ref, enabled: r.key === defKey });
+        });
+        recordUndoFromMutations(`回落默认 · ${group.name}`, muts);
+        return applyItemMutations(muts);
+      }
+    }
+    notify('warning', `单选分组「${group.name}」已开启“至少保留一项”，请直接点选其他选项`);
+    return Promise.resolve(false);
+  }
+
   const mutationMap = new Map();
   if (nextEnabled && collectExclusiveSiblingDisableMutations(path, mutationMap, activeScheme)) {
     saveStore(state.store);
   }
   if (group.mode === 'single') {
-    (group.items || []).forEach((ref) => {
-      const st = resolveGroupItemStatus(ref, activeScheme);
+    refs.forEach((r) => {
+      const st = resolveGroupItemStatus(r.ref, activeScheme);
       if (!st.entry) return;
+      if (st.key !== itemKey && isItemLockedInGroup(group, st.key)) return;
       mutationMap.set(st.entry.key, { ref: st.entry.ref, enabled: st.key === itemKey ? nextEnabled : false });
     });
   } else {
     mutationMap.set(targetItem.key, { ref: targetItem.ref, enabled: nextEnabled });
   }
-  return applyItemMutations(Array.from(mutationMap.values()));
+  const mutList = Array.from(mutationMap.values());
+  recordUndoFromMutations(`${nextEnabled ? '开启' : '关闭'}「${targetItem.name}」`, mutList);
+  return applyItemMutations(mutList);
+}
+
+function collectGroupCascadeRows(node, out, activeScheme, includeChildren) {
+  getGroupEffectiveRefs(node).forEach(({ ref, key }) => {
+    const st = resolveGroupItemStatus(ref, activeScheme);
+    if (st.entry) {
+      out.push({ refKey: key, entry: st.entry, locked: isItemLockedInGroup(node, key) });
+    }
+  });
+  if (includeChildren && Array.isArray(node.children)) {
+    node.children.forEach((cg) => collectGroupCascadeRows(cg, out, activeScheme, true));
+  }
 }
 
 export function toggleMultiGroupAll(groupId) {
@@ -649,20 +889,29 @@ export function toggleMultiGroupAll(groupId) {
   if (!path) return Promise.resolve(false);
   const group = path[path.length - 1];
   if (group.mode !== 'multi') return Promise.resolve(false);
-  const validRows = (group.items || [])
-    .map((ref) => {
-      const st = resolveGroupItemStatus(ref, activeScheme);
-      return st.entry ? { refKey: st.key, entry: st.entry } : null;
-    })
-    .filter(Boolean);
+
+  const cascade = !!group.meta?.cascadeChildren;
+  const rawRows = [];
+  collectGroupCascadeRows(group, rawRows, activeScheme, cascade);
+  const byEntryKey = new Map();
+  rawRows.forEach((r) => {
+    const prev = byEntryKey.get(r.entry.key);
+    if (!prev) byEntryKey.set(r.entry.key, r);
+    else if (r.locked) prev.locked = true;
+  });
+  const validRows = Array.from(byEntryKey.values());
   if (validRows.length === 0) {
-    notify('info', '该分组暂无可直接控制的条目');
+    notify('info', cascade ? '该分组及子分组暂无可直接控制的条目' : '该分组暂无可直接控制的条目');
     return Promise.resolve(false);
   }
 
   const isMemory = !!group.meta?.memoryToggle;
+  const unlockedRows = validRows.filter((r) => !r.locked);
   const activeRows = validRows.filter((r) => !!r.entry.enabled);
-  const targetState = isMemory ? activeRows.length === 0 : !validRows.every((r) => !!r.entry.enabled);
+  const activeUnlocked = unlockedRows.filter((r) => !!r.entry.enabled);
+  const targetState = isMemory
+    ? activeUnlocked.length === 0
+    : !unlockedRows.every((r) => !!r.entry.enabled) && unlockedRows.length > 0;
 
   const mutationMap = new Map();
   let storeChanged = false;
@@ -676,6 +925,7 @@ export function toggleMultiGroupAll(groupId) {
       : null;
     const hasValidSaved = !!savedSet && validRows.some((r) => savedSet.has(r.refKey) || savedSet.has(r.entry.key));
     validRows.forEach((r) => {
+      if (r.locked) return;
       mutationMap.set(r.entry.key, {
         ref: r.entry.ref,
         enabled: hasValidSaved ? (savedSet.has(r.refKey) || savedSet.has(r.entry.key)) : true,
@@ -688,12 +938,320 @@ export function toggleMultiGroupAll(groupId) {
       storeChanged = true;
     }
     validRows.forEach((r) => {
+      if (r.locked) return;
       mutationMap.set(r.entry.key, { ref: r.entry.ref, enabled: false });
     });
   }
 
   if (storeChanged) saveStore(state.store);
-  return applyItemMutations(Array.from(mutationMap.values()));
+  const mutList = Array.from(mutationMap.values());
+  const lockedSkipped = validRows.length - unlockedRows.length;
+  recordUndoFromMutations(`${targetState ? '开启' : '关闭'}组「${group.name}」`, mutList);
+  return applyItemMutations(mutList).then((ok) => {
+    if (ok && !targetState && lockedSkipped > 0) {
+      notify('info', `已跳过 ${lockedSkipped} 个已锁定条目`);
+    }
+    return ok;
+  });
+}
+
+export function toggleComboInGroup(groupId, comboId) {
+  const activeScheme = getActiveScheme();
+  const path = findGroupPath(activeScheme.groups, groupId);
+  if (!path) return Promise.resolve(false);
+  const group = path[path.length - 1];
+  const combo = (group.meta?.combos || []).find((c) => c.id === comboId);
+  if (!combo) return Promise.resolve(false);
+  const validEntries = (combo.refs || [])
+    .map((ref) => resolveGroupItemStatus(ref, activeScheme).entry)
+    .filter(Boolean);
+  if (validEntries.length === 0) {
+    notify('warning', `复合开关「${combo.name}」暂无可用条目`);
+    return Promise.resolve(false);
+  }
+  const allOn = validEntries.every((e) => !!e.enabled);
+  const targetState = !allOn;
+  const mutationMap = new Map();
+  if (targetState && collectExclusiveSiblingDisableMutations(path, mutationMap, activeScheme)) {
+    saveStore(state.store);
+  }
+  validEntries.forEach((entry) => {
+    if (!targetState && isItemLockedInGroup(group, entry.key)) return;
+    mutationMap.set(entry.key, { ref: entry.ref, enabled: targetState });
+  });
+  const mutList = Array.from(mutationMap.values());
+  recordUndoFromMutations(`复合「${combo.name}」`, mutList);
+  return applyItemMutations(mutList);
+}
+
+export function captureStatesForScope(groupId = null, includeChildren = true) {
+  const scheme = getActiveScheme();
+  const states = {};
+  const collectNode = (node) => {
+    if (!node || node.meta?.kind === 'divider') return;
+    getGroupEffectiveRefs(node).forEach(({ ref, key }) => {
+      const st = resolveGroupItemStatus(ref, scheme);
+      if (st.entry) states[key] = !!st.entry.enabled;
+    });
+    (node.meta?.combos || []).forEach((cb) => {
+      (cb.refs || []).forEach((ref) => {
+        const st = resolveGroupItemStatus(ref, scheme);
+        if (st.entry) states[st.key] = !!st.entry.enabled;
+      });
+    });
+    if (includeChildren && Array.isArray(node.children)) {
+      node.children.forEach(collectNode);
+    }
+  };
+  if (groupId) {
+    const found = findGroupNode(scheme.groups, groupId);
+    if (found) collectNode(found.group);
+  } else {
+    (scheme.groups || []).forEach(collectNode);
+  }
+  return states;
+}
+
+export function getSceneMatchStatus(scene, activeScheme = getActiveScheme()) {
+  const entries = Object.entries(scene?.states || {});
+  if (entries.length === 0) return 'empty';
+  let valid = 0;
+  let matched = 0;
+  entries.forEach(([key, targetOn]) => {
+    const st = resolveGroupItemStatus({ key }, activeScheme);
+    if (!st.entry) {
+      const direct = state.catalog.byKey.get(key);
+      if (!direct) return;
+      valid++;
+      if (!!direct.enabled === !!targetOn) matched++;
+      return;
+    }
+    valid++;
+    if (!!st.entry.enabled === !!targetOn) matched++;
+  });
+  if (valid === 0) return 'empty';
+  if (matched === valid) return 'exact';
+  return matched > 0 ? 'partial' : 'none';
+}
+
+export function applySceneStates(scene, scopeGroupId = null) {
+  if (!scene || typeof scene.states !== 'object') return Promise.resolve(false);
+  const scheme = getActiveScheme();
+  const lockedSet = collectLockedKeySetInScheme(scheme.groups);
+  const muts = [];
+  let missing = 0;
+  let skippedLocked = 0;
+  Object.entries(scene.states).forEach(([key, targetOn]) => {
+    const entry = state.catalog.byKey.get(key);
+    if (!entry) { missing++; return; }
+    if (!targetOn && (lockedSet.has(key) || lockedSet.has(entry.key))) {
+      skippedLocked++;
+      return;
+    }
+    muts.push({ ref: entry.ref, enabled: !!targetOn });
+  });
+  if (muts.length === 0) {
+    notify('warning', `场景「${scene.name}」没有可应用的有效条目`);
+    return Promise.resolve(false);
+  }
+  recordUndoFromMutations(`场景「${scene.name}」`, muts);
+  return applyItemMutations(muts).then((ok) => {
+    if (ok) {
+      const extras = [];
+      if (skippedLocked > 0) extras.push(`跳过锁定 ${skippedLocked} 项`);
+      if (missing > 0) extras.push(`未找到 ${missing} 项`);
+      notify('success', `已切换${scopeGroupId ? '组内' : ''}场景「${scene.name}」${extras.length ? `（${extras.join('，')}）` : ''}`);
+    }
+    return ok;
+  });
+}
+
+function normalizeFuzzyName(str) {
+  return String(str || '').toLowerCase().replace(/[\s_\-—·【】[\]()（）:：.,，。!！?？]/g, '');
+}
+
+function findFuzzyCandidatesForMissingRef(ref) {
+  const targetName = String(ref?.name || ref?.id || '');
+  const normT = normalizeFuzzyName(targetName);
+  if (!normT) return [];
+  let pool = [];
+  if (ref.type === 'preset') pool = state.catalog.preset || [];
+  else if (ref.type === 'worldbook') {
+    (state.catalog.worldbook.groups || []).forEach((g) => {
+      if (!ref.book || g.bookName === ref.book) pool.push(...(g.items || []));
+    });
+    if (pool.length === 0) (state.catalog.worldbook.groups || []).forEach((g) => pool.push(...(g.items || [])));
+  } else if (ref.type === 'script') {
+    (state.catalog.script || []).forEach((g) => pool.push(...(g.items || [])));
+  } else if (ref.type === 'regex') {
+    (state.catalog.regex || []).forEach((g) => pool.push(...(g.items || [])));
+  }
+
+  const scored = [];
+  pool.forEach((item) => {
+    const normC = normalizeFuzzyName(item.name || item.key);
+    if (!normC) return;
+    let score = 0;
+    if (normC === normT) score = 100;
+    else if (normC.includes(normT) || normT.includes(normC)) {
+      score = Math.round(70 + (Math.min(normC.length, normT.length) / Math.max(normC.length, normT.length)) * 25);
+    } else {
+      const setA = new Set(normT.split(''));
+      let hit = 0;
+      normC.split('').forEach((ch) => { if (setA.has(ch)) hit++; });
+      const ratio = hit / Math.max(1, Math.max(normT.length, normC.length));
+      if (ratio >= 0.45) score = Math.round(ratio * 65);
+    }
+    if (score >= 30) scored.push({ item, score });
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, 3);
+}
+
+export function scanSchemeIssues(scheme = getActiveScheme()) {
+  const issues = [];
+  const walk = (groups) => {
+    (groups || []).forEach((g) => {
+      if (g.meta?.kind !== 'divider') {
+        (g.items || []).forEach((ref) => {
+          const st = resolveGroupItemStatus(ref, scheme);
+          if (st.entry) return;
+          const isBlocked = !!st.blockedReason;
+          issues.push({
+            groupId: g.id,
+            groupName: g.name,
+            itemKey: st.key,
+            ref,
+            kind: isBlocked ? 'blocked' : 'missing',
+            reason: st.blockedReason || '未在当前目录中找到该条目',
+            suggestions: isBlocked ? [] : findFuzzyCandidatesForMissingRef(ref),
+          });
+        });
+      }
+      if (Array.isArray(g.children)) walk(g.children);
+    });
+  };
+  walk(scheme?.groups || []);
+  return issues;
+}
+
+function isPresetDividerName(name) {
+  const s = String(name || '').trim();
+  if (!s) return false;
+  if (/^[=═\-─━*_~#◆◇●○★☆■□✦✧▶▷▸►•]{2,}/.test(s)) return true;
+  if (/^【[^】]{1,24}】$/.test(s) || /^\[[^\]]{1,24}\]$/.test(s)) return true;
+  if (/[=═─━]{3,}\s*$/.test(s)) return true;
+  return false;
+}
+
+function cleanDividerTitle(name) {
+  return String(name || '')
+    .replace(/^[=═\-─━*_~#◆◇●○★☆■□✦✧▶▷▸►•\s【[]+/, '')
+    .replace(/[=═\-─━*_~#◆◇●○★☆■□✦✧\s】\]]+$/, '')
+    .trim() || String(name || '').trim();
+}
+
+export function buildSmartGroupsFromPreset() {
+  const list = state.catalog.preset || [];
+  if (list.length === 0) return [];
+  const drafts = [];
+  let cur = null;
+  list.forEach((it) => {
+    if (isPresetDividerName(it.name)) {
+      cur = {
+        id: genId(),
+        name: cleanDividerTitle(it.name),
+        mode: 'multi',
+        collapsed: false,
+        items: [],
+        children: [],
+        meta: {},
+      };
+      drafts.push(cur);
+    } else {
+      if (!cur) {
+        cur = {
+          id: genId(),
+          name: '未分段条目',
+          mode: 'multi',
+          collapsed: false,
+          items: [],
+          children: [],
+          meta: {},
+        };
+        drafts.push(cur);
+      }
+      cur.items.push(cloneItemRef(it.ref));
+    }
+  });
+  return drafts.filter((g) => g.items.length > 0);
+}
+
+export function buildSmartGroupsFromScripts() {
+  const drafts = [];
+  const folderMap = new Map();
+  (state.catalog.script || []).forEach((sec) => {
+    const scopeGroup = {
+      id: genId(),
+      name: sec.title,
+      mode: 'multi',
+      collapsed: false,
+      items: [],
+      children: [],
+      meta: {},
+    };
+    (sec.items || []).forEach((it) => {
+      if (!it.folder) {
+        scopeGroup.items.push(cloneItemRef(it.ref));
+        return;
+      }
+      const fk = `${sec.scopeKey}::${it.folder}`;
+      if (!folderMap.has(fk)) {
+        const fg = {
+          id: genId(),
+          name: it.folder,
+          mode: 'multi',
+          collapsed: false,
+          items: [],
+          children: [],
+          meta: {},
+        };
+        folderMap.set(fk, fg);
+        scopeGroup.children.push(fg);
+      }
+      folderMap.get(fk).items.push(cloneItemRef(it.ref));
+    });
+    if (scopeGroup.items.length > 0 || scopeGroup.children.length > 0) drafts.push(scopeGroup);
+  });
+  return drafts;
+}
+
+export function buildSmartGroupsFromWorldbooks() {
+  return (state.catalog.worldbook.groups || [])
+    .filter((g) => (g.items || []).length > 0)
+    .map((g) => ({
+      id: genId(),
+      name: g.bookName || g.title,
+      mode: 'multi',
+      collapsed: false,
+      items: g.items.map((it) => cloneItemRef(it.ref)).filter(Boolean),
+      children: [],
+      meta: { note: g.title },
+    }));
+}
+
+export function buildSmartGroupsFromRegex() {
+  return (state.catalog.regex || [])
+    .filter((g) => (g.items || []).length > 0)
+    .map((g) => ({
+      id: genId(),
+      name: g.title,
+      mode: 'multi',
+      collapsed: false,
+      items: g.items.map((it) => cloneItemRef(it.ref)).filter(Boolean),
+      children: [],
+      meta: {},
+    }));
 }
 
 export async function saveEditedEntry(itemKey, fields) {

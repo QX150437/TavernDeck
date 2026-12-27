@@ -1,0 +1,898 @@
+import {
+  TYPE_LABELS, escapeHtml, genId, makeItemKey, cloneItemRef, notify, copyToClipboard,
+} from './utils.js';
+import {
+  state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, findGroupNode,
+  setActiveSchemeId, setAllGroupsCollapsed, duplicateGroup, copyOrMoveGroupToScheme,
+  addItemRefToGroup, reorderGroupItemsByKeys, saveSchemeScene, deleteSchemeScene,
+  saveGroupScene, deleteGroupScene, saveGroupCombo, deleteGroupCombo,
+  rebindGroupItemRef, cleanIssuesInScheme, insertGroupsIntoScheme,
+  buildGroupOrSchemeExport, importGroupOrSchemePayload,
+} from './store.js';
+import {
+  resolveGroupItemStatus, getToggleUndoInfo, undoLastToggleMutation,
+  captureStatesForScope, getSceneMatchStatus, applySceneStates, scanSchemeIssues,
+  buildSmartGroupsFromPreset, buildSmartGroupsFromScripts,
+  buildSmartGroupsFromWorldbooks, buildSmartGroupsFromRegex,
+  refreshAllCatalogs,
+} from './catalog.js';
+import { ICONS, uiCtx, confirmBySetting, withBtnLoading } from './ui-common.js';
+
+const COLOR_PRESETS = ['', '#6366f1', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4', '#8b5cf6'];
+
+function downloadJsonFile(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 150);
+}
+
+function collectFlatGroups(groups, depth = 0, out = []) {
+  (groups || []).forEach((g) => {
+    if (g.meta?.kind !== 'divider') out.push({ id: g.id, name: g.name, depth, group: g });
+    if (Array.isArray(g.children) && g.children.length > 0) collectFlatGroups(g.children, depth + 1, out);
+  });
+  return out;
+}
+
+function ensureGroupPanelSettings() {
+  state.store.settings.groupPanel = state.store.settings.groupPanel || {
+    showQuickBar: true,
+    useAliasInMain: false,
+    chipCols: 'auto',
+  };
+  return state.store.settings.groupPanel;
+}
+
+export function renderScenesBarHtml(scenes, scopeGroupId = null, scheme = getActiveScheme()) {
+  if (!Array.isArray(scenes) || scenes.length === 0) return '';
+  const chips = scenes.map((sc) => {
+    const match = getSceneMatchStatus(sc, scheme);
+    const dotHtml = sc.color ? `<span class='td-scene-dot' style='background:${escapeHtml(sc.color)};'></span>` : '';
+    const scopeAttr = scopeGroupId ? `data-group-id='${escapeHtml(scopeGroupId)}'` : '';
+    const tip = match === 'exact' ? '当前完全匹配' : (match === 'partial' ? '部分匹配' : '未激活');
+    return `
+      <button type='button' class='td-scene-pill ${match === 'exact' ? 'is-exact' : (match === 'partial' ? 'is-partial' : '')}' data-action='gt-apply-scene' data-scene-id='${escapeHtml(sc.id)}' ${scopeAttr} title='切换场景「${escapeHtml(sc.name)}」(${tip})'>
+        ${dotHtml}<span>${escapeHtml(sc.name)}</span>
+      </button>`;
+  }).join('');
+  return `
+    <div class='td-scenes-strip ${scopeGroupId ? 'is-in-group' : ''}' data-scroll-bar='${scopeGroupId ? `scenes-${scopeGroupId}` : 'scenes-scheme'}'>
+      <span class='td-scenes-label'>场景</span>
+      ${chips}
+      <button type='button' class='td-scene-manage-btn' data-action='gt-open-scenes' ${scopeGroupId ? `data-group-id='${escapeHtml(scopeGroupId)}'` : ''} title='管理快捷场景'>${ICONS.settings}</button>
+    </div>`;
+}
+
+export function renderQuickBarHtml() {
+  const gp = ensureGroupPanelSettings();
+  if (gp.showQuickBar === false) return '';
+  const vis = getVisibleSchemes(state.presetName);
+  const activeScheme = getActiveScheme();
+  const q = state.groupPanelSearch || '';
+  const filter = state.groupPanelFilter || 'all';
+  const undoInfo = getToggleUndoInfo();
+  const issues = scanSchemeIssues(activeScheme);
+  const schemeOpts = vis.schemes.map((s) => (
+    `<option value='${escapeHtml(s.id)}' ${s.id === activeScheme.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
+  )).join('');
+
+  return `
+    <div class='td-quickbar'>
+      <div class='td-quickbar-row'>
+        <select class='td-select td-quickbar-scheme' id='td-quick-scheme-select' title='快速切换方案'>${schemeOpts}</select>
+        <div class='td-search-input-wrap td-quickbar-search-wrap'>
+          <input class='td-search-input td-quickbar-search' id='td-group-global-search' type='text' placeholder='搜索组名/条目/别名...' value='${escapeHtml(q)}' />
+          ${q ? `<button type='button' class='td-search-clear' data-action='gt-clear-global-search' title='清空'>${ICONS.close}</button>` : ''}
+        </div>
+        <button type='button' class='td-icon-btn accent' data-action='new-group' title='新建分组'>${ICONS.plus}</button>
+      </div>
+      <div class='td-quickbar-row td-quickbar-chips'>
+        <button type='button' class='td-chip sm ${filter === 'all' ? 'active' : ''}' data-action='gt-set-filter' data-filter='all'>全部</button>
+        <button type='button' class='td-chip sm ${filter === 'enabled' ? 'active' : ''}' data-action='gt-set-filter' data-filter='enabled'>已启用</button>
+        <button type='button' class='td-chip sm ${filter === 'issue' ? 'active' : ''} ${issues.length > 0 ? 'has-issue' : ''}' data-action='gt-set-filter' data-filter='issue'>异常${issues.length > 0 ? ` (${issues.length})` : ''}</button>
+        <div class='td-quickbar-spacer'></div>
+        ${undoInfo ? `<button type='button' class='td-chip sm td-undo-chip' data-action='gt-undo-toggle' title='撤销：${escapeHtml(undoInfo.label)}'>${ICONS.undo} 撤销</button>` : ''}
+        <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-collapse='0' title='全部展开'>${ICONS.maximize}</button>
+        <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-collapse='1' title='全部折叠'>${ICONS.minimize}</button>
+        <button type='button' class='td-icon-btn sm-qb' data-action='gt-open-scenes' title='快捷场景管理'>${ICONS.sparkles}</button>
+        <button type='button' class='td-icon-btn sm-qb' data-action='gt-open-smart-build' title='一键智能建组'>${ICONS.layers}</button>
+        <button type='button' class='td-icon-btn sm-qb ${issues.length > 0 ? 'danger' : ''}' data-action='gt-open-issues' title='失联条目诊断与重绑'>${ICONS.replace}</button>
+        <button type='button' class='td-icon-btn sm-qb' data-action='gt-open-io' data-kind='scheme' title='分组/方案导入导出'>${ICONS.download}</button>
+      </div>
+    </div>`;
+}
+
+function getAllCatalogItemsForCombo(source, query) {
+  const q = (query || '').trim().toLowerCase();
+  let items = [];
+  if (source === 'preset') items = state.catalog.preset || [];
+  else if (source === 'worldbook') (state.catalog.worldbook.groups || []).forEach((g) => items.push(...(g.items || [])));
+  else if (source === 'script') (state.catalog.script || []).forEach((g) => items.push(...(g.items || [])));
+  else if (source === 'regex') (state.catalog.regex || []).forEach((g) => items.push(...(g.items || [])));
+  if (!q) return items;
+  return items.filter((it) => `${it.name || ''} ${it.key || ''} ${it.folder || ''}`.toLowerCase().includes(q));
+}
+
+function renderSceneManagerPopup(sp, selectLayerEl) {
+  const scheme = getActiveScheme();
+  const group = sp.groupId ? findGroupNode(scheme.groups, sp.groupId)?.group : null;
+  const scenes = group ? (group.meta?.scenes || []) : (scheme.scenes || []);
+  const title = group ? `组内快捷场景 · ${group.name}` : `方案快捷场景 · ${scheme.name}`;
+  const editing = sp.editing || null;
+
+  const listHtml = scenes.length === 0
+    ? "<div class='td-group-empty'>暂无场景。点击下方按钮记录当前开关状态。</div>"
+    : scenes.map((sc) => {
+        const match = getSceneMatchStatus(sc, scheme);
+        const cnt = Object.keys(sc.states || {}).length;
+        const onCnt = Object.values(sc.states || {}).filter(Boolean).length;
+        return `
+          <div class='td-mgr-row ${match === 'exact' ? 'is-active' : ''}'>
+            <div class='td-mgr-row-head'>
+              <div class='td-mgr-row-left' style='align-items:center;'>
+                ${sc.color ? `<span class='td-scene-dot lg' style='background:${escapeHtml(sc.color)};'></span>` : ''}
+                <span class='td-mgr-row-title'>${escapeHtml(sc.name)}</span>
+                <span class='td-mode-tag ${match === 'exact' ? 'ok' : (match === 'partial' ? 'single' : 'multi')}'>${match === 'exact' ? '已匹配' : (match === 'partial' ? '部分匹配' : `${onCnt}/${cnt} 开`)}</span>
+              </div>
+              <div class='td-mgr-row-actions'>
+                <button type='button' class='td-btn sm primary' data-action='gt-apply-scene' data-scene-id='${escapeHtml(sc.id)}' ${group ? `data-group-id='${escapeHtml(group.id)}'` : ''}>应用</button>
+                <button type='button' class='td-btn sm icon-only' data-action='gt-scene-overwrite' data-scene-id='${escapeHtml(sc.id)}' title='用当前状态覆盖'>${ICONS.save}</button>
+                <button type='button' class='td-btn sm icon-only' data-action='gt-scene-edit' data-scene-id='${escapeHtml(sc.id)}' title='编辑'>${ICONS.edit}</button>
+                <button type='button' class='td-btn sm icon-only danger' data-action='gt-scene-del' data-scene-id='${escapeHtml(sc.id)}' title='删除'>${ICONS.trash}</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+
+  const colorDots = COLOR_PRESETS.map((c) => (
+    `<button type='button' class='td-color-dot ${editing?.color === c ? 'active' : ''}' data-action='gt-scene-pick-color' data-color='${escapeHtml(c)}' style='${c ? `background:${escapeHtml(c)};` : ''}' title='${c || '默认色'}'>${c ? '' : '×'}</button>`
+  )).join('');
+
+  const editorHtml = editing
+    ? `
+      <div class='td-storage-card' style='gap:8px;'>
+        <div class='td-storage-card-head'><span>${editing.id ? '编辑场景' : '记录当前状态为新场景'}</span></div>
+        <input type='text' class='td-input' id='td-gt-scene-name' placeholder='例如：日常文风 / 战斗爽文 / 省Token' value='${escapeHtml(editing.name || '')}' style='height:34px;font-size:13px;' />
+        <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>
+          <span class='td-label' style='font-size:11.5px;'>标签色</span>${colorDots}
+        </div>
+        <div style='display:flex;gap:6px;justify-content:flex-end;'>
+          <button type='button' class='td-btn sm' data-action='gt-scene-cancel-edit'>取消</button>
+          <button type='button' class='td-btn sm primary' data-action='gt-scene-save'>${ICONS.save} 保存场景</button>
+        </div>
+      </div>`
+    : `<button type='button' class='td-btn primary' data-action='gt-scene-new' style='width:100%;'>${ICONS.plus} 记录当前${group ? '本组' : '全方案'}开关状态为场景</button>`;
+
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-tall'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.sparkles} ${escapeHtml(title)}</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body' style='gap:9px;'>
+        <div style='font-size:12px;color:var(--td-text-muted);line-height:1.45;'>一键保存跨预设/世界书/正则/脚本的开关组合，切换时自动跳过锁定条目。</div>
+        ${editorHtml}
+        <div style='display:flex;flex-direction:column;gap:7px;'>${listHtml}</div>
+      </div>
+      <div class='td-modal-foot'><button type='button' class='td-btn' data-action='close-select-popup'>关闭</button></div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+function renderComboManagerPopup(sp, selectLayerEl) {
+  const found = findGroupNode(getActiveScheme().groups, sp.groupId);
+  const group = found?.group;
+  if (!group) { state.selectPopup = null; uiCtx.renderSelectPopup(); return; }
+  const combos = group.meta?.combos || [];
+
+  if (sp.editing) {
+    const ed = sp.editing;
+    const src = sp.source || 'preset';
+    const items = getAllCatalogItemsForCombo(src, sp.query || '');
+    const selectedSet = ed.refKeys;
+    const rowsHtml = items.length === 0
+      ? "<div class='td-group-empty'>当前来源下无匹配条目</div>"
+      : items.map((it) => {
+          const checked = selectedSet.has(it.key);
+          return `
+            <div class='td-picker-row ${checked ? 'checked' : ''}' style='min-height:40px;padding:7px 10px;'>
+              <div class='td-picker-left'>
+                <input type='checkbox' class='td-checkbox' data-action='gt-combo-toggle-ref' data-item-key='${escapeHtml(it.key)}' ${checked ? 'checked' : ''} />
+                <span class='td-item-name' title='${escapeHtml(it.name)}'>${escapeHtml(it.name)}</span>
+                <span class='td-src-badge'>${escapeHtml(TYPE_LABELS[it.type] || it.type)}</span>
+              </div>
+            </div>`;
+        }).join('');
+    selectLayerEl.innerHTML = `
+      <div class='td-modal td-modal-tall'>
+        <div class='td-modal-head'>
+          <div class='td-modal-title'>${ed.id ? '编辑复合开关' : '新建复合开关'} · ${escapeHtml(group.name)}</div>
+          <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+        </div>
+        <div class='td-modal-body td-picker-body' style='gap:8px;'>
+          <div class='td-form-grid'>
+            <input type='text' class='td-input' id='td-gt-combo-name' placeholder='显示名称（如：状态栏美化）' value='${escapeHtml(ed.name || '')}' style='height:34px;font-size:13px;' />
+            <input type='text' class='td-input' id='td-gt-combo-alias' placeholder='短别名（可选）' value='${escapeHtml(ed.alias || '')}' style='height:34px;font-size:13px;' />
+          </div>
+          <div class='td-source-tabs'>
+            ${['preset', 'worldbook', 'script', 'regex'].map((s) => (
+              `<button type='button' class='td-source-tab ${src === s ? 'active' : ''}' data-action='gt-combo-source' data-source='${s}'>${{ preset: '预设', worldbook: '世界书', script: '脚本', regex: '正则' }[s]}</button>`
+            )).join('')}
+          </div>
+          <input type='text' class='td-input' id='td-gt-combo-search' placeholder='搜索要绑定的条目...' value='${escapeHtml(sp.query || '')}' style='height:32px;font-size:13px;' />
+          <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+        </div>
+        <div class='td-modal-foot'>
+          <span style='margin-right:auto;font-size:12px;color:var(--td-text-muted);'>已关联 ${selectedSet.size} 项</span>
+          <button type='button' class='td-btn' data-action='gt-combo-cancel-edit'>返回列表</button>
+          <button type='button' class='td-btn primary' data-action='gt-combo-save'>${ICONS.save} 保存</button>
+        </div>
+      </div>`;
+    uiCtx.syncOverlayBounds();
+    return;
+  }
+
+  const listHtml = combos.length === 0
+    ? "<div class='td-group-empty'>暂无复合开关，可将预设/正则/世界书打包成单个按钮。</div>"
+    : combos.map((cb) => `
+        <div class='td-mgr-row'>
+          <div class='td-mgr-row-head'>
+            <div class='td-mgr-row-left' style='align-items:center;'>
+              <span class='td-mgr-row-title'>${escapeHtml(cb.name)}${cb.alias ? ` (${escapeHtml(cb.alias)})` : ''}</span>
+              <span class='td-mode-tag multi'>${(cb.refs || []).length} 项联动</span>
+            </div>
+            <div class='td-mgr-row-actions'>
+              <button type='button' class='td-btn sm icon-only' data-action='gt-combo-edit' data-combo-id='${escapeHtml(cb.id)}'>${ICONS.edit}</button>
+              <button type='button' class='td-btn sm icon-only danger' data-action='gt-combo-del' data-combo-id='${escapeHtml(cb.id)}'>${ICONS.trash}</button>
+            </div>
+          </div>
+          <div class='td-mgr-row-sub'>${(cb.refs || []).map((r) => escapeHtml(r.name || r.id || r.uid || r.key)).join(' · ')}</div>
+        </div>`).join('');
+
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-tall'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.link} 复合虚拟开关 · ${escapeHtml(group.name)}</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body' style='gap:9px;'>
+        <button type='button' class='td-btn primary' data-action='gt-combo-new' style='width:100%;'>${ICONS.plus} 新建复合开关</button>
+        <div style='display:flex;flex-direction:column;gap:7px;'>${listHtml}</div>
+      </div>
+      <div class='td-modal-foot'><button type='button' class='td-btn' data-action='close-select-popup'>关闭</button></div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+function getSmartDraftsByMode(mode) {
+  if (mode === 'preset') return buildSmartGroupsFromPreset();
+  if (mode === 'script') return buildSmartGroupsFromScripts();
+  if (mode === 'worldbook') return buildSmartGroupsFromWorldbooks();
+  if (mode === 'regex') return buildSmartGroupsFromRegex();
+  return [];
+}
+
+function renderSmartBuildPopup(sp, selectLayerEl) {
+  const mode = sp.mode || 'preset';
+  if (!Array.isArray(sp.drafts)) {
+    sp.drafts = getSmartDraftsByMode(mode);
+    sp.selectedIds = new Set(sp.drafts.map((d) => d.id));
+  }
+  const rowsHtml = sp.drafts.length === 0
+    ? "<div class='td-group-empty'>当前来源未检测到可生成的条目</div>"
+    : sp.drafts.map((g) => {
+        const checked = sp.selectedIds.has(g.id);
+        const childCnt = (g.children || []).length;
+        const itemCnt = (g.items || []).length + (g.children || []).reduce((s, c) => s + (c.items || []).length, 0);
+        return `
+          <div class='td-picker-row ${checked ? 'checked' : ''}'>
+            <div class='td-picker-left'>
+              <input type='checkbox' class='td-checkbox' data-action='gt-sb-toggle' data-draft-id='${escapeHtml(g.id)}' ${checked ? 'checked' : ''} />
+              <span class='td-item-name'>${escapeHtml(g.name)}</span>
+              <span class='td-count-tag'>${childCnt > 0 ? `${childCnt} 子组 · ` : ''}${itemCnt} 项</span>
+            </div>
+          </div>`;
+      }).join('');
+
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-tall'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.layers} 一键智能建组</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body td-picker-body' style='gap:8px;'>
+        <div class='td-source-tabs'>
+          ${['preset', 'script', 'worldbook', 'regex'].map((m) => (
+            `<button type='button' class='td-source-tab ${mode === m ? 'active' : ''}' data-action='gt-sb-mode' data-mode='${m}'>${{ preset: '预设分段', script: '脚本文件夹', worldbook: '世界书', regex: '正则' }[m]}</button>`
+          )).join('')}
+        </div>
+        <div style='font-size:12px;color:var(--td-text-muted);'>${mode === 'preset' ? '自动识别 === / --- / 【标题】 等分隔条目拆分为分组。' : '按现有目录/作用域直接生成对应分组结构。'}</div>
+        <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+      </div>
+      <div class='td-modal-foot'>
+        <span style='margin-right:auto;font-size:12px;color:var(--td-text-muted);'>已选 ${sp.selectedIds.size} 组</span>
+        <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
+        <button type='button' class='td-btn primary' data-action='gt-sb-apply' ${sp.selectedIds.size === 0 ? 'disabled' : ''}>生成所选分组</button>
+      </div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+function renderIssueCenterPopup(sp, selectLayerEl) {
+  const issues = scanSchemeIssues(getActiveScheme());
+  const exactCount = issues.filter((it) => it.kind === 'missing' && it.suggestions[0]?.score >= 95).length;
+  const rowsHtml = issues.length === 0
+    ? "<div class='td-group-empty'>所有分组条目均已正常匹配！</div>"
+    : issues.map((it) => {
+        const name = it.ref?.name || it.ref?.id || it.ref?.uid || it.itemKey;
+        const suggBtns = (it.suggestions || []).map((s) => (
+          `<button type='button' class='td-chip sm' data-action='gt-rebind-item' data-group-id='${escapeHtml(it.groupId)}' data-old-key='${escapeHtml(it.itemKey)}' data-new-key='${escapeHtml(s.item.key)}' title='匹配度 ${s.score}%'>重绑 → ${escapeHtml(s.item.name)}</button>`
+        )).join('');
+        return `
+          <div class='td-mgr-row'>
+            <div class='td-mgr-row-head'>
+              <div class='td-mgr-row-left' style='flex-direction:column;gap:2px;'>
+                <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>
+                  <span class='td-mode-tag ${it.kind === 'blocked' ? 'single' : 'del'}'>${it.kind === 'blocked' ? '跨源' : '失联'}</span>
+                  <span class='td-mgr-row-title' style='white-space:normal;'>${escapeHtml(name)}</span>
+                </div>
+                <span style='font-size:11px;color:var(--td-text-muted);'>分组：${escapeHtml(it.groupName)} · ${escapeHtml(it.reason)}</span>
+              </div>
+              <button type='button' class='td-btn sm danger icon-only' data-action='gt-clean-one-issue' data-group-id='${escapeHtml(it.groupId)}' data-item-key='${escapeHtml(it.itemKey)}' title='移出'>${ICONS.trash}</button>
+            </div>
+            ${suggBtns ? `<div style='display:flex;flex-wrap:wrap;gap:5px;'>${suggBtns}</div>` : ''}
+          </div>`;
+      }).join('');
+
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-tall'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.replace} 分组条目健康诊断 (${issues.length})</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body' style='gap:8px;'>
+        ${issues.length > 0 ? `
+          <div class='td-dual-btn-row'>
+            <button type='button' class='td-btn sm primary' data-action='gt-auto-rebind-exact' ${exactCount === 0 ? 'disabled' : ''}>一键重绑同名项 (${exactCount})</button>
+            <button type='button' class='td-btn sm danger' data-action='gt-clean-all-issues'>清理全部异常 (${issues.length})</button>
+          </div>` : ''}
+        <div style='display:flex;flex-direction:column;gap:7px;'>${rowsHtml}</div>
+      </div>
+      <div class='td-modal-foot'><button type='button' class='td-btn' data-action='close-select-popup'>关闭</button></div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+function renderCrossSchemePopup(sp, selectLayerEl) {
+  const activeScheme = getActiveScheme();
+  const found = findGroupNode(activeScheme.groups, sp.groupId);
+  if (!found) { state.selectPopup = null; uiCtx.renderSelectPopup(); return; }
+  const opts = ensureSchemesPool().map((s) => (
+    `<option value='${escapeHtml(s.id)}' ${s.id === (sp.targetSchemeId || activeScheme.id) ? 'selected' : ''}>${escapeHtml(s.name)}${s.id === activeScheme.id ? '（当前）' : ''}</option>`
+  )).join('');
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-sm'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>复制/移动分组 · ${escapeHtml(found.group.name)}</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body' style='gap:9px;'>
+        <div class='td-field'><label class='td-label'>目标方案</label><select class='td-select' id='td-gt-target-scheme'>${opts}</select></div>
+        <div class='td-dual-btn-row'>
+          <button type='button' class='td-btn primary' data-action='gt-cross-scheme-do' data-mode='copy'>${ICONS.copy} 复制到目标</button>
+          <button type='button' class='td-btn warn' data-action='gt-cross-scheme-do' data-mode='move'>${ICONS.move} 移动到目标</button>
+        </div>
+      </div>
+      <div class='td-modal-foot'><button type='button' class='td-btn' data-action='close-select-popup'>取消</button></div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+function renderItemMoveCopyPopup(sp, selectLayerEl) {
+  const flat = collectFlatGroups(getActiveScheme().groups);
+  const opts = flat.map((g) => (
+    `<option value='${escapeHtml(g.id)}' ${g.id === sp.targetGroupId ? 'selected' : ''}>${'  '.repeat(g.depth)}${escapeHtml(g.name)}${g.id === sp.sourceGroupId ? '（当前）' : ''}</option>`
+  )).join('');
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-sm'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>添加/移动条目 · ${escapeHtml(sp.itemName || sp.itemKey)}</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body' style='gap:9px;'>
+        <div class='td-field'><label class='td-label'>目标分组</label><select class='td-select' id='td-gt-target-group'>${opts}</select></div>
+        <div class='td-dual-btn-row'>
+          <button type='button' class='td-btn primary' data-action='gt-item-mc-do' data-mode='copy'>${ICONS.copy} 复制到该组</button>
+          <button type='button' class='td-btn warn' data-action='gt-item-mc-do' data-mode='move'>${ICONS.move} 移动到该组</button>
+        </div>
+      </div>
+      <div class='td-modal-foot'><button type='button' class='td-btn' data-action='close-select-popup'>取消</button></div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+function renderSortPopup(sp, selectLayerEl) {
+  const found = findGroupNode(getActiveScheme().groups, sp.groupId);
+  if (!found) { state.selectPopup = null; uiCtx.renderSelectPopup(); return; }
+  const opts = [
+    ['catalog', '按原预设/目录顺序'],
+    ['name', '按条目名称 A→Z'],
+    ['enabled', '已启用置顶'],
+    ['type', '按来源类型分组'],
+  ];
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-sm'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>组内条目排序 · ${escapeHtml(found.group.name)}</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body' style='gap:6px;'>
+        ${opts.map(([m, label]) => `<button type='button' class='td-select-option' data-action='gt-sort-do' data-mode='${m}'><div class='td-select-option-left'><span class='td-select-option-name'>${label}</span></div></button>`).join('')}
+      </div>
+      <div class='td-modal-foot'><button type='button' class='td-btn' data-action='close-select-popup'>取消</button></div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+function renderGroupIoPopup(sp, selectLayerEl) {
+  const group = sp.groupId ? findGroupNode(getActiveScheme().groups, sp.groupId)?.group : null;
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-sm'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.download} ${group ? `导出分组 · ${escapeHtml(group.name)}` : '分组 / 方案导入导出'}</div>
+        <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body' style='gap:9px;'>
+        <div class='td-dual-btn-row'>
+          ${group
+            ? `<button type='button' class='td-btn sm primary' data-action='gt-io-export' data-kind='group' data-group-id='${escapeHtml(group.id)}'>${ICONS.download} 导出本组 JSON</button>`
+            : `<button type='button' class='td-btn sm primary' data-action='gt-io-export' data-kind='scheme'>${ICONS.download} 导出当前方案</button>`}
+          <button type='button' class='td-btn sm' data-action='gt-io-copy' data-kind='${group ? 'group' : 'scheme'}' ${group ? `data-group-id='${escapeHtml(group.id)}'` : ''}>${ICONS.copy} 复制 JSON</button>
+        </div>
+        <div class='td-field'>
+          <label class='td-label'>粘贴导入 JSON（支持分组或方案导出文件）</label>
+          <textarea class='td-textarea' id='td-gt-io-text' placeholder='{"app":"TavernDeckGroup", ...}' style='min-height:110px;font-size:12px;'></textarea>
+        </div>
+        <div class='td-dual-btn-row'>
+          <button type='button' class='td-btn sm' data-action='gt-io-import' data-mode='append'>${ICONS.upload} 追加到当前方案</button>
+          <button type='button' class='td-btn sm primary' data-action='gt-io-import' data-mode='newScheme'>${ICONS.plus} 导入为新方案</button>
+        </div>
+      </div>
+      <div class='td-modal-foot'><button type='button' class='td-btn' data-action='close-select-popup'>关闭</button></div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+export const groupToolsUiModule = {
+  renderSelectPopup(sp, selectLayerEl) {
+    if (sp.type === 'groupSceneManager') { renderSceneManagerPopup(sp, selectLayerEl); return true; }
+    if (sp.type === 'groupComboManager') { renderComboManagerPopup(sp, selectLayerEl); return true; }
+    if (sp.type === 'groupSmartBuild') { renderSmartBuildPopup(sp, selectLayerEl); return true; }
+    if (sp.type === 'groupIssueCenter') { renderIssueCenterPopup(sp, selectLayerEl); return true; }
+    if (sp.type === 'groupCrossScheme') { renderCrossSchemePopup(sp, selectLayerEl); return true; }
+    if (sp.type === 'groupItemMoveCopy') { renderItemMoveCopyPopup(sp, selectLayerEl); return true; }
+    if (sp.type === 'groupSortMenu') { renderSortPopup(sp, selectLayerEl); return true; }
+    if (sp.type === 'groupIoModal') { renderGroupIoPopup(sp, selectLayerEl); return true; }
+    return false;
+  },
+
+  handleClick(e, actionEl, action) {
+    if (!action.startsWith('gt-')) return false;
+    e.stopPropagation();
+    const sp = state.selectPopup;
+    const selectLayerEl = uiCtx.getSelectLayer();
+
+    if (action === 'gt-toggle-quickbar') {
+      const gp = ensureGroupPanelSettings();
+      gp.showQuickBar = gp.showQuickBar === false;
+      saveStore(state.store);
+      uiCtx.renderMain();
+      return true;
+    }
+    if (action === 'gt-toggle-use-alias') {
+      const gp = ensureGroupPanelSettings();
+      gp.useAliasInMain = !gp.useAliasInMain;
+      saveStore(state.store);
+      uiCtx.renderMain();
+      return true;
+    }
+    if (action === 'gt-cycle-chip-cols') {
+      const gp = ensureGroupPanelSettings();
+      const order = ['auto', '2', '3'];
+      gp.chipCols = order[(order.indexOf(String(gp.chipCols || 'auto')) + 1) % order.length];
+      saveStore(state.store);
+      uiCtx.renderMain();
+      return true;
+    }
+    if (action === 'gt-clear-global-search') { state.groupPanelSearch = ''; uiCtx.renderMain(); return true; }
+    if (action === 'gt-reset-global-filter') { state.groupPanelSearch = ''; state.groupPanelFilter = 'all'; uiCtx.renderMain(); return true; }
+    if (action === 'gt-set-filter') { state.groupPanelFilter = actionEl.getAttribute('data-filter') || 'all'; uiCtx.renderMain(); return true; }
+    if (action === 'gt-undo-toggle') {
+      withBtnLoading(actionEl, () => undoLastToggleMutation().then(() => { uiCtx.syncEntryStatesUI(); uiCtx.renderMain(); }));
+      return true;
+    }
+    if (action === 'gt-toggle-all-collapse') {
+      setAllGroupsCollapsed(actionEl.getAttribute('data-collapse') === '1');
+      uiCtx.renderMainBodyOnly();
+      return true;
+    }
+    if (action === 'gt-open-scenes') {
+      state.selectPopup = { type: 'groupSceneManager', groupId: actionEl.getAttribute('data-group-id') || null, editing: null };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-open-combos') {
+      state.selectPopup = { type: 'groupComboManager', groupId: actionEl.getAttribute('data-group-id'), editing: null, source: 'preset', query: '' };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-open-smart-build') {
+      withBtnLoading(actionEl, () => refreshAllCatalogs().then(() => {
+        const drafts = getSmartDraftsByMode('preset');
+        state.selectPopup = { type: 'groupSmartBuild', mode: 'preset', drafts, selectedIds: new Set(drafts.map((d) => d.id)) };
+        uiCtx.renderSelectPopup();
+      }));
+      return true;
+    }
+    if (action === 'gt-open-issues') { state.selectPopup = { type: 'groupIssueCenter' }; uiCtx.renderSelectPopup(); return true; }
+    if (action === 'gt-open-cross-scheme') {
+      state.selectPopup = { type: 'groupCrossScheme', groupId: actionEl.getAttribute('data-group-id'), targetSchemeId: getActiveScheme().id };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-open-item-mc') {
+      const gid = actionEl.getAttribute('data-group-id');
+      const k = actionEl.getAttribute('data-item-key');
+      const ref = (findGroupNode(getActiveScheme().groups, gid)?.group?.items || []).find((it) => (it.key || makeItemKey(it)) === k);
+      if (!ref) return true;
+      state.selectPopup = { type: 'groupItemMoveCopy', sourceGroupId: gid, targetGroupId: gid, itemKey: k, ref, itemName: ref.name || k };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-open-sort') {
+      state.selectPopup = { type: 'groupSortMenu', groupId: actionEl.getAttribute('data-group-id') };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-open-io') {
+      state.selectPopup = { type: 'groupIoModal', groupId: actionEl.getAttribute('data-group-id') || null };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-dup-group') {
+      if (duplicateGroup(actionEl.getAttribute('data-group-id'))) { uiCtx.renderMainBodyOnly(); notify('success', '已复制分组'); }
+      return true;
+    }
+    if (action === 'gt-apply-scene') {
+      const sid = actionEl.getAttribute('data-scene-id');
+      const gid = actionEl.getAttribute('data-group-id') || null;
+      const scheme = getActiveScheme();
+      const sc = (gid ? (findGroupNode(scheme.groups, gid)?.group?.meta?.scenes || []) : (scheme.scenes || [])).find((s) => s.id === sid);
+      if (!sc) return true;
+      const task = applySceneStates(sc, gid);
+      uiCtx.syncEntryStatesUI();
+      task.then(() => {
+        uiCtx.syncEntryStatesUI();
+        if (state.selectPopup?.type === 'groupSceneManager') uiCtx.renderSelectPopup();
+        if (state.panelOpen) uiCtx.renderMain();
+      });
+      return true;
+    }
+    if (action === 'gt-scene-new' && sp?.type === 'groupSceneManager') { sp.editing = { id: null, name: '', color: '#6366f1' }; uiCtx.renderSelectPopup(); return true; }
+    if (action === 'gt-scene-edit' && sp?.type === 'groupSceneManager') {
+      const scheme = getActiveScheme();
+      const sc = (sp.groupId ? (findGroupNode(scheme.groups, sp.groupId)?.group?.meta?.scenes || []) : (scheme.scenes || [])).find((x) => x.id === actionEl.getAttribute('data-scene-id'));
+      if (sc) { sp.editing = { id: sc.id, name: sc.name, color: sc.color || '', states: sc.states }; uiCtx.renderSelectPopup(); }
+      return true;
+    }
+    if (action === 'gt-scene-cancel-edit' && sp?.type === 'groupSceneManager') { sp.editing = null; uiCtx.renderSelectPopup(); return true; }
+    if (action === 'gt-scene-pick-color' && sp?.type === 'groupSceneManager' && sp.editing) {
+      const inp = selectLayerEl?.querySelector('#td-gt-scene-name');
+      if (inp) sp.editing.name = inp.value;
+      sp.editing.color = actionEl.getAttribute('data-color') || '';
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-scene-save' && sp?.type === 'groupSceneManager' && sp.editing) {
+      const name = (selectLayerEl?.querySelector('#td-gt-scene-name')?.value || sp.editing.name || '').trim();
+      if (!name) { notify('warning', '请输入场景名称'); return true; }
+      const states = sp.editing.id && sp.editing.states ? sp.editing.states : captureStatesForScope(sp.groupId, true);
+      if (Object.keys(states).length === 0) { notify('warning', '当前范围内没有可记录的有效条目'); return true; }
+      const payload = { id: sp.editing.id || genId(), name, color: sp.editing.color || '', states };
+      if (sp.groupId) saveGroupScene(sp.groupId, payload);
+      else saveSchemeScene(payload);
+      sp.editing = null;
+      uiCtx.renderSelectPopup();
+      if (state.panelOpen) uiCtx.renderMain();
+      if (state.liteOpen) uiCtx.renderLitePanel();
+      notify('success', `已保存场景「${name}」`);
+      return true;
+    }
+    if (action === 'gt-scene-overwrite' && sp?.type === 'groupSceneManager') {
+      const scheme = getActiveScheme();
+      const sc = (sp.groupId ? (findGroupNode(scheme.groups, sp.groupId)?.group?.meta?.scenes || []) : (scheme.scenes || [])).find((x) => x.id === actionEl.getAttribute('data-scene-id'));
+      if (!sc) return true;
+      const nextStates = captureStatesForScope(sp.groupId, true);
+      confirmBySetting('saveAndApply', {
+        title: '覆盖场景确认',
+        message: `确定要用当前开关状态覆盖场景「${sc.name}」吗？（共 ${Object.keys(nextStates).length} 项）`,
+        confirmText: '确认覆盖',
+        onConfirm: () => {
+          const payload = { ...sc, states: nextStates };
+          if (sp.groupId) saveGroupScene(sp.groupId, payload);
+          else saveSchemeScene(payload);
+          uiCtx.renderSelectPopup();
+          if (state.panelOpen) uiCtx.renderMain();
+          notify('success', `已更新场景「${sc.name}」`);
+        },
+      });
+      return true;
+    }
+    if (action === 'gt-scene-del' && sp?.type === 'groupSceneManager') {
+      const sid = actionEl.getAttribute('data-scene-id');
+      confirmBySetting('deleteData', {
+        title: '删除场景确认', message: '确定删除该快捷场景吗？', confirmText: '确认删除',
+        onConfirm: () => {
+          if (sp.groupId) deleteGroupScene(sp.groupId, sid);
+          else deleteSchemeScene(sid);
+          uiCtx.renderSelectPopup();
+          if (state.panelOpen) uiCtx.renderMain();
+          if (state.liteOpen) uiCtx.renderLitePanel();
+        },
+      });
+      return true;
+    }
+
+    if (action === 'gt-combo-new' && sp?.type === 'groupComboManager') { sp.editing = { id: null, name: '', alias: '', refKeys: new Set() }; sp.query = ''; uiCtx.renderSelectPopup(); return true; }
+    if (action === 'gt-combo-edit' && sp?.type === 'groupComboManager') {
+      const cb = (findGroupNode(getActiveScheme().groups, sp.groupId)?.group?.meta?.combos || []).find((x) => x.id === actionEl.getAttribute('data-combo-id'));
+      if (cb) { sp.editing = { id: cb.id, name: cb.name, alias: cb.alias || '', refKeys: new Set((cb.refs || []).map((r) => r.key || makeItemKey(r))) }; uiCtx.renderSelectPopup(); }
+      return true;
+    }
+    if (action === 'gt-combo-cancel-edit' && sp?.type === 'groupComboManager') { sp.editing = null; uiCtx.renderSelectPopup(); return true; }
+    if (action === 'gt-combo-source' && sp?.type === 'groupComboManager') {
+      if (sp.editing) {
+        sp.editing.name = selectLayerEl?.querySelector('#td-gt-combo-name')?.value ?? sp.editing.name;
+        sp.editing.alias = selectLayerEl?.querySelector('#td-gt-combo-alias')?.value ?? sp.editing.alias;
+      }
+      sp.source = actionEl.getAttribute('data-source') || 'preset';
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-combo-toggle-ref' && sp?.type === 'groupComboManager' && sp.editing) {
+      const k = actionEl.getAttribute('data-item-key');
+      if (!k) return true;
+      if (sp.editing.refKeys.has(k)) sp.editing.refKeys.delete(k);
+      else sp.editing.refKeys.add(k);
+      actionEl.closest('.td-picker-row')?.classList.toggle('checked', sp.editing.refKeys.has(k));
+      const footCnt = selectLayerEl?.querySelector('.td-modal-foot span');
+      if (footCnt) footCnt.textContent = `已关联 ${sp.editing.refKeys.size} 项`;
+      return true;
+    }
+    if (action === 'gt-combo-save' && sp?.type === 'groupComboManager' && sp.editing) {
+      const name = (selectLayerEl?.querySelector('#td-gt-combo-name')?.value || sp.editing.name || '').trim();
+      const alias = (selectLayerEl?.querySelector('#td-gt-combo-alias')?.value || sp.editing.alias || '').trim();
+      if (!name) { notify('warning', '请输入复合开关名称'); return true; }
+      const refs = [];
+      sp.editing.refKeys.forEach((k) => { const it = state.catalog.byKey.get(k); if (it?.ref) refs.push(cloneItemRef(it.ref)); });
+      if (refs.length === 0) { notify('warning', '请至少勾选 1 个关联条目'); return true; }
+      saveGroupCombo(sp.groupId, { id: sp.editing.id || genId(), name, alias, refs });
+      sp.editing = null;
+      uiCtx.renderSelectPopup();
+      if (state.panelOpen) uiCtx.renderMainBodyOnly();
+      if (state.liteOpen) uiCtx.renderLitePanel();
+      notify('success', `已保存复合开关「${name}」`);
+      return true;
+    }
+    if (action === 'gt-combo-del' && sp?.type === 'groupComboManager') {
+      const cid = actionEl.getAttribute('data-combo-id');
+      confirmBySetting('deleteData', {
+        title: '删除复合开关确认', message: '确定删除该复合开关吗？（不会删除原条目）', confirmText: '确认删除',
+        onConfirm: () => {
+          deleteGroupCombo(sp.groupId, cid);
+          uiCtx.renderSelectPopup();
+          if (state.panelOpen) uiCtx.renderMainBodyOnly();
+          if (state.liteOpen) uiCtx.renderLitePanel();
+        },
+      });
+      return true;
+    }
+
+    if (action === 'gt-sb-mode' && sp?.type === 'groupSmartBuild') {
+      sp.mode = actionEl.getAttribute('data-mode') || 'preset';
+      sp.drafts = getSmartDraftsByMode(sp.mode);
+      sp.selectedIds = new Set(sp.drafts.map((d) => d.id));
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-sb-toggle' && sp?.type === 'groupSmartBuild') {
+      const id = actionEl.getAttribute('data-draft-id');
+      if (sp.selectedIds.has(id)) sp.selectedIds.delete(id);
+      else sp.selectedIds.add(id);
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-sb-apply' && sp?.type === 'groupSmartBuild') {
+      const cnt = insertGroupsIntoScheme((sp.drafts || []).filter((d) => sp.selectedIds.has(d.id)));
+      state.selectPopup = null;
+      uiCtx.renderSelectPopup();
+      uiCtx.renderMain();
+      notify('success', `已智能生成 ${cnt} 个分组`);
+      return true;
+    }
+
+    if (action === 'gt-rebind-item') {
+      const entry = state.catalog.byKey.get(actionEl.getAttribute('data-new-key'));
+      if (entry && rebindGroupItemRef(actionEl.getAttribute('data-group-id'), actionEl.getAttribute('data-old-key'), entry.ref)) {
+        uiCtx.renderSelectPopup();
+        uiCtx.renderMain();
+        notify('success', `已重绑为「${entry.name}」`);
+      }
+      return true;
+    }
+    if (action === 'gt-auto-rebind-exact') {
+      let cnt = 0;
+      scanSchemeIssues(getActiveScheme()).forEach((it) => {
+        if (it.kind === 'missing' && it.suggestions[0]?.score >= 95 && rebindGroupItemRef(it.groupId, it.itemKey, it.suggestions[0].item.ref)) cnt++;
+      });
+      uiCtx.renderSelectPopup();
+      uiCtx.renderMain();
+      notify('success', `已自动重绑 ${cnt} 个同名条目`);
+      return true;
+    }
+    if (action === 'gt-clean-one-issue') {
+      cleanIssuesInScheme([{ groupId: actionEl.getAttribute('data-group-id'), itemKey: actionEl.getAttribute('data-item-key') }]);
+      uiCtx.renderSelectPopup();
+      uiCtx.renderMain();
+      return true;
+    }
+    if (action === 'gt-clean-all-issues') {
+      const issues = scanSchemeIssues(getActiveScheme());
+      confirmBySetting('deleteData', {
+        title: '清理异常条目确认', message: `确定移除当前方案下全部 ${issues.length} 个异常引用吗？`, confirmText: '确认清理',
+        onConfirm: () => {
+          const n = cleanIssuesInScheme(issues.map((it) => ({ groupId: it.groupId, itemKey: it.itemKey })));
+          uiCtx.renderSelectPopup();
+          uiCtx.renderMain();
+          notify('info', `已清理 ${n} 项异常引用`);
+        },
+      });
+      return true;
+    }
+
+    if (action === 'gt-cross-scheme-do' && sp?.type === 'groupCrossScheme') {
+      const tgt = selectLayerEl?.querySelector('#td-gt-target-scheme')?.value || sp.targetSchemeId;
+      const mode = actionEl.getAttribute('data-mode') === 'move' ? 'move' : 'copy';
+      if (copyOrMoveGroupToScheme(sp.groupId, tgt, mode)) {
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderMain();
+        notify('success', mode === 'move' ? '已移动分组至目标方案' : '已复制分组至目标方案');
+      } else {
+        notify('warning', mode === 'move' ? '无法移动到当前同一方案' : '复制失败');
+      }
+      return true;
+    }
+    if (action === 'gt-item-mc-do' && sp?.type === 'groupItemMoveCopy') {
+      const tgt = selectLayerEl?.querySelector('#td-gt-target-group')?.value || sp.targetGroupId;
+      const mode = actionEl.getAttribute('data-mode') === 'move' ? 'move' : 'copy';
+      if (addItemRefToGroup(tgt, sp.ref, mode === 'move' ? sp.sourceGroupId : '')) {
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderMainBodyOnly();
+        notify('success', mode === 'move' ? '已移动条目' : '已复制到目标分组');
+      }
+      return true;
+    }
+    if (action === 'gt-sort-do' && sp?.type === 'groupSortMenu') {
+      const mode = actionEl.getAttribute('data-mode') || 'name';
+      const found = findGroupNode(getActiveScheme().groups, sp.groupId);
+      if (!found) return true;
+      const scheme = getActiveScheme();
+      const orderMap = new Map();
+      let idx = 0;
+      state.catalog.preset.forEach((it) => orderMap.set(it.key, idx++));
+      state.catalog.worldbook.groups.forEach((g) => g.items.forEach((it) => orderMap.set(it.key, idx++)));
+      state.catalog.script.forEach((g) => g.items.forEach((it) => orderMap.set(it.key, idx++)));
+      state.catalog.regex.forEach((g) => g.items.forEach((it) => orderMap.set(it.key, idx++)));
+      const rows = (found.group.items || []).map((ref) => {
+        const st = resolveGroupItemStatus(ref, scheme);
+        return { key: st.key, name: st.entry ? st.entry.name : (ref.name || st.key), enabled: !!st.entry?.enabled, type: ref.type || '', order: orderMap.has(st.key) ? orderMap.get(st.key) : 999999 };
+      });
+      if (mode === 'catalog') rows.sort((a, b) => a.order - b.order);
+      else if (mode === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+      else if (mode === 'enabled') rows.sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.order - b.order);
+      else if (mode === 'type') rows.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name, 'zh-CN'));
+      reorderGroupItemsByKeys(sp.groupId, rows.map((r) => r.key));
+      state.selectPopup = null;
+      uiCtx.renderSelectPopup();
+      uiCtx.renderMainBodyOnly();
+      notify('success', '已完成组内排序');
+      return true;
+    }
+
+    if (action === 'gt-io-export') {
+      const kind = actionEl.getAttribute('data-kind') === 'group' ? 'group' : 'scheme';
+      const data = buildGroupOrSchemeExport(kind, actionEl.getAttribute('data-group-id') || null);
+      if (data) {
+        const fname = `TavernDeck_${kind === 'group' ? data.group.name : data.scheme.name}.json`.replace(/[\\/:*?"<>|]/g, '_');
+        downloadJsonFile(fname, data);
+        notify('success', `已导出 ${fname}`);
+      }
+      return true;
+    }
+    if (action === 'gt-io-copy') {
+      const kind = actionEl.getAttribute('data-kind') === 'group' ? 'group' : 'scheme';
+      const data = buildGroupOrSchemeExport(kind, actionEl.getAttribute('data-group-id') || null);
+      if (data) copyToClipboard(JSON.stringify(data, null, 2)).then(() => notify('success', '已复制 JSON 到剪贴板'));
+      return true;
+    }
+    if (action === 'gt-io-import') {
+      const raw = (selectLayerEl?.querySelector('#td-gt-io-text')?.value || '').trim();
+      if (!raw) { notify('warning', '请先粘贴 JSON 内容'); return true; }
+      try {
+        const res = importGroupOrSchemePayload(JSON.parse(raw), actionEl.getAttribute('data-mode') === 'newScheme' ? 'newScheme' : 'append');
+        state.selectPopup = null;
+        uiCtx.renderSelectPopup();
+        uiCtx.renderMain();
+        notify('success', `已导入「${res.name}」（${res.count} 组）`);
+      } catch (err) {
+        notify('error', `导入失败: ${err?.message || err}`);
+      }
+      return true;
+    }
+    return false;
+  },
+
+  handleInput(e) {
+    const t = e.target;
+    if (!t) return false;
+    if (t.id === 'td-group-global-search') {
+      state.groupPanelSearch = t.value;
+      const wrap = t.parentElement;
+      if (wrap) {
+        let clr = wrap.querySelector('.td-search-clear');
+        if (t.value && !clr) {
+          clr = document.createElement('button');
+          clr.type = 'button';
+          clr.className = 'td-search-clear';
+          clr.setAttribute('data-action', 'gt-clear-global-search');
+          clr.title = '清空';
+          clr.innerHTML = ICONS.close;
+          wrap.appendChild(clr);
+        } else if (!t.value && clr) clr.remove();
+      }
+      clearTimeout(t._tdGsTimer);
+      t._tdGsTimer = setTimeout(() => uiCtx.renderMainBodyOnly(), 120);
+      return true;
+    }
+    if (t.id === 'td-gt-combo-search' && state.selectPopup?.type === 'groupComboManager') {
+      state.selectPopup.query = t.value;
+      if (state.selectPopup.editing) {
+        const layer = uiCtx.getSelectLayer();
+        state.selectPopup.editing.name = layer?.querySelector('#td-gt-combo-name')?.value ?? state.selectPopup.editing.name;
+        state.selectPopup.editing.alias = layer?.querySelector('#td-gt-combo-alias')?.value ?? state.selectPopup.editing.alias;
+      }
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    return false;
+  },
+
+  handleChange(e) {
+    const t = e.target;
+    if (!t) return false;
+    if (t.id === 'td-quick-scheme-select' || t.id === 'td-lite-scheme-select') {
+      setActiveSchemeId(t.value);
+      if (state.panelOpen) uiCtx.renderMain();
+      if (state.liteOpen) uiCtx.renderLitePanel();
+      return true;
+    }
+    return false;
+  },
+};

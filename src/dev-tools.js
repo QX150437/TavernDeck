@@ -25,7 +25,7 @@ const OWN_FILES = [
   'taverndeck', 'dev-tools.js', 'native-ui.js',
   'src/catalog.js', 'src/snapshot.js', 'preset-manager.js', 'preset-merge.js',
   'worldbook-manager.js', 'worldbook-merge.js', 'ai-preset-edit.js', 'merge-ui.js',
-  'ui-app.js', 'ui-views.js', 'ui-common.js', 'ui-drag.js', 'ui-groups.js',
+  'ui-app.js', 'ui-views.js', 'ui-common.js', 'ui-drag.js', 'ui-groups.js', 'ui-group-tools.js',
   'ui-snapshots.js', 'ui-presets.js', 'ui-preset-vars.js', 'ui-worldbooks.js',
   'ui-ai-assistant.js', 'ui-mvu.js', 'ui-merge-panel.js', 'ui-merge-dialogs.js',
   'ui-settings.js', 'ui-tools.js', 'ui-help.js', 'ui-snippets.js', 'ui-editor-search.js',

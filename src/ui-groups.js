@@ -6,12 +6,13 @@ import {
   state, saveStore, ensureSchemesPool, getBoundSchemeIds, getVisibleSchemes,
   getActiveScheme, getSchemeSources, setPresetBindingsForPreset, removeSchemeSource,
   setActiveSchemeId, findGroupNode, getEntryAlias, setEntryAlias, setEntryAliasesBatch, clearEntryAliasesByKeys,
-  createOrUpdateScheme, deleteActiveScheme, createOrUpdateGroup,
+  createOrUpdateScheme, deleteActiveScheme, createOrUpdateGroup, toggleGroupLockedKey,
   clearGroupContents, deleteGroup, removeEntryFromGroup, setGroupItems,
 } from './store.js';
 import {
   refreshWorldbookCatalog, refreshAllCatalogs, resolveGroupItemStatus,
-  toggleEntryInGroup, toggleMultiGroupAll, saveEditedEntry,
+  getGroupEffectiveRefs, getGroupSubtreeStats, getComboStatus, isItemLockedInGroup,
+  resolveDynamicRuleItems, getSceneMatchStatus, toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup, saveEditedEntry,
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
@@ -22,13 +23,57 @@ import { makeEntryDraftKey, clearEntryEditDraft } from './edit-draft.js';
 
 const SOURCE_LABELS = { preset: '预设条目', worldbook: '世界书', script: '酒馆脚本', regex: '正则条目' };
 const FILTER_LABELS = { all: '全部', enabled: '已启用', disabled: '未启用', selected: '已勾选' };
+const GROUP_COLORS = ['', '#6366f1', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4', '#8b5cf6'];
+
+function matchText(text, q) {
+  return !q || String(text || '').toLowerCase().includes(q);
+}
+
+export function groupMatchesGlobalFilter(group, globalQuery, globalFilter, activeScheme) {
+  if (group.meta?.kind === 'divider') {
+    return (!globalFilter || globalFilter === 'all') && matchText(group.name, globalQuery);
+  }
+  const refs = getGroupEffectiveRefs(group);
+  const combos = group.meta?.combos || [];
+  const nameHit = !globalQuery || matchText(group.name, globalQuery) || matchText(group.meta?.note, globalQuery);
+  const anyItem = refs.some(({ ref, key }) => {
+    const st = resolveGroupItemStatus(ref, activeScheme);
+    if (globalFilter === 'enabled' && !st.entry?.enabled) return false;
+    if (globalFilter === 'issue' && !!st.entry) return false;
+    return matchText(st.entry ? st.entry.name : String(ref.name || ref.id || ref.uid || key), globalQuery)
+      || matchText(getEntryAlias(key), globalQuery)
+      || matchText(key, globalQuery);
+  });
+  const anyCombo = combos.some((cb) => {
+    const cst = getComboStatus(cb, activeScheme);
+    if (globalFilter === 'enabled' && cst.state === 'off') return false;
+    if (globalFilter === 'issue' && cst.valid === cst.total) return false;
+    return matchText(cb.name, globalQuery) || matchText(cb.alias, globalQuery);
+  });
+  const anyChild = (group.children || []).some((cg) => groupMatchesGlobalFilter(cg, globalQuery, globalFilter, activeScheme));
+  if (globalQuery) return globalFilter === 'all' ? (nameHit || anyItem || anyCombo || anyChild) : (anyItem || anyCombo || anyChild);
+  return (globalFilter === 'enabled' || globalFilter === 'issue') ? (anyItem || anyCombo || anyChild) : true;
+}
+
+export function getGroupItemsLayoutClass(group) {
+  const layout = group.meta?.layout || 'list';
+  if (layout === 'chips') return `is-chips cols-${String(state.store.settings.groupPanel?.chipCols || 'auto')}`;
+  if (layout === 'segmented') return 'is-segmented';
+  return '';
+}
 
 export function renderGroupItemsListHtml(group) {
-  const items = group.items || [];
+  const activeScheme = getActiveScheme();
+  const effRefs = getGroupEffectiveRefs(group);
+  const combos = group.meta?.combos || [];
   const children = group.children || [];
   const dragEnabled = !!state.store.settings.enableDragSort;
   const gQuery = (state.groupSearch[group.id] || '').trim().toLowerCase();
+  const pQuery = (state.groupPanelSearch || '').trim().toLowerCase();
+  const pFilter = state.groupPanelFilter || 'all';
+  const useAlias = !!state.store.settings.groupPanel?.useAliasInMain;
   const isMulti = group.mode === 'multi';
+  const layout = group.meta?.layout || 'list';
 
   const collapseEnabled = state.store.settings.collapseEntryActions !== false;
   const collapsedCfg = state.store.settings.collapsedEntryItems || { badge: true, preview: false, remove: true };
@@ -37,7 +82,7 @@ export function renderGroupItemsListHtml(group) {
   const foldRemove = collapseEnabled && !!collapsedCfg.remove;
   const hasAnyFolded = collapseEnabled && (foldBadge || foldPreview || foldRemove);
 
-  if (items.length === 0 && children.length === 0) {
+  if (effRefs.length === 0 && combos.length === 0 && children.length === 0) {
     return `
       <div class='td-group-empty' data-group-id='${escapeHtml(group.id)}'>
         <span>暂无条目</span>
@@ -46,81 +91,166 @@ export function renderGroupItemsListHtml(group) {
       </div>`;
   }
 
-  const activeScheme = getActiveScheme();
-  const visibleRefs = !gQuery
-    ? items
-    : items.filter((ref) => {
-        const st = resolveGroupItemStatus(ref, activeScheme);
-        const entry = st.entry;
-        const nameStr = (entry ? entry.name : String(ref.name || ref.id || ref.uid || st.key)).toLowerCase();
-        return nameStr.includes(gQuery) || st.key.toLowerCase().includes(gQuery);
-      });
+  const groupNameHitsGlobal = !!pQuery && (matchText(group.name, pQuery) || matchText(group.meta?.note, pQuery));
+  const visibleCombos = combos.filter((cb) => {
+    const cst = getComboStatus(cb, activeScheme);
+    if (pFilter === 'enabled' && cst.state === 'off') return false;
+    if (pFilter === 'issue' && cst.valid === cst.total) return false;
+    if (gQuery && !matchText(`${cb.name} ${cb.alias || ''}`, gQuery)) return false;
+    if (pQuery && !groupNameHitsGlobal && !matchText(`${cb.name} ${cb.alias || ''}`, pQuery)) return false;
+    return true;
+  });
 
-  if (items.length > 0 && visibleRefs.length === 0) {
-    return `<div class='td-group-empty' data-group-id='${escapeHtml(group.id)}'>未搜到匹配「${escapeHtml(state.groupSearch[group.id])}」的条目</div>`;
+  const visibleRefs = effRefs.filter(({ ref, key }) => {
+    const st = resolveGroupItemStatus(ref, activeScheme);
+    const nameStr = `${st.entry ? st.entry.name : String(ref.name || ref.id || ref.uid || key)} ${getEntryAlias(key)}`.toLowerCase();
+    if (pFilter === 'enabled' && !st.entry?.enabled) return false;
+    if (pFilter === 'issue' && !!st.entry) return false;
+    if (gQuery && !nameStr.includes(gQuery) && !key.toLowerCase().includes(gQuery)) return false;
+    if (pQuery && !groupNameHitsGlobal && !nameStr.includes(pQuery) && !key.toLowerCase().includes(pQuery)) return false;
+    return true;
+  });
+
+  if (effRefs.length > 0 && visibleRefs.length === 0 && visibleCombos.length === 0 && (gQuery || pQuery || pFilter !== 'all')) {
+    return gQuery ? `<div class='td-group-empty' data-group-id='${escapeHtml(group.id)}'>未搜到匹配「${escapeHtml(state.groupSearch[group.id])}」的条目</div>` : '';
   }
 
-  return visibleRefs.map((ref) => {
+  const combosHtml = visibleCombos.map((cb) => {
+    const cst = getComboStatus(cb, activeScheme);
+    const label = (useAlias && cb.alias) ? cb.alias : cb.name;
+    const badge = `${cst.active}/${cst.valid}`;
+    const stateCls = cst.state === 'on' ? 'on' : (cst.state === 'partial' ? 'is-partial' : '');
+    if (layout === 'chips' || layout === 'segmented') {
+      return `
+        <button type='button' class='td-chip-toggle is-combo ${stateCls}' data-action='toggle-combo' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}' title='复合开关：${escapeHtml(cb.name)} (${badge})'>
+          <span class='td-chip-toggle-dot'></span>
+          <span class='td-chip-toggle-name'>${escapeHtml(label)}</span>
+          <span class='td-chip-toggle-meta'>${badge}</span>
+        </button>`;
+    }
+    return `
+      <div class='td-item-wrap td-combo-wrap' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}'>
+        <div class='td-item is-combo' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}'>
+          <div class='td-item-main'>
+            <span class='td-mode-tag ${cst.state === 'partial' ? 'single' : 'multi'}'>复合</span>
+            <span class='td-item-name' title='${escapeHtml(cb.name)}'>${escapeHtml(label)}</span>
+            <span class='td-count-tag'>${badge}</span>
+          </div>
+          <div class='td-item-ops'>
+            <button type='button' class='td-switch sm ${stateCls}' data-action='toggle-combo' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}' title='切换复合开关'></button>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+
+  const itemsHtml = visibleRefs.map(({ ref, key: k, isRule }) => {
     const st = resolveGroupItemStatus(ref, activeScheme);
-    const k = st.key;
     const entry = st.entry;
     const isOtherPreset = !!st.blockedReason;
     const missing = !entry && !isOtherPreset;
     const unavailable = !entry;
-    const name = entry ? entry.name : (isOtherPreset ? (ref.name || ref.id) : `未找到条目 (${ref.name || ref.id || ref.uid || k})`);
+    const fullName = entry ? entry.name : (isOtherPreset ? (ref.name || ref.id) : `未找到条目 (${ref.name || ref.id || ref.uid || k})`);
+    const alias = getEntryAlias(k);
+    const displayName = (useAlias && alias) ? alias : fullName;
     const enabled = entry ? !!entry.enabled : false;
+    const locked = isItemLockedInGroup(group, k);
     const typeBadge = isOtherPreset ? st.blockedBadge : (TYPE_LABELS[ref.type] || ref.type);
+
+    if (layout === 'chips' || layout === 'segmented') {
+      const chipCls = layout === 'segmented' ? 'td-seg-opt' : 'td-chip-toggle';
+      return `
+        <button type='button' class='${chipCls} ${enabled ? 'on' : ''} ${!isMulti ? 'is-single' : ''} ${locked ? 'is-locked' : ''} ${missing ? 'is-missing' : ''} ${isOtherPreset ? 'is-other-preset' : ''}' data-action='toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''} title='${escapeHtml(st.blockedReason || fullName)}${locked ? '（已锁定）' : ''}'>
+          ${layout === 'chips' ? "<span class='td-chip-toggle-dot'></span>" : ''}
+          <span class='td-chip-toggle-name'>${escapeHtml(displayName)}</span>
+          ${locked ? "<span class='td-lock-glyph' title='已锁定'>🔒</span>" : ''}
+        </button>`;
+    }
+
     const drawerId = `${group.id}::${k}`;
     const drawerOpen = hasAnyFolded && state.activeItemDrawerId === drawerId;
-    const disableTitle = isOtherPreset ? st.blockedReason : '';
-
+    const disableTitle = isOtherPreset ? st.blockedReason : (locked ? '已锁定防误关，点击锁图标或更多操作解锁' : '');
     const controlBtn = isMulti
       ? `<button type='button' class='td-switch sm ${enabled ? 'on' : ''}' data-action='toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''} title='${escapeHtml(disableTitle || '点击开关条目')}'></button>`
       : `<button type='button' class='td-radio-btn' data-action='toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''} title='${escapeHtml(disableTitle || '点击切换选中')}'><span class='td-radio-dot ${enabled ? 'on' : ''}'></span></button>`;
-
-    const gripHtml = dragEnabled && !gQuery
-      ? `<span class='td-drag-grip' data-drag-type='item' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' data-drag-label='${escapeHtml(name)}' title='按住拖拽移动'>${ICONS.gripDots}</span>`
+    const gripHtml = dragEnabled && !gQuery && !pQuery && !isRule
+      ? `<span class='td-drag-grip' data-drag-type='item' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' data-drag-label='${escapeHtml(fullName)}' title='按住拖拽移动'>${ICONS.gripDots}</span>`
       : '';
-
     const inlineOps = [
+      locked ? `<button type='button' class='td-icon-btn is-lock-on' data-action='toggle-lock-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='已锁定防误关，点击解锁'>🔒</button>` : '',
+      isRule ? "<span class='td-src-badge is-rule'>规则</span>" : '',
       (!foldBadge || isOtherPreset) ? `<span class='td-src-badge'>${escapeHtml(typeBadge)}</span>` : '',
       !foldPreview && !unavailable ? `<button class='td-icon-btn' data-action='preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='预览与编辑'>${ICONS.eye}</button>` : '',
-      !foldRemove ? `<button class='td-icon-btn danger' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='从分组移除'>${ICONS.minusCircle}</button>` : '',
+      !foldRemove && !isRule ? `<button class='td-icon-btn danger' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='从分组移除'>${ICONS.minusCircle}</button>` : '',
       controlBtn,
       hasAnyFolded ? `<button class='td-icon-btn ${drawerOpen ? 'is-active' : ''}' data-action='toggle-item-drawer' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='更多操作'>${ICONS.more}</button>` : '',
     ].join('');
-
     const drawerHtml = drawerOpen
       ? `
         <div class='td-item-drawer'>
           ${foldBadge && !isOtherPreset ? `<span class='td-src-badge'>类型: ${escapeHtml(typeBadge)}</span>` : ''}
-          <button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='edit-entry-alias' data-item-key='${escapeHtml(k)}' data-item-name='${escapeHtml(name)}'>${ICONS.edit} 别名${getEntryAlias(k) ? `:${escapeHtml(getEntryAlias(k))}` : ''}</button>
+          <button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='toggle-lock-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${locked ? '🔓 解锁' : '🔒 锁定'}</button>
+          <button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='edit-entry-alias' data-item-key='${escapeHtml(k)}' data-item-name='${escapeHtml(fullName)}'>${ICONS.edit} 别名${alias ? `:${escapeHtml(alias)}` : ''}</button>
+          ${!isRule ? `<button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='gt-open-item-mc' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.copy} 复制/移动</button>` : ''}
           ${foldPreview && !unavailable ? `<button class='td-group-menu-btn' style='flex:0 1 auto;' data-action='preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.eye} 预览与编辑</button>` : ''}
-          ${foldRemove ? `<button class='td-group-menu-btn danger' style='flex:0 1 auto;' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.minusCircle} 移出</button>` : ''}
+          ${foldRemove && !isRule ? `<button class='td-group-menu-btn danger' style='flex:0 1 auto;' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>${ICONS.minusCircle} 移出</button>` : ''}
         </div>`
       : '';
 
     return `
       <div class='td-item-wrap' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>
-        <div class='td-item ${missing ? 'missing' : ''} ${isOtherPreset ? 'is-other-preset' : ''}' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${disableTitle ? `title='${escapeHtml(disableTitle)}'` : ''}>
+        <div class='td-item ${missing ? 'missing' : ''} ${isOtherPreset ? 'is-other-preset' : ''} ${locked ? 'is-locked' : ''}' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${disableTitle ? `title='${escapeHtml(disableTitle)}'` : ''}>
           ${gripHtml}
-          <div class='td-item-main'>
-            <span class='td-item-name' title='${escapeHtml(name)}'>${escapeHtml(name)}</span>
-          </div>
+          <div class='td-item-main'><span class='td-item-name' title='${escapeHtml(fullName)}'>${escapeHtml(displayName)}</span></div>
           <div class='td-item-ops'>${inlineOps}</div>
         </div>
         ${drawerHtml}
       </div>`;
   }).join('');
+
+  return `${combosHtml}${itemsHtml}`;
+}
+
+function renderGroupScenesInlineHtml(group, activeScheme) {
+  const scenes = group.meta?.scenes || [];
+  if (scenes.length === 0) return '';
+  const pills = scenes.map((sc) => {
+    const m = getSceneMatchStatus(sc, activeScheme);
+    const dot = sc.color ? `<span class='td-scene-dot' style='background:${escapeHtml(sc.color)};'></span>` : '';
+    return `<button type='button' class='td-scene-pill ${m === 'exact' ? 'is-exact' : (m === 'partial' ? 'is-partial' : '')}' data-action='gt-apply-scene' data-scene-id='${escapeHtml(sc.id)}' data-group-id='${escapeHtml(group.id)}'>${dot}<span>${escapeHtml(sc.name)}</span></button>`;
+  }).join('');
+  return `<div class='td-scenes-strip is-in-group'>${pills}</div>`;
 }
 
 export function renderGroupHtml(group, depth) {
-  const items = group.items || [];
-  const children = group.children || [];
+  const activeScheme = getActiveScheme();
+  const pQuery = (state.groupPanelSearch || '').trim().toLowerCase();
+  const pFilter = state.groupPanelFilter || 'all';
+  if ((pQuery || pFilter !== 'all') && !groupMatchesGlobalFilter(group, pQuery, pFilter, activeScheme)) return '';
+
   const dragEnabled = !!state.store.settings.enableDragSort;
+  const gColor = group.meta?.color || '';
+  const groupStyle = gColor ? `style='--td-grp-accent:${escapeHtml(gColor)};border-left:3.5px solid ${escapeHtml(gColor)};'` : '';
+
+  if (group.meta?.kind === 'divider') {
+    const grip = dragEnabled
+      ? `<span class='td-drag-grip' data-drag-type='group' data-group-id='${escapeHtml(group.id)}' data-drag-label='${escapeHtml(group.name)}' title='拖拽移动分隔条'>${ICONS.gripDots}</span>`
+      : '';
+    return `
+      <div class='td-group is-divider' data-group-id='${escapeHtml(group.id)}' ${groupStyle}>
+        <div class='td-divider-head'>
+          ${grip}
+          <span class='td-divider-title'>${escapeHtml(group.name)}</span>
+          ${group.meta?.note ? `<span class='td-divider-note'>${escapeHtml(group.meta.note)}</span>` : ''}
+          <span class='td-divider-line'></span>
+          <button type='button' class='td-icon-btn' data-action='edit-group' data-group-id='${escapeHtml(group.id)}' title='编辑分隔条'>${ICONS.edit}</button>
+          <button type='button' class='td-icon-btn danger' data-action='delete-group' data-group-id='${escapeHtml(group.id)}' title='删除分隔条'>${ICONS.trash}</button>
+        </div>
+      </div>`;
+  }
+
+  const children = group.children || [];
   const gQueryRaw = state.groupSearch[group.id] || '';
   const gQuery = gQueryRaw.trim();
-
   const collapseGrp = state.store.settings.collapseGroupActions !== false;
   const grpCfg = state.store.settings.collapsedGroupItems || { quickToggle: false, add: true, subgroup: true, edit: true, delete: true };
   const foldQuick = collapseGrp && !!grpCfg.quickToggle;
@@ -128,54 +258,56 @@ export function renderGroupHtml(group, depth) {
   const foldSub = collapseGrp && !!grpCfg.subgroup;
   const foldEdit = collapseGrp && !!grpCfg.edit;
   const foldDel = collapseGrp && !!grpCfg.delete;
-  const hasAnyGrpFolded = collapseGrp && (foldQuick || foldAdd || foldSub || foldEdit || foldDel);
-
-  const activeScheme = getActiveScheme();
-  let validCount = 0;
-  let activeCount = 0;
-  items.forEach((ref) => {
-    const entry = resolveGroupItemStatus(ref, activeScheme).entry;
-    if (entry) { validCount++; if (entry.enabled) activeCount++; }
-  });
-
+  const stats = getGroupSubtreeStats(group, activeScheme);
+  const cascade = !!group.meta?.cascadeChildren;
   const isMulti = group.mode === 'multi';
   const isMemory = isMulti && !!group.meta?.memoryToggle;
   const isExclusive = !!group.meta?.exclusiveChildren;
-  const isAllActive = validCount > 0 && activeCount === validCount;
-  const isSwitchOn = isMemory ? (validCount > 0 && activeCount > 0) : isAllActive;
+  const hasRule = !!group.meta?.rule;
+  const ctrlValid = cascade ? stats.valid : stats.directValid;
+  const ctrlActive = cascade ? stats.active : stats.directActive;
+  const isAllActive = ctrlValid > 0 && ctrlActive === ctrlValid;
+  const isSwitchOn = isMemory ? (ctrlValid > 0 && ctrlActive > 0) : isAllActive;
   const menuOpen = state.activeGroupMenuId === group.id;
-  const isCollapsed = !!group.collapsed && !gQuery;
+  const isCollapsed = !!group.collapsed && !gQuery && !pQuery && pFilter === 'all';
+  const countText = stats.hasChildren
+    ? (stats.directTotal > 0 ? `${stats.directActive}/${stats.directTotal} · 全${stats.active}/${stats.total}` : `全${stats.active}/${stats.total}`)
+    : `${stats.directActive}/${stats.directTotal}`;
 
+  const itemsLayoutCls = getGroupItemsLayoutClass(group);
   const itemsHtml = renderGroupItemsListHtml(group);
+  const groupScenesHtml = renderGroupScenesInlineHtml(group, activeScheme);
   const childrenHtml = children.length > 0
     ? `<div class='td-group-children' data-parent-group-id='${escapeHtml(group.id)}'>${children.map((cg) => renderGroupHtml(cg, depth + 1)).join('')}</div>`
     : '';
-
   const switchTitle = isMemory
     ? (isSwitchOn ? '记忆开关：点击记住当前并关闭' : '记忆开关：点击恢复上次启用状态')
-    : (isAllActive ? '一键全关' : '一键全开');
+    : (cascade ? '级联开关（含子分组）' : (isAllActive ? '一键全关' : '一键全开'));
   const quickSwitch = isMulti
     ? `<button class='td-switch ${isSwitchOn ? 'on' : ''}' data-action='toggle-multi-group' data-group-id='${escapeHtml(group.id)}' title='${switchTitle}'></button>`
     : '';
-
   const groupInlineActions = [
     !foldQuick ? quickSwitch : '',
     !foldAdd ? `<button class='td-icon-btn accent' data-action='open-picker' data-group-id='${escapeHtml(group.id)}' title='添加条目'>${ICONS.plus}</button>` : '',
     !foldSub ? `<button class='td-icon-btn' data-action='new-subgroup' data-group-id='${escapeHtml(group.id)}' title='子分组'>${ICONS.folderPlus}</button>` : '',
     !foldEdit ? `<button class='td-icon-btn' data-action='edit-group' data-group-id='${escapeHtml(group.id)}' title='编辑分组'>${ICONS.edit}</button>` : '',
     !foldDel ? `<button class='td-icon-btn danger' data-action='delete-group' data-group-id='${escapeHtml(group.id)}' title='删除分组'>${ICONS.trash}</button>` : '',
-    `<button class='td-icon-btn ${menuOpen || gQuery ? 'is-active' : ''}' data-action='toggle-group-menu' data-group-id='${escapeHtml(group.id)}' title='${hasAnyGrpFolded ? '搜索与更多操作' : '组内搜索'}'>${ICONS.more}</button>`,
+    `<button class='td-icon-btn ${menuOpen || gQuery ? 'is-active' : ''}' data-action='toggle-group-menu' data-group-id='${escapeHtml(group.id)}' title='搜索与更多操作'>${ICONS.more}</button>`,
   ].join('');
-
   const groupGripHtml = dragEnabled
     ? `<span class='td-drag-grip' data-drag-type='group' data-group-id='${escapeHtml(group.id)}' data-drag-label='${escapeHtml(group.name)}' title='按住拖拽排序或嵌套'>${ICONS.gripDots}</span>`
     : '';
-
   const foldedMenuBtns = [
     foldQuick && isMulti ? `<button class='td-group-menu-btn' data-action='toggle-multi-group' data-group-id='${escapeHtml(group.id)}'>${isSwitchOn ? (isMemory ? '记忆关闭' : '一键全关') : (isMemory ? '记忆恢复' : '一键全开')}</button>` : '',
     foldAdd ? `<button class='td-group-menu-btn' data-action='open-picker' data-group-id='${escapeHtml(group.id)}'>${ICONS.plus} 添加条目</button>` : '',
     foldSub ? `<button class='td-group-menu-btn' data-action='new-subgroup' data-group-id='${escapeHtml(group.id)}'>${ICONS.folderPlus} 子分组</button>` : '',
     foldEdit ? `<button class='td-group-menu-btn' data-action='edit-group' data-group-id='${escapeHtml(group.id)}'>${ICONS.edit} 编辑</button>` : '',
+    `<button class='td-group-menu-btn' data-action='gt-open-scenes' data-group-id='${escapeHtml(group.id)}'>${ICONS.sparkles} 场景</button>`,
+    `<button class='td-group-menu-btn' data-action='gt-open-combos' data-group-id='${escapeHtml(group.id)}'>${ICONS.link} 复合</button>`,
+    `<button class='td-group-menu-btn' data-action='gt-open-sort' data-group-id='${escapeHtml(group.id)}'>${ICONS.list} 排序</button>`,
+    `<button class='td-group-menu-btn' data-action='gt-dup-group' data-group-id='${escapeHtml(group.id)}'>${ICONS.copy} 复制</button>`,
+    `<button class='td-group-menu-btn' data-action='gt-open-cross-scheme' data-group-id='${escapeHtml(group.id)}'>${ICONS.move} 跨方案</button>`,
+    `<button class='td-group-menu-btn' data-action='gt-open-io' data-group-id='${escapeHtml(group.id)}'>${ICONS.download} 导出</button>`,
     foldDel ? `<button class='td-group-menu-btn danger' data-action='delete-group' data-group-id='${escapeHtml(group.id)}'>${ICONS.trash} 删除</button>` : '',
   ].filter(Boolean).join('');
 
@@ -189,25 +321,29 @@ export function renderGroupHtml(group, depth) {
         ${foldedMenuBtns ? `<div class='td-group-menu-btns'>${foldedMenuBtns}</div>` : ''}
       </div>`
     : '';
+  const noteHtml = group.meta?.note ? `<div class='td-group-note'>${escapeHtml(group.meta.note)}</div>` : '';
 
   return `
-    <div class='td-group ${depth > 0 ? 'is-nested' : ''} ${isCollapsed ? 'collapsed' : ''}' data-group-id='${escapeHtml(group.id)}'>
+    <div class='td-group ${depth > 0 ? 'is-nested' : ''} ${isCollapsed ? 'collapsed' : ''}' data-group-id='${escapeHtml(group.id)}' ${groupStyle}>
       <div class='td-group-sticky-top' style='--td-sticky-z:${20 + Math.min(depth, 6) * 2};'>
         <div class='td-group-head' data-action='toggle-collapse' data-group-id='${escapeHtml(group.id)}'>
           <div class='td-group-left'>
             ${groupGripHtml}
             <span class='td-chevron'>${ICONS.chevron}</span>
             <span class='td-group-name' title='${escapeHtml(group.name)}'>${escapeHtml(group.name)}</span>
-            <span class='td-mode-tag ${isMulti ? 'multi' : 'single'}'>${isMulti ? (isMemory ? '多选·记忆' : '多选') : '单选'}</span>
-            ${isExclusive ? "<span class='td-mode-tag single'>子组互斥</span>" : ''}
-            <span class='td-count-tag'>${activeCount}/${items.length}</span>
+            <span class='td-mode-tag ${isMulti ? 'multi' : 'single'}'>${isMulti ? (isMemory ? '多·记' : (cascade ? '多·级' : '多选')) : '单选'}</span>
+            ${isExclusive ? "<span class='td-mode-tag single'>互斥</span>" : ''}
+            ${hasRule ? "<span class='td-mode-tag ok'>动态</span>" : ''}
+            <span class='td-count-tag'>${countText}</span>
           </div>
           <div class='td-group-actions' data-stop-collapse='1'>${groupInlineActions}</div>
         </div>
         ${menuBarHtml}
       </div>
       <div class='td-group-body'>
-        ${itemsHtml ? `<div class='td-group-items' data-group-id='${escapeHtml(group.id)}'>${itemsHtml}</div>` : ''}
+        ${noteHtml}
+        ${groupScenesHtml}
+        ${itemsHtml ? `<div class='td-group-items ${itemsLayoutCls}' data-group-id='${escapeHtml(group.id)}'>${itemsHtml}</div>` : ''}
         ${childrenHtml}
       </div>
     </div>`;
@@ -494,24 +630,110 @@ export const groupsUiModule = {
     }
 
     if (m.type === 'groupForm') {
-      const isEdit = !!m.groupId, title = isEdit ? '编辑分组' : (m.parentId ? `新建子分组 · ${m.parentName || ''}` : '新建分组');
+      const isEdit = !!m.groupId;
+      const isDivider = m.kind === 'divider';
+      const title = isEdit ? '编辑分组' : (m.parentId ? `新建子分组 · ${m.parentName || ''}` : '新建分组');
+      const colorDots = GROUP_COLORS.map((c) => (
+        `<button type='button' class='td-color-dot ${(m.color || '') === c ? 'active' : ''}' data-action='set-modal-color' data-color='${escapeHtml(c)}' style='${c ? `background:${escapeHtml(c)};` : ''}' title='${c || '默认色'}'>${c ? '' : '×'}</button>`
+      )).join('');
+      const rule = m.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' };
+      const ruleMatchCount = rule.source ? resolveDynamicRuleItems(rule).length : 0;
+      const wbOpts = [
+        `<option value=''>全部已加载世界书</option>`,
+        ...(state.catalog.worldbook.groups || []).map((g) => `<option value='${escapeHtml(g.bookName)}' ${rule.book === g.bookName ? 'selected' : ''}>${escapeHtml(g.bookName)}</option>`),
+      ].join('');
+      const defOpts = isEdit
+        ? [
+            `<option value=''>无默认回落项</option>`,
+            ...(findGroupNode(getActiveScheme().groups, m.groupId)?.group?.items || []).map((r) => {
+              const k = r.key || makeItemKey(r);
+              return `<option value='${escapeHtml(k)}' ${m.defaultKey === k ? 'selected' : ''}>${escapeHtml(r.name || r.id || k)}</option>`;
+            }),
+          ].join('')
+        : `<option value=''>保存后添加条目再指定</option>`;
       modalLayerEl.innerHTML = `
-        <div class='td-modal td-modal-sm'>
+        <div class='td-modal'>
           <div class='td-modal-head'><div class='td-modal-title'>${escapeHtml(title)}</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='groupForm' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-modal'>${ICONS.close}</button></div></div>
-          <div class='td-modal-body'>
-            <div class='td-field'><label class='td-label'>分组名称</label><input class='td-input' id='td-group-name-input' type='text' placeholder='例如：破限预设、文风切换、功能开关...' value='${escapeHtml(m.name || '')}' /></div>
-            <div class='td-field'><label class='td-label'>分组模式</label><div class='td-seg-grid'><button type='button' class='td-seg-card ${m.mode === 'multi' ? 'active' : ''}' data-action='set-modal-mode' data-mode='multi'><div class='td-seg-title'>多选分组</div><div class='td-seg-desc'>条目自由开关，支持一键全开 / 全关</div></button><button type='button' class='td-seg-card single-card ${m.mode === 'single' ? 'active' : ''}' data-action='set-modal-mode' data-mode='single'><div class='td-seg-title'>单选分组</div><div class='td-seg-desc'>组内条目互斥，开启一项自动关闭其余</div></button></div></div>
+          <div class='td-modal-body' style='gap:10px;'>
+            <div class='td-field'><label class='td-label'>${isDivider ? '分隔标题' : '分组名称'}</label><input class='td-input' id='td-group-name-input' type='text' placeholder='${isDivider ? '例如：— 核心文风区 —' : '例如：破限预设、文风切换、功能开关...'}' value='${escapeHtml(m.name || '')}' /></div>
             <div class='td-field'>
-              <label class='td-label'>扩展联动选项</label>
-              <div class='td-setting-row' data-role='group-memory-opt-row' style='display:${m.mode === 'multi' ? 'flex' : 'none'};'>
-                <div><div class='td-setting-title'>记忆总开关</div><div class='td-setting-desc'>关闭本组时记住已开启的条目，再次开启时按记忆恢复</div></div>
-                <button type='button' class='td-switch ${m.memoryToggle ? 'on' : ''}' data-action='toggle-modal-group-opt' data-opt='memoryToggle'></button>
-              </div>
-              <div class='td-setting-row'>
-                <div><div class='td-setting-title'>子分组互斥（套件单选）</div><div class='td-setting-desc'>激活任一子分组或子组内条目时，自动关闭同级其他子分组</div></div>
-                <button type='button' class='td-switch ${m.exclusiveChildren ? 'on' : ''}' data-action='toggle-modal-group-opt' data-opt='exclusiveChildren'></button>
+              <label class='td-label'>类型</label>
+              <div class='td-seg-grid'>
+                <button type='button' class='td-seg-card ${!isDivider ? 'active' : ''}' data-action='set-modal-kind' data-kind='normal'><div class='td-seg-title'>普通分组</div><div class='td-seg-desc'>可容纳条目、子分组与复合开关</div></button>
+                <button type='button' class='td-seg-card ${isDivider ? 'active' : ''}' data-action='set-modal-kind' data-kind='divider'><div class='td-seg-title'>分隔标题条</div><div class='td-seg-desc'>仅作为视觉分区标题</div></button>
               </div>
             </div>
+            <div class='td-field'><label class='td-label'>备注说明（可选）</label><input class='td-input' id='td-group-note-input' type='text' placeholder='简短说明此分组用途...' value='${escapeHtml(m.note || '')}' style='height:34px;font-size:13px;' /></div>
+            <div class='td-field'><label class='td-label'>色标</label><div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>${colorDots}</div></div>
+            ${!isDivider ? `
+            <div class='td-field'><label class='td-label'>分组模式</label><div class='td-seg-grid'><button type='button' class='td-seg-card ${m.mode === 'multi' ? 'active' : ''}' data-action='set-modal-mode' data-mode='multi'><div class='td-seg-title'>多选分组</div><div class='td-seg-desc'>自由开关，支持全开/全关/级联</div></button><button type='button' class='td-seg-card single-card ${m.mode === 'single' ? 'active' : ''}' data-action='set-modal-mode' data-mode='single'><div class='td-seg-title'>单选分组</div><div class='td-seg-desc'>组内互斥，开一项自动关其余</div></button></div></div>
+            <div class='td-field'>
+              <label class='td-label'>显示布局</label>
+              <div class='td-source-tabs cols-3'>
+                <button type='button' class='td-source-tab ${(m.layout || 'list') === 'list' ? 'active' : ''}' data-action='set-modal-layout' data-layout='list'>列表行</button>
+                <button type='button' class='td-source-tab ${m.layout === 'chips' ? 'active' : ''}' data-action='set-modal-layout' data-layout='chips'>矩阵按钮</button>
+                <button type='button' class='td-source-tab ${m.layout === 'segmented' ? 'active' : ''}' data-action='set-modal-layout' data-layout='segmented'>分段切换条</button>
+              </div>
+            </div>
+            <details class='td-storage-card td-storage-module'>
+              <summary class='td-storage-card-head td-storage-module-head'><span class='td-storage-module-title'>高级联动与防误关</span></summary>
+              <div class='td-storage-module-body'>
+                <div class='td-setting-row' style='display:${m.mode === 'multi' ? 'flex' : 'none'};'>
+                  <div><div class='td-setting-title'>记忆总开关</div><div class='td-setting-desc'>关闭时记住已开启条目，再开时按记忆恢复</div></div>
+                  <button type='button' class='td-switch ${m.memoryToggle ? 'on' : ''}' data-action='toggle-modal-group-opt' data-opt='memoryToggle'></button>
+                </div>
+                <div class='td-setting-row' style='display:${m.mode === 'multi' ? 'flex' : 'none'};'>
+                  <div><div class='td-setting-title'>级联控制子分组</div><div class='td-setting-desc'>总开关同步开关所有子分组未锁定条目</div></div>
+                  <button type='button' class='td-switch ${m.cascadeChildren ? 'on' : ''}' data-action='toggle-modal-group-opt' data-opt='cascadeChildren'></button>
+                </div>
+                <div class='td-setting-row' style='display:${m.mode === 'single' ? 'flex' : 'none'};'>
+                  <div><div class='td-setting-title'>至少保留一项</div><div class='td-setting-desc'>禁止把单选组关空</div></div>
+                  <button type='button' class='td-switch ${m.required ? 'on' : ''}' data-action='toggle-modal-group-opt' data-opt='required'></button>
+                </div>
+                <div class='td-field' style='display:${m.mode === 'single' ? 'flex' : 'none'};'>
+                  <label class='td-label'>单选默认回落项</label>
+                  <select class='td-select' id='td-group-default-select'>${defOpts}</select>
+                </div>
+                <div class='td-setting-row'>
+                  <div><div class='td-setting-title'>子分组互斥（套件单选）</div><div class='td-setting-desc'>激活任一子组时自动关闭同级其他子组</div></div>
+                  <button type='button' class='td-switch ${m.exclusiveChildren ? 'on' : ''}' data-action='toggle-modal-group-opt' data-opt='exclusiveChildren'></button>
+                </div>
+              </div>
+            </details>
+            <details class='td-storage-card td-storage-module' ${rule.source ? 'open' : ''}>
+              <summary class='td-storage-card-head td-storage-module-head'><span class='td-storage-module-title'>动态规则收录（自动同步）</span><span class='td-count-tag' data-role='rule-preview-cnt'>${rule.source ? `匹配 ${ruleMatchCount} 项` : '未启用'}</span></summary>
+              <div class='td-storage-module-body'>
+                <select class='td-select' id='td-group-rule-source'>
+                  <option value='' ${!rule.source ? 'selected' : ''}>不启用动态规则</option>
+                  <option value='preset' ${rule.source === 'preset' ? 'selected' : ''}>预设条目</option>
+                  <option value='worldbook' ${rule.source === 'worldbook' ? 'selected' : ''}>世界书</option>
+                  <option value='script' ${rule.source === 'script' ? 'selected' : ''}>酒馆脚本</option>
+                  <option value='regex' ${rule.source === 'regex' ? 'selected' : ''}>正则条目</option>
+                </select>
+                ${rule.source === 'worldbook' ? `
+                  <div class='td-form-grid'>
+                    <select class='td-select' id='td-group-rule-book'>${wbOpts}</select>
+                    <select class='td-select' id='td-group-rule-strategy'>
+                      <option value='' ${!rule.strategy ? 'selected' : ''}>全部触发策略</option>
+                      <option value='constant' ${rule.strategy === 'constant' ? 'selected' : ''}>常驻蓝灯</option>
+                      <option value='selective' ${rule.strategy === 'selective' ? 'selected' : ''}>关键词绿灯</option>
+                      <option value='vectorized' ${rule.strategy === 'vectorized' ? 'selected' : ''}>向量化</option>
+                    </select>
+                  </div>` : ''}
+                ${(rule.source === 'script' || rule.source === 'regex') ? `
+                  <select class='td-select' id='td-group-rule-scope'>
+                    <option value='' ${!rule.scope ? 'selected' : ''}>全部作用域</option>
+                    <option value='global' ${rule.scope === 'global' ? 'selected' : ''}>全局</option>
+                    <option value='preset' ${rule.scope === 'preset' ? 'selected' : ''}>预设</option>
+                    <option value='character' ${rule.scope === 'character' ? 'selected' : ''}>角色卡</option>
+                  </select>` : ''}
+                ${rule.source ? `
+                  <div class='td-form-grid'>
+                    <input type='text' class='td-input' id='td-group-rule-keyword' placeholder='关键词过滤' value='${escapeHtml(rule.keyword || '')}' style='height:32px;font-size:12.5px;' />
+                    <input type='text' class='td-input' id='td-group-rule-regex' placeholder='正则过滤（可选）' value='${escapeHtml(rule.regex || '')}' style='height:32px;font-size:12.5px;' />
+                  </div>` : ''}
+              </div>
+            </details>` : ''}
           </div>
           <div class='td-modal-foot'><button class='td-btn' data-action='close-modal'>取消</button><button class='td-btn primary' data-action='submit-group-form'>${isEdit ? '保存修改' : '创建分组'}</button></div>
         </div>`;
@@ -840,26 +1062,52 @@ export const groupsUiModule = {
       return true;
     }
 
-    if (action === 'new-group') { state.modal = { type: 'groupForm', groupId: null, parentId: null, name: '', mode: 'multi', memoryToggle: false, exclusiveChildren: false }; uiCtx.renderModal(); return true; }
+    if (action === 'new-group') {
+      state.modal = {
+        type: 'groupForm', groupId: null, parentId: null, name: '', mode: 'multi', kind: 'normal', layout: 'list',
+        color: '', note: '', memoryToggle: false, exclusiveChildren: false, cascadeChildren: false,
+        required: false, defaultKey: '', rule: { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' },
+      };
+      uiCtx.renderModal();
+      return true;
+    }
     if (action === 'new-subgroup') {
       e.stopPropagation();
       const found = findGroupNode(getActiveScheme().groups, groupId); if (!found) return true;
-      state.modal = { type: 'groupForm', groupId: null, parentId: found.group.id, parentName: found.group.name, name: '', mode: 'multi', memoryToggle: false, exclusiveChildren: false }; uiCtx.renderModal();
+      state.modal = {
+        type: 'groupForm', groupId: null, parentId: found.group.id, parentName: found.group.name, name: '', mode: 'multi', kind: 'normal', layout: 'list',
+        color: '', note: '', memoryToggle: false, exclusiveChildren: false, cascadeChildren: false,
+        required: false, defaultKey: '', rule: { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' },
+      };
+      uiCtx.renderModal();
       return true;
     }
     if (action === 'edit-group') {
       e.stopPropagation();
       const found = findGroupNode(getActiveScheme().groups, groupId); if (!found) return true;
+      const mt = found.group.meta || {};
       state.modal = {
-        type: 'groupForm',
-        groupId: found.group.id,
-        parentId: null,
-        name: found.group.name,
-        mode: found.group.mode,
-        memoryToggle: !!found.group.meta?.memoryToggle,
-        exclusiveChildren: !!found.group.meta?.exclusiveChildren,
+        type: 'groupForm', groupId: found.group.id, parentId: null, name: found.group.name, mode: found.group.mode,
+        kind: mt.kind === 'divider' ? 'divider' : 'normal', layout: mt.layout || 'list', color: mt.color || '', note: mt.note || '',
+        memoryToggle: !!mt.memoryToggle, exclusiveChildren: !!mt.exclusiveChildren, cascadeChildren: !!mt.cascadeChildren,
+        required: !!mt.required, defaultKey: mt.defaultKey || '',
+        rule: mt.rule ? Object.assign({ source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' }, mt.rule) : { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' },
       };
       uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'toggle-combo') {
+      e.stopPropagation();
+      const task = toggleComboInGroup(groupId, actionEl.getAttribute('data-combo-id'));
+      uiCtx.syncEntryStatesUI();
+      task.then(() => { uiCtx.syncEntryStatesUI(); if (state.panelOpen) uiCtx.renderMain(); });
+      return true;
+    }
+    if (action === 'toggle-lock-entry') {
+      e.stopPropagation();
+      const locked = toggleGroupLockedKey(groupId, itemKey);
+      uiCtx.updateGroupItemsDom(groupId);
+      notify('info', locked ? '已锁定该条目（总开关/互斥/场景将跳过）' : '已解除条目锁定');
       return true;
     }
     if (action === 'delete-group') {
@@ -966,17 +1214,29 @@ export const groupsUiModule = {
       return true;
     }
 
+    if (action === 'set-modal-kind' && state.modal?.type === 'groupForm') {
+      state.modal.kind = actionEl.getAttribute('data-kind') === 'divider' ? 'divider' : 'normal';
+      uiCtx.renderModal();
+      return true;
+    }
+    if (action === 'set-modal-layout' && state.modal?.type === 'groupForm') {
+      state.modal.layout = actionEl.getAttribute('data-layout') || 'list';
+      modalLayerEl?.querySelectorAll("[data-action='set-modal-layout']").forEach((b) => b.classList.toggle('active', b.getAttribute('data-layout') === state.modal.layout));
+      return true;
+    }
+    if (action === 'set-modal-color' && state.modal?.type === 'groupForm') {
+      state.modal.color = actionEl.getAttribute('data-color') || '';
+      modalLayerEl?.querySelectorAll("[data-action='set-modal-color']").forEach((b) => b.classList.toggle('active', (b.getAttribute('data-color') || '') === state.modal.color));
+      return true;
+    }
     if (action === 'set-modal-mode' && state.modal?.type === 'groupForm') {
-      const nextMode = actionEl.getAttribute('data-mode') === 'single' ? 'single' : 'multi';
-      state.modal.mode = nextMode;
-      modalLayerEl?.querySelectorAll("[data-action='set-modal-mode']").forEach((card) => card.classList.toggle('active', card.getAttribute('data-mode') === nextMode));
-      const memRow = modalLayerEl?.querySelector("[data-role='group-memory-opt-row']");
-      if (memRow) memRow.style.display = nextMode === 'multi' ? 'flex' : 'none';
+      state.modal.mode = actionEl.getAttribute('data-mode') === 'single' ? 'single' : 'multi';
+      uiCtx.renderModal();
       return true;
     }
     if (action === 'toggle-modal-group-opt' && state.modal?.type === 'groupForm') {
       const opt = actionEl.getAttribute('data-opt');
-      if (opt === 'memoryToggle' || opt === 'exclusiveChildren') {
+      if (['memoryToggle', 'exclusiveChildren', 'cascadeChildren', 'required'].includes(opt)) {
         state.modal[opt] = !state.modal[opt];
         actionEl.classList.toggle('on', !!state.modal[opt]);
       }
@@ -984,15 +1244,19 @@ export const groupsUiModule = {
     }
     if (action === 'submit-group-form' && state.modal?.type === 'groupForm') {
       const inp = modalLayerEl?.querySelector('#td-group-name-input');
+      const noteInp = modalLayerEl?.querySelector('#td-group-note-input');
+      const defSel = modalLayerEl?.querySelector('#td-group-default-select');
       const name = (inp ? inp.value : state.modal.name || '').trim();
       if (!name) { notify('warning', '请输入分组名称'); if (inp) inp.focus(); return true; }
+      const r = state.modal.rule || {};
       createOrUpdateGroup({
-        id: state.modal.groupId,
-        parentId: state.modal.parentId,
-        name,
-        mode: state.modal.mode,
-        memoryToggle: !!state.modal.memoryToggle,
-        exclusiveChildren: !!state.modal.exclusiveChildren,
+        id: state.modal.groupId, parentId: state.modal.parentId, name, mode: state.modal.mode,
+        kind: state.modal.kind || 'normal', layout: state.modal.layout || 'list', color: state.modal.color || '',
+        note: noteInp ? noteInp.value : (state.modal.note || ''),
+        memoryToggle: !!state.modal.memoryToggle, exclusiveChildren: !!state.modal.exclusiveChildren,
+        cascadeChildren: !!state.modal.cascadeChildren, required: !!state.modal.required,
+        defaultKey: defSel ? defSel.value : (state.modal.defaultKey || ''),
+        rule: r.source ? r : null,
       });
       state.modal = null; uiCtx.renderModal(); uiCtx.renderMain();
       return true;
@@ -1098,6 +1362,15 @@ export const groupsUiModule = {
       return true;
     }
     if (id === 'td-group-name-input' && state.modal?.type === 'groupForm') { state.modal.name = target.value; return true; }
+    if (id === 'td-group-note-input' && state.modal?.type === 'groupForm') { state.modal.note = target.value; return true; }
+    if (state.modal?.type === 'groupForm' && (id === 'td-group-rule-keyword' || id === 'td-group-rule-regex')) {
+      state.modal.rule = state.modal.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' };
+      if (id === 'td-group-rule-keyword') state.modal.rule.keyword = target.value;
+      else state.modal.rule.regex = target.value;
+      const cntEl = uiCtx.getModalLayer()?.querySelector("[data-role='rule-preview-cnt']");
+      if (cntEl && state.modal.rule.source) cntEl.textContent = `匹配 ${resolveDynamicRuleItems(state.modal.rule).length} 项`;
+      return true;
+    }
     if (id === 'td-scheme-name-input' && state.modal?.type === 'schemeForm') { state.modal.name = target.value; return true; }
     if (target.getAttribute('data-role') === 'alias-input' && state.selectPopup?.type === 'entryAliasManager') {
       const k = target.getAttribute('data-item-key');
@@ -1161,7 +1434,18 @@ export const groupsUiModule = {
       uiCtx.performSwitchPreset(nextPreset);
       return true;
     }
-    if (id === 'td-scheme-select') { setActiveSchemeId(target.value); uiCtx.renderMain(); return true; }
+    if (state.modal?.type === 'groupForm' && ['td-group-rule-source', 'td-group-rule-book', 'td-group-rule-scope', 'td-group-rule-strategy', 'td-group-default-select'].includes(id)) {
+      state.modal.rule = state.modal.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' };
+      if (id === 'td-group-rule-source') { state.modal.rule.source = target.value; uiCtx.renderModal(); return true; }
+      if (id === 'td-group-rule-book') state.modal.rule.book = target.value;
+      else if (id === 'td-group-rule-scope') state.modal.rule.scope = target.value;
+      else if (id === 'td-group-rule-strategy') state.modal.rule.strategy = target.value;
+      else if (id === 'td-group-default-select') { state.modal.defaultKey = target.value; return true; }
+      const cntEl = uiCtx.getModalLayer()?.querySelector("[data-role='rule-preview-cnt']");
+      if (cntEl && state.modal.rule.source) cntEl.textContent = `匹配 ${resolveDynamicRuleItems(state.modal.rule).length} 项`;
+      return true;
+    }
+    if (id === 'td-scheme-select') { setActiveSchemeId(target.value); uiCtx.renderMain(); if (state.liteOpen) uiCtx.renderLitePanel(); return true; }
     return false;
   },
 };

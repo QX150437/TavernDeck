@@ -8,7 +8,10 @@ import {
   state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, getSchemeSources, findGroupNode,
   setActiveSchemeId, getEntryAlias, normalizeToolsLayout, flushBackendLogQueue, flushBackendHostLogQueue,
 } from './store.js';
-import { refreshAllCatalogs, resolveGroupItemStatus, toggleEntryInGroup, toggleMultiGroupAll } from './catalog.js';
+import {
+  refreshAllCatalogs, resolveGroupItemStatus, getGroupEffectiveRefs, getGroupSubtreeStats,
+  getComboStatus, getSceneMatchStatus, toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup,
+} from './catalog.js';
 import { syncTopBarButton, cleanupNativeUiHooks } from './native-ui.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { stopAiGenerationRequest } from './ai-preset-edit.js';
@@ -39,7 +42,8 @@ import {
 import {
   renderConfirmModal, renderModal, syncPreviewStatusUi, renderPreviewModal,
 } from './ui-views.js';
-import { groupsUiModule, renderGroupHtml, renderGroupItemsListHtml, updatePickerList } from './ui-groups.js';
+import { groupsUiModule, renderGroupHtml, renderGroupItemsListHtml, getGroupItemsLayoutClass, updatePickerList } from './ui-groups.js';
+import { groupToolsUiModule, renderQuickBarHtml, renderScenesBarHtml } from './ui-group-tools.js';
 import { snapshotsUiModule, updateSnapshotList } from './ui-snapshots.js';
 import { mergeDialogsUiModule } from './ui-merge-dialogs.js';
 import { mergePanelUiModule, updateDualMergeBody } from './ui-merge-panel.js';
@@ -73,6 +77,7 @@ const UI_MODULES = [
   mergeDialogsUiModule,
   mergePanelUiModule,
   groupsUiModule,
+  groupToolsUiModule,
   snapshotsUiModule,
   presetsUiModule,
   regexTestUiModule,
@@ -262,45 +267,62 @@ export function syncEntryStatesUI() {
   if (!panelMainEl || !state.panelOpen) return;
   const activeScheme = getActiveScheme();
 
-  panelMainEl.querySelectorAll('.td-item[data-item-key]').forEach((itemEl) => {
-    const k = itemEl.getAttribute('data-item-key');
-    const gid = itemEl.getAttribute('data-group-id');
+  panelMainEl.querySelectorAll("[data-action='toggle-entry'][data-item-key]").forEach((ctrlEl) => {
+    const k = ctrlEl.getAttribute('data-item-key');
+    const gid = ctrlEl.getAttribute('data-group-id');
     const found = gid ? findGroupNode(activeScheme.groups, gid) : null;
-    const refInGroup = found ? (found.group.items || []).find((it) => (it.key || makeItemKey(it)) === k) : null;
-    const entry = refInGroup
-      ? resolveGroupItemStatus(refInGroup, activeScheme).entry
-      : state.catalog.byKey.get(k);
+    const refInGroup = found ? getGroupEffectiveRefs(found.group).find((it) => it.key === k)?.ref : null;
+    const entry = refInGroup ? resolveGroupItemStatus(refInGroup, activeScheme).entry : state.catalog.byKey.get(k);
     const enabled = entry ? !!entry.enabled : false;
-    const sw = itemEl.querySelector('.td-switch');
-    if (sw) sw.classList.toggle('on', enabled);
-    const dot = itemEl.querySelector('.td-radio-dot');
+    if (ctrlEl.classList.contains('td-switch') || ctrlEl.classList.contains('td-chip-toggle') || ctrlEl.classList.contains('td-seg-opt')) {
+      ctrlEl.classList.toggle('on', enabled);
+    }
+    const dot = ctrlEl.querySelector('.td-radio-dot');
     if (dot) dot.classList.toggle('on', enabled);
   });
 
+  panelMainEl.querySelectorAll("[data-action='toggle-combo'][data-combo-id]").forEach((cbEl) => {
+    const gid = cbEl.getAttribute('data-group-id');
+    const cid = cbEl.getAttribute('data-combo-id');
+    const combo = (findGroupNode(activeScheme.groups, gid)?.group?.meta?.combos || []).find((c) => c.id === cid);
+    if (!combo) return;
+    const cst = getComboStatus(combo, activeScheme);
+    cbEl.classList.toggle('on', cst.state === 'on');
+    cbEl.classList.toggle('is-partial', cst.state === 'partial');
+    const metaEl = cbEl.querySelector('.td-chip-toggle-meta') || cbEl.closest('.td-item')?.querySelector('.td-count-tag');
+    if (metaEl) metaEl.textContent = `${cst.active}/${cst.valid}`;
+  });
+
+  panelMainEl.querySelectorAll('.td-scene-pill[data-scene-id]').forEach((pillEl) => {
+    const sid = pillEl.getAttribute('data-scene-id');
+    const gid = pillEl.getAttribute('data-group-id');
+    const list = gid ? (findGroupNode(activeScheme.groups, gid)?.group?.meta?.scenes || []) : (activeScheme.scenes || []);
+    const sc = list.find((s) => s.id === sid);
+    if (!sc) return;
+    const m = getSceneMatchStatus(sc, activeScheme);
+    pillEl.classList.toggle('is-exact', m === 'exact');
+    pillEl.classList.toggle('is-partial', m === 'partial');
+  });
+
   panelMainEl.querySelectorAll('.td-group[data-group-id]').forEach((groupEl) => {
-    const gid = groupEl.getAttribute('data-group-id');
-    const found = findGroupNode(activeScheme.groups, gid);
-    if (!found) return;
+    const found = findGroupNode(activeScheme.groups, groupEl.getAttribute('data-group-id'));
+    if (!found || found.group.meta?.kind === 'divider') return;
     const g = found.group;
-    const items = g.items || [];
-    let validCount = 0;
-    let activeCount = 0;
-    items.forEach((ref) => {
-      const entry = resolveGroupItemStatus(ref, activeScheme).entry;
-      if (entry) { validCount++; if (entry.enabled) activeCount++; }
-    });
+    const stats = getGroupSubtreeStats(g, activeScheme);
     const stickyTop = Array.from(groupEl.children).find((el) => el.classList.contains('td-group-sticky-top'));
     const headEl = stickyTop ? Array.from(stickyTop.children).find((el) => el.classList.contains('td-group-head')) : null;
-    if (headEl) {
-      const countEl = headEl.querySelector('.td-count-tag');
-      if (countEl) countEl.textContent = `${activeCount}/${items.length}`;
-      if (g.mode === 'multi') {
-        const groupSw = headEl.querySelector("[data-action='toggle-multi-group']");
-        const isSwitchOn = g.meta?.memoryToggle
-          ? (validCount > 0 && activeCount > 0)
-          : (validCount > 0 && activeCount === validCount);
-        if (groupSw) groupSw.classList.toggle('on', isSwitchOn);
-      }
+    if (!headEl) return;
+    const countEl = headEl.querySelector('.td-count-tag');
+    if (countEl) {
+      countEl.textContent = stats.hasChildren
+        ? (stats.directTotal > 0 ? `${stats.directActive}/${stats.directTotal} · 全${stats.active}/${stats.total}` : `全${stats.active}/${stats.total}`)
+        : `${stats.directActive}/${stats.directTotal}`;
+    }
+    if (g.mode === 'multi') {
+      const groupSw = headEl.querySelector("[data-action='toggle-multi-group']");
+      const cValid = g.meta?.cascadeChildren ? stats.valid : stats.directValid;
+      const cActive = g.meta?.cascadeChildren ? stats.active : stats.directActive;
+      if (groupSw) groupSw.classList.toggle('on', g.meta?.memoryToggle ? (cValid > 0 && cActive > 0) : (cValid > 0 && cActive === cValid));
     }
   });
 
@@ -315,23 +337,31 @@ export function syncEntryStatesUI() {
 
 function renderLiteGroupHtml(group, depth = 0) {
   const activeScheme = getActiveScheme();
-  const items = group.items || [];
+  if (group.meta?.kind === 'divider') {
+    return `<div class='td-lite-divider'>${escapeHtml(group.name)}</div>`;
+  }
+  const effRefs = getGroupEffectiveRefs(group);
+  const combos = group.meta?.combos || [];
   const children = group.children || [];
   const isMulti = group.mode === 'multi';
   const isMemory = isMulti && !!group.meta?.memoryToggle;
-  let validCount = 0;
-  let activeCount = 0;
-  items.forEach((ref) => {
-    const entry = resolveGroupItemStatus(ref, activeScheme).entry;
-    if (entry) { validCount++; if (entry.enabled) activeCount++; }
-  });
-  const isAllActive = validCount > 0 && activeCount === validCount;
-  const isSwitchOn = isMemory ? (validCount > 0 && activeCount > 0) : isAllActive;
+  const stats = getGroupSubtreeStats(group, activeScheme);
+  const cValid = group.meta?.cascadeChildren ? stats.valid : stats.directValid;
+  const cActive = group.meta?.cascadeChildren ? stats.active : stats.directActive;
+  const isSwitchOn = isMemory ? (cValid > 0 && cActive > 0) : (cValid > 0 && cActive === cValid);
 
-  const itemsHtml = items.map((ref) => {
+  const combosHtml = combos.map((cb) => {
+    const cst = getComboStatus(cb, activeScheme);
+    return `
+      <div class='td-lite-item is-combo' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}'>
+        <span class='td-lite-item-name' title='${escapeHtml(cb.name)}'>⚡ ${escapeHtml(cb.alias || cb.name)}</span>
+        <button type='button' class='td-switch sm ${cst.state === 'on' ? 'on' : (cst.state === 'partial' ? 'is-partial' : '')}' data-action='lite-toggle-combo' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}'></button>
+      </div>`;
+  }).join('');
+
+  const itemsHtml = effRefs.map(({ ref, key: k }) => {
     const st = resolveGroupItemStatus(ref, activeScheme);
     const entry = st.entry;
-    const k = st.key;
     const enabled = entry ? !!entry.enabled : false;
     const name = entry ? entry.name : (ref.name || ref.id || ref.uid || k);
     const displayName = getEntryAlias(k) || name;
@@ -353,17 +383,17 @@ function renderLiteGroupHtml(group, depth = 0) {
   const childrenHtml = children.length > 0
     ? `<div class='td-lite-children'>${children.map((cg) => renderLiteGroupHtml(cg, depth + 1)).join('')}</div>`
     : '';
-
+  const cntText = stats.hasChildren && stats.directTotal === 0 ? `全${stats.active}/${stats.total}` : `${stats.directActive}/${stats.directTotal}`;
   return `
     <div class='td-lite-group ${depth > 0 ? 'is-nested' : ''} ${group.collapsed ? 'collapsed' : ''}' data-group-id='${escapeHtml(group.id)}'>
       <div class='td-lite-group-head' style='--td-lite-sticky-z:${10 + Math.min(depth, 6) * 2};' data-action='lite-toggle-collapse' data-group-id='${escapeHtml(group.id)}'>
         <span class='td-chevron'>${ICONS.chevron}</span>
         <span class='td-lite-group-name' title='${escapeHtml(group.name)}'>${escapeHtml(group.name)}</span>
-        <span class='td-lite-count'>${activeCount}/${items.length}</span>
+        <span class='td-lite-count'>${cntText}</span>
         ${isMulti ? `<button type='button' class='td-switch sm ${isSwitchOn ? 'on' : ''}' data-action='lite-toggle-multi-group' data-group-id='${escapeHtml(group.id)}' data-stop-collapse='1'></button>` : ''}
       </div>
       <div class='td-lite-group-body'>
-        ${itemsHtml || (children.length === 0 ? `<div class='td-lite-empty'>暂无条目</div>` : '')}
+        ${combosHtml}${itemsHtml || (children.length === 0 && !combosHtml ? `<div class='td-lite-empty'>暂无条目</div>` : '')}
         ${childrenHtml}
       </div>
     </div>`;
@@ -376,25 +406,27 @@ export function renderLitePanel() {
     liteEl.innerHTML = '';
     return;
   }
+  const vis = getVisibleSchemes(state.presetName);
   const activeScheme = getActiveScheme();
+  const schemeOpts = vis.schemes.map((s) => `<option value='${escapeHtml(s.id)}' ${s.id === activeScheme.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('');
+  const scenesHtml = renderScenesBarHtml(activeScheme.scenes || [], null, activeScheme);
   const groupsHtml = activeScheme.groups.length > 0
     ? activeScheme.groups.map((g) => renderLiteGroupHtml(g, 0)).join('')
     : `<div class='td-lite-empty' style='padding:18px 8px;'>当前方案暂无分组，可点击右上角展开完整版添加</div>`;
 
   liteEl.innerHTML = `
     <div class='td-lite-head'>
-      <button type='button' class='td-icon-btn' data-action='lite-open-aliases' style='margin-right:auto;' title='条目短别名管理（含 AI 一键精简）'>${ICONS.sparkles}</button>
+      <select class='td-select td-lite-scheme-sel' id='td-lite-scheme-select' title='切换方案'>${schemeOpts}</select>
+      <button type='button' class='td-icon-btn' data-action='lite-open-aliases' title='条目短别名管理（含 AI 一键精简）'>${ICONS.sparkles}</button>
       <button type='button' class='td-icon-btn' data-action='lite-open-full' title='展开完整控制台'>${ICONS.maximize}</button>
       <button type='button' class='td-icon-btn' data-action='lite-close' title='收起'>${ICONS.close}</button>
     </div>
+    ${scenesHtml}
     <div class='td-lite-body td-scroll'>${groupsHtml}</div>`;
   liteEl.classList.add('is-open');
   bindLiteStickyScroll();
   updateLiteStickyHeaders();
-  requestAnimationFrame(() => {
-    positionLitePanel();
-    updateLiteStickyHeaders();
-  });
+  requestAnimationFrame(() => { positionLitePanel(); updateLiteStickyHeaders(); });
 }
 
 export function syncLiteEntryStatesUI() {
@@ -404,32 +436,42 @@ export function syncLiteEntryStatesUI() {
     const k = el.getAttribute('data-item-key');
     const gid = el.getAttribute('data-group-id');
     const found = gid ? findGroupNode(activeScheme.groups, gid) : null;
-    const refInGroup = found ? (found.group.items || []).find((it) => (it.key || makeItemKey(it)) === k) : null;
+    const refInGroup = found ? getGroupEffectiveRefs(found.group).find((it) => it.key === k)?.ref : null;
     const entry = refInGroup ? resolveGroupItemStatus(refInGroup, activeScheme).entry : state.catalog.byKey.get(k);
     const enabled = entry ? !!entry.enabled : false;
     el.querySelector('.td-switch')?.classList.toggle('on', enabled);
     el.querySelector('.td-radio-dot')?.classList.toggle('on', enabled);
   });
+  liteEl.querySelectorAll('.td-lite-item[data-combo-id]').forEach((el) => {
+    const gid = el.getAttribute('data-group-id');
+    const cid = el.getAttribute('data-combo-id');
+    const combo = (findGroupNode(activeScheme.groups, gid)?.group?.meta?.combos || []).find((c) => c.id === cid);
+    if (!combo) return;
+    const cst = getComboStatus(combo, activeScheme);
+    const sw = el.querySelector('.td-switch');
+    if (sw) { sw.classList.toggle('on', cst.state === 'on'); sw.classList.toggle('is-partial', cst.state === 'partial'); }
+  });
+  liteEl.querySelectorAll('.td-scene-pill[data-scene-id]').forEach((pillEl) => {
+    const sc = (activeScheme.scenes || []).find((s) => s.id === pillEl.getAttribute('data-scene-id'));
+    if (!sc) return;
+    const m = getSceneMatchStatus(sc, activeScheme);
+    pillEl.classList.toggle('is-exact', m === 'exact');
+    pillEl.classList.toggle('is-partial', m === 'partial');
+  });
   liteEl.querySelectorAll('.td-lite-group[data-group-id]').forEach((grpEl) => {
-    const gid = grpEl.getAttribute('data-group-id');
-    const found = findGroupNode(activeScheme.groups, gid);
-    if (!found) return;
+    const found = findGroupNode(activeScheme.groups, grpEl.getAttribute('data-group-id'));
+    if (!found || found.group.meta?.kind === 'divider') return;
     const g = found.group;
-    const items = g.items || [];
-    let validCount = 0;
-    let activeCount = 0;
-    items.forEach((ref) => {
-      const entry = resolveGroupItemStatus(ref, activeScheme).entry;
-      if (entry) { validCount++; if (entry.enabled) activeCount++; }
-    });
+    const stats = getGroupSubtreeStats(g, activeScheme);
     const headEl = Array.from(grpEl.children).find((el) => el.classList.contains('td-lite-group-head'));
     if (!headEl) return;
     const cntEl = headEl.querySelector('.td-lite-count');
-    if (cntEl) cntEl.textContent = `${activeCount}/${items.length}`;
+    if (cntEl) cntEl.textContent = stats.hasChildren && stats.directTotal === 0 ? `全${stats.active}/${stats.total}` : `${stats.directActive}/${stats.directTotal}`;
     if (g.mode === 'multi') {
       const sw = headEl.querySelector("[data-action='lite-toggle-multi-group']");
-      const on = g.meta?.memoryToggle ? (validCount > 0 && activeCount > 0) : (validCount > 0 && activeCount === validCount);
-      sw?.classList.toggle('on', on);
+      const cValid = g.meta?.cascadeChildren ? stats.valid : stats.directValid;
+      const cActive = g.meta?.cascadeChildren ? stats.active : stats.directActive;
+      sw?.classList.toggle('on', g.meta?.memoryToggle ? (cValid > 0 && cActive > 0) : (cValid > 0 && cActive === cValid));
     }
   });
 }
@@ -461,15 +503,18 @@ function updateGroupItemsDom(groupId) {
   const bodyEl = Array.from(groupEl.children).find((el) => el.classList.contains('td-group-body'));
   if (!bodyEl) return;
   let itemsBox = Array.from(bodyEl.children).find((el) => el.classList.contains('td-group-items'));
+  const layoutCls = getGroupItemsLayoutClass(found.group);
   const html = renderGroupItemsListHtml(found.group);
   if (itemsBox) {
+    itemsBox.className = `td-group-items ${layoutCls}`.trim();
     itemsBox.innerHTML = html;
   } else if (html) {
     itemsBox = document.createElement('div');
-    itemsBox.className = 'td-group-items';
+    itemsBox.className = `td-group-items ${layoutCls}`.trim();
     itemsBox.setAttribute('data-group-id', groupId);
     itemsBox.innerHTML = html;
-    bodyEl.insertBefore(itemsBox, bodyEl.firstChild);
+    const childrenEl = Array.from(bodyEl.children).find((el) => el.classList.contains('td-group-children'));
+    bodyEl.insertBefore(itemsBox, childrenEl || null);
   }
   const q = (state.groupSearch[groupId] || '').trim();
   if (q) groupEl.classList.remove('collapsed');
@@ -547,13 +592,25 @@ function buildGroupListHtml() {
       <div class='td-empty'>
         <div class='td-empty-icon'>${ICONS.layers}</div>
         <div class='td-empty-title'>方案「${escapeHtml(activeScheme.name)}」暂无分组</div>
-        <div class='td-empty-desc'>点击右上角管理栏或工具箱图标，即可新建分组、管理预设与世界书、对比缝合或查看快照日志。</div>
-        <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建第一个分组</button>
+        <div class='td-empty-desc'>可手动新建分组，或使用「一键智能建组」直接从预设/脚本文件夹/世界书/正则生成。</div>
+        <div style='display:flex;gap:8px;flex-wrap:wrap;justify-content:center;'>
+          <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建分组</button>
+          <button class='td-btn' data-action='gt-open-smart-build'>${ICONS.layers} 智能建组</button>
+        </div>
+      </div>`;
+  }
+  const rendered = activeScheme.groups.map((g) => renderGroupHtml(g, 0)).join('');
+  if (!rendered.trim()) {
+    return `
+      <div class='td-empty'>
+        <div class='td-empty-title'>未找到匹配的分组或条目</div>
+        <div class='td-empty-desc'>当前搜索或筛选条件下没有命中项。</div>
+        <button class='td-btn' data-action='gt-reset-global-filter'>清空搜索与筛选</button>
       </div>`;
   }
   return `
     <div class='td-root-dropzone' data-root-pos='top'>拖至此处放到顶部（设为顶级分组）</div>
-    ${activeScheme.groups.map((g) => renderGroupHtml(g, 0)).join('')}
+    ${rendered}
     <div class='td-root-dropzone' data-root-pos='bottom'>拖至此处放到底部（设为顶级分组）</div>`;
 }
 
@@ -642,6 +699,11 @@ export function renderMain() {
           <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建分组</button>
         </div>
       </div>
+      <div class='td-gp-prefs-row'>
+        <button type='button' class='td-chip sm ${state.store.settings.groupPanel?.showQuickBar !== false ? 'active' : ''}' data-action='gt-toggle-quickbar'>快捷条</button>
+        <button type='button' class='td-chip sm ${state.store.settings.groupPanel?.useAliasInMain ? 'active' : ''}' data-action='gt-toggle-use-alias'>主面板短别名</button>
+        <button type='button' class='td-chip sm' data-action='gt-cycle-chip-cols'>矩阵列:${{ auto: '自动', 2: '2列', 3: '3列' }[String(state.store.settings.groupPanel?.chipCols || 'auto')]}</button>
+      </div>
       ${activeSources.length > 0 ? `
         <div class='td-scheme-sources-row'>
           <span class='td-scheme-sources-label'>来源</span>
@@ -654,6 +716,8 @@ export function renderMain() {
           </div>
         </div>` : ''}
     </div>
+    ${renderQuickBarHtml()}
+    ${renderScenesBarHtml(activeScheme.scenes || [], null, activeScheme)}
     <div class='td-body'>${buildGroupListHtml()}</div>`;
 
   const nextBody = panelMainEl.querySelector('.td-body');
@@ -1104,6 +1168,15 @@ function handleRootClick(e) {
     task.then(() => syncLiteEntryStatesUI());
     return;
   }
+  if (action === 'lite-toggle-combo') {
+    e.stopPropagation();
+    const gid = actionEl.getAttribute('data-group-id');
+    const cid = actionEl.getAttribute('data-combo-id');
+    const task = toggleComboInGroup(gid, cid);
+    syncLiteEntryStatesUI();
+    task.then(() => syncLiteEntryStatesUI());
+    return;
+  }
   if (action === 'lite-toggle-entry') {
     e.stopPropagation();
     const gid = actionEl.getAttribute('data-group-id');
@@ -1481,6 +1554,9 @@ function handleRootKeydown(e) {
     }
     else if (e.target.id === 'td-comp-fact-input') {
       selectLayerEl.querySelector("[data-action='comp-fact-add']")?.click();
+    }
+    else if (e.target.id === 'td-gt-scene-name') {
+      selectLayerEl.querySelector("[data-action='gt-scene-save']")?.click();
     }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {
