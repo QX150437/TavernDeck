@@ -445,12 +445,6 @@ export const state = {
   liteOpen: false,
   activeGroupMenuId: null,
   groupSearch: {},
-  groupOnlyEnabled: {},
-  groupTempExpand: {},
-  virtualView: '',
-  virtualViewSource: 'all',
-  groupCategoryFilter: '',
-  activeSceneId: '',
   activeItemDrawerId: null,
   modal: null,
   previewKey: null,
@@ -465,7 +459,7 @@ export const state = {
   orbIdle: false,
 };
 
-export function normalizeGroupNode(g) {
+function normalizeGroupNode(g) {
   if (!g || typeof g !== 'object') return null;
   return {
     id: g.id || genId(),
@@ -476,18 +470,6 @@ export function normalizeGroupNode(g) {
     children: Array.isArray(g.children) ? g.children.map(normalizeGroupNode).filter(Boolean) : [],
     meta: g.meta && typeof g.meta === 'object' ? g.meta : {},
   };
-}
-
-export function getSharedGroups(ensure = false) {
-  const ext = ensure
-    ? (state.store.extensions = state.store.extensions && typeof state.store.extensions === 'object' ? state.store.extensions : {})
-    : state.store?.extensions;
-  if (!ext) return [];
-  if (!Array.isArray(ext.sharedGroups)) {
-    if (!ensure) return [];
-    ext.sharedGroups = [];
-  }
-  return ext.sharedGroups;
 }
 
 export function ensureAtLeastOneEntry(settings) {
@@ -655,8 +637,6 @@ export function loadStore() {
           name: (s && s.name) || '方案',
           groups: s && Array.isArray(s.groups) ? s.groups.map(normalizeGroupNode).filter(Boolean) : [],
           sources: s && Array.isArray(s.sources) ? Array.from(new Set(s.sources.filter(Boolean).map(String))) : [],
-          ...(Array.isArray(s?.scenes) ? { scenes: s.scenes.filter((sc) => sc && sc.id && sc.name) } : {}),
-          ...(s?.autoMatch && typeof s.autoMatch === 'object' ? { autoMatch: { charNames: Array.isArray(s.autoMatch.charNames) ? s.autoMatch.charNames : [], chatIds: Array.isArray(s.autoMatch.chatIds) ? s.autoMatch.chatIds : [] } } : {}),
         }))
       : def.schemes;
     const normalizedSnapshots = Array.isArray(raw.snapshots)
@@ -883,13 +863,7 @@ export function createOrUpdateScheme(data) {
         copy.children = cloneGroupsDeep(copy.children);
         return copy;
       });
-    pool.push({
-      id: newId,
-      name: data.name,
-      groups: src ? cloneGroupsDeep(src.groups) : [],
-      sources: [],
-      ...(src && Array.isArray(src.scenes) ? { scenes: JSON.parse(JSON.stringify(src.scenes)).map((sc) => ({ ...sc, id: genId() })) } : {}),
-    });
+    pool.push({ id: newId, name: data.name, groups: src ? cloneGroupsDeep(src.groups) : [], sources: [] });
   } else {
     pool.push({ id: newId, name: data.name, groups: [], sources: [] });
   }
@@ -917,37 +891,18 @@ export function deleteActiveScheme() {
   notify('info', '方案已删除');
 }
 
-function findInActiveOrShared(groupId) {
-  const sFound = findGroupNode(getSharedGroups(false), groupId);
-  if (sFound) return sFound;
-  return findGroupNode(getActiveScheme().groups, groupId);
-}
-
 export function createOrUpdateGroup(data) {
   const scheme = getActiveScheme();
-  const applyMeta = (meta) => {
-    meta.memoryToggle = data.mode === 'multi' && !!data.memoryToggle;
-    meta.exclusiveChildren = !!data.exclusiveChildren;
-    if (typeof data.viewMode === 'string' && ['list', 'chips', 'select'].includes(data.viewMode)) {
-      meta.viewMode = data.viewMode;
-    }
-    if (typeof data.locked === 'boolean') meta.locked = data.locked;
-    if (typeof data.required === 'boolean') meta.required = data.mode === 'single' && data.required;
-    if (typeof data.category === 'string') meta.category = data.category.trim();
-    if (typeof data.mutexChannel === 'string') meta.mutexChannel = data.mutexChannel.trim();
-    if (typeof data.collapsedSummary === 'boolean') meta.collapsedSummary = data.collapsedSummary;
-  };
   if (data.id) {
-    const found = findInActiveOrShared(data.id);
+    const found = findGroupNode(scheme.groups, data.id);
     if (found) {
       found.group.name = data.name;
       found.group.mode = data.mode;
       found.group.meta = found.group.meta || {};
-      applyMeta(found.group.meta);
+      found.group.meta.memoryToggle = data.mode === 'multi' && !!data.memoryToggle;
+      found.group.meta.exclusiveChildren = !!data.exclusiveChildren;
     }
   } else {
-    const meta = {};
-    applyMeta(meta);
     const newGroup = {
       id: genId(),
       name: data.name,
@@ -955,26 +910,29 @@ export function createOrUpdateGroup(data) {
       collapsed: false,
       items: [],
       children: [],
-      meta,
+      meta: {
+        memoryToggle: data.mode === 'multi' && !!data.memoryToggle,
+        exclusiveChildren: !!data.exclusiveChildren,
+      },
     };
     if (data.parentId) {
-      const pFound = findInActiveOrShared(data.parentId);
+      const pFound = findGroupNode(scheme.groups, data.parentId);
       if (pFound) {
         pFound.group.children = pFound.group.children || [];
         pFound.group.children.push(newGroup);
         pFound.group.collapsed = false;
       } else {
-        (data.isShared ? getSharedGroups(true) : scheme.groups).push(newGroup);
+        scheme.groups.push(newGroup);
       }
     } else {
-      (data.isShared ? getSharedGroups(true) : scheme.groups).push(newGroup);
+      scheme.groups.push(newGroup);
     }
   }
   saveStore(state.store);
 }
 
 export function clearGroupContents(groupId) {
-  const found = findInActiveOrShared(groupId);
+  const found = findGroupNode(getActiveScheme().groups, groupId);
   if (!found) return;
   found.group.items = [];
   found.group.children = [];
@@ -983,21 +941,21 @@ export function clearGroupContents(groupId) {
 }
 
 export function deleteGroup(groupId) {
-  const found = findInActiveOrShared(groupId);
+  const found = findGroupNode(getActiveScheme().groups, groupId);
   if (!found) return;
   found.list.splice(found.index, 1);
   saveStore(state.store);
 }
 
 export function removeEntryFromGroup(groupId, itemKey) {
-  const found = findInActiveOrShared(groupId);
+  const found = findGroupNode(getActiveScheme().groups, groupId);
   if (!found) return;
   found.group.items = (found.group.items || []).filter((it) => (it.key || makeItemKey(it)) !== itemKey);
   saveStore(state.store);
 }
 
 export function setGroupItems(groupId, selectedMap) {
-  const found = findInActiveOrShared(groupId);
+  const found = findGroupNode(getActiveScheme().groups, groupId);
   if (!found) return;
   const g = found.group;
   const kept = (g.items || []).filter((it) => selectedMap.has(it.key || makeItemKey(it)));
@@ -1020,13 +978,13 @@ export function performDrop(op) {
   const dt = op && op.dropTarget;
   if (!dt) return false;
   if (op.type === 'item') {
-    const srcFound = findInActiveOrShared(op.sourceGroupId);
+    const srcFound = findGroupNode(scheme.groups, op.sourceGroupId);
     if (!srcFound) return false;
     const srcItems = srcFound.group.items || [];
     const srcIdx = srcItems.findIndex((it) => (it.key || makeItemKey(it)) === op.itemKey);
     if (srcIdx < 0) return false;
     const movedRef = srcItems.splice(srcIdx, 1)[0];
-    const tgtFound = findInActiveOrShared(dt.groupId);
+    const tgtFound = findGroupNode(scheme.groups, dt.groupId);
     if (!tgtFound) return false;
     const tgtItems = (tgtFound.group.items = tgtFound.group.items || []);
     const dupIdx = tgtItems.findIndex((it) => (it.key || makeItemKey(it)) === op.itemKey);
@@ -1046,7 +1004,7 @@ export function performDrop(op) {
     return true;
   }
   if (op.type === 'group') {
-    const srcFound = findInActiveOrShared(op.sourceGroupId);
+    const srcFound = findGroupNode(scheme.groups, op.sourceGroupId);
     if (!srcFound) return false;
     if (dt.kind === 'group' && (dt.targetGroupId === op.sourceGroupId || isGroupDescendant(srcFound.group, dt.targetGroupId))) {
       return false;
@@ -1056,7 +1014,7 @@ export function performDrop(op) {
       if (dt.pos === 'top') scheme.groups.unshift(movedGroup);
       else scheme.groups.push(movedGroup);
     } else if (dt.kind === 'group') {
-      const tgtFound = findInActiveOrShared(dt.targetGroupId);
+      const tgtFound = findGroupNode(scheme.groups, dt.targetGroupId);
       if (!tgtFound) scheme.groups.push(movedGroup);
       else if (dt.pos === 'into') {
         tgtFound.group.children = tgtFound.group.children || [];
@@ -1485,7 +1443,6 @@ export function getStorageDiagnostics() {
     'entryAliases',
     'personaTemplates', 'ignoredLocalStorageKeys', 'lsTrashMeta', 'favBodyExtractTags',
     'companionMeta', 'companionProactiveStats', 'aiHistoryMeta',
-    'sharedGroups', 'autoSwitchScheme', 'groupToolbarCollapsed',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(

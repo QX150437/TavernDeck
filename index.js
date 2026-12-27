@@ -4,7 +4,6 @@ import {
   enqueueBackendHostLogPersist, flushBackendHostLogQueue,
 } from './src/store.js';
 import { refreshAllCatalogs } from './src/catalog.js';
-import { maybeAutoSwitchScheme } from './src/group-rules.js';
 import {
   syncNativePresetCollapse, syncNativeToastHook, scheduleChatScrollToBottom,
   onTavernChatChanged, onTavernGenerationStarted, onTavernMessageReceived,
@@ -47,7 +46,6 @@ async function syncAndRefresh() {
     flushBackendLogQueue();
     flushBackendHostLogQueue();
     await refreshAllCatalogs();
-    maybeAutoSwitchScheme();
     if (!initialSynced) {
       initialSynced = true;
       initCompanion();

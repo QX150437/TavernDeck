@@ -3,7 +3,7 @@ import {
   getST, hasTH, callTH, notify, makeItemKey, logInfo, logWarn, logError,
 } from './utils.js';
 import { recordOpStep } from './dev-tools.js';
-import { state, saveStore, getActiveScheme, getSchemeSources, getSharedGroups, findGroupPath } from './store.js';
+import { state, saveStore, getActiveScheme, getSchemeSources, findGroupPath } from './store.js';
 
 let mutationQueue = Promise.resolve();
 let pendingMutationOps = 0;
@@ -19,33 +19,8 @@ function collectWorldbooksFromGroups(groups, set) {
     (g.items || []).forEach((it) => {
       if (it && it.type === 'worldbook' && it.book) set.add(it.book);
     });
-    if (g?.meta?.rule?.enabled && g.meta.rule.book) set.add(g.meta.rule.book);
     if (Array.isArray(g.children)) collectWorldbooksFromGroups(g.children, set);
   });
-}
-
-function findPathInAllGroups(activeScheme, groupId) {
-  return findGroupPath(getSharedGroups(false), groupId) || findGroupPath(activeScheme?.groups, groupId);
-}
-
-function collectChannelMutexDisableMutations(group, path, mutationMap, activeScheme) {
-  const channel = String(group?.meta?.mutexChannel || '').trim();
-  if (!channel) return false;
-  const selfIds = new Set((path || []).map((n) => n?.id).filter(Boolean));
-  let storeChanged = false;
-  const walk = (nodes) => {
-    (nodes || []).forEach((node) => {
-      if (!node || selfIds.has(node.id)) return;
-      if (String(node.meta?.mutexChannel || '').trim() === channel) {
-        if (collectSubtreeDisableMutations(node, mutationMap, activeScheme)) storeChanged = true;
-      } else if (Array.isArray(node.children)) {
-        walk(node.children);
-      }
-    });
-  };
-  walk(getSharedGroups(false));
-  walk(activeScheme?.groups || []);
-  return storeChanged;
 }
 
 function flattenScripts(trees, scope, folderPath, out) {
@@ -245,7 +220,6 @@ async function refreshCharacterScriptsFallback() {
 function getNeededExtraBooksFromStore() {
   const set = new Set(Object.keys(state.extraLoadedBooks));
   try {
-    collectWorldbooksFromGroups(getSharedGroups(false), set);
     collectWorldbooksFromGroups(getActiveScheme().groups, set);
   } catch (e) {
     logWarn('扫描方案引用世界书失败', e);
@@ -636,86 +610,51 @@ function collectExclusiveSiblingDisableMutations(path, mutationMap, activeScheme
   return storeChanged;
 }
 
-export function toggleEntryInGroup(groupId, itemKey, extraRuleItems = null) {
+export function toggleEntryInGroup(groupId, itemKey) {
   const activeScheme = getActiveScheme();
-  const path = findPathInAllGroups(activeScheme, groupId);
+  const path = findGroupPath(activeScheme.groups, groupId);
   if (!path) return Promise.resolve(false);
   const group = path[path.length - 1];
-  if (group.meta?.locked) {
-    notify('warning', `分组「${group.name}」已锁定防误触，请先点击锁图标解锁`);
-    return Promise.resolve(false);
-  }
   const refInGroup = (group.items || []).find((it) => (it.key || makeItemKey(it)) === itemKey);
   const resolved = resolveGroupItemStatus(refInGroup || { key: itemKey }, activeScheme);
   if (resolved.blockedReason) {
     notify('warning', resolved.blockedReason);
     return Promise.resolve(false);
   }
-  const targetItem = resolved.entry || state.catalog.byKey.get(itemKey);
+  const targetItem = resolved.entry;
   if (!targetItem) {
     notify('warning', '该条目当前未加载或已不存在');
     return Promise.resolve(false);
   }
   const nextEnabled = !targetItem.enabled;
-  if (group.mode === 'single' && group.meta?.required && !nextEnabled) {
-    const othersOn = (group.items || []).some((ref) => {
-      const st = resolveGroupItemStatus(ref, activeScheme);
-      return st.entry && st.entry.key !== targetItem.key && !!st.entry.enabled;
-    });
-    if (!othersOn) {
-      notify('info', `「${group.name}」已开启必选其一，请点击其他条目切换`);
-      return Promise.resolve(false);
-    }
-  }
   const mutationMap = new Map();
-  let storeChanged = false;
-  if (nextEnabled) {
-    if (collectExclusiveSiblingDisableMutations(path, mutationMap, activeScheme)) storeChanged = true;
-    if (collectChannelMutexDisableMutations(group, path, mutationMap, activeScheme)) storeChanged = true;
+  if (nextEnabled && collectExclusiveSiblingDisableMutations(path, mutationMap, activeScheme)) {
+    saveStore(state.store);
   }
-  if (storeChanged) saveStore(state.store);
   if (group.mode === 'single') {
-    const poolRefs = [...(group.items || [])];
-    if (Array.isArray(extraRuleItems)) {
-      extraRuleItems.forEach((ri) => { if (ri?.ref) poolRefs.push(ri.ref); });
-    }
-    poolRefs.forEach((ref) => {
+    (group.items || []).forEach((ref) => {
       const st = resolveGroupItemStatus(ref, activeScheme);
       if (!st.entry) return;
-      mutationMap.set(st.entry.key, {
-        ref: st.entry.ref,
-        enabled: (st.key === itemKey || st.entry.key === targetItem.key) ? nextEnabled : false,
-      });
+      mutationMap.set(st.entry.key, { ref: st.entry.ref, enabled: st.key === itemKey ? nextEnabled : false });
     });
-    if (!mutationMap.has(targetItem.key)) {
-      mutationMap.set(targetItem.key, { ref: targetItem.ref, enabled: nextEnabled });
-    }
   } else {
     mutationMap.set(targetItem.key, { ref: targetItem.ref, enabled: nextEnabled });
   }
   return applyItemMutations(Array.from(mutationMap.values()));
 }
 
-export function toggleMultiGroupAll(groupId, extraRuleItems = null) {
+export function toggleMultiGroupAll(groupId) {
   const activeScheme = getActiveScheme();
-  const path = findPathInAllGroups(activeScheme, groupId);
+  const path = findGroupPath(activeScheme.groups, groupId);
   if (!path) return Promise.resolve(false);
   const group = path[path.length - 1];
   if (group.mode !== 'multi') return Promise.resolve(false);
-  if (group.meta?.locked) {
-    notify('warning', `分组「${group.name}」已锁定防误触，请先点击锁图标解锁`);
-    return Promise.resolve(false);
-  }
-  const seenKeys = new Set();
-  const validRows = [];
-  const pushRef = (ref) => {
-    const st = resolveGroupItemStatus(ref, activeScheme);
-    if (!st.entry || seenKeys.has(st.entry.key)) return;
-    seenKeys.add(st.entry.key);
-    validRows.push({ refKey: st.key, entry: st.entry });
-  };
-  (group.items || []).forEach(pushRef);
-  if (Array.isArray(extraRuleItems)) extraRuleItems.forEach((ri) => pushRef(ri?.ref || ri));
+  const validRows = (group.items || [])
+    .map((ref) => {
+      const st = resolveGroupItemStatus(ref, activeScheme);
+      return st.entry ? { refKey: st.key, entry: st.entry } : null;
+    })
+    .filter(Boolean);
   if (validRows.length === 0) {
     notify('info', '该分组暂无可直接控制的条目');
     return Promise.resolve(false);
@@ -730,9 +669,6 @@ export function toggleMultiGroupAll(groupId, extraRuleItems = null) {
 
   if (targetState) {
     if (collectExclusiveSiblingDisableMutations(path, mutationMap, activeScheme)) {
-      storeChanged = true;
-    }
-    if (collectChannelMutexDisableMutations(group, path, mutationMap, activeScheme)) {
       storeChanged = true;
     }
     const savedSet = isMemory && Array.isArray(group.meta?.lastActiveKeys)

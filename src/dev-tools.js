@@ -35,7 +35,6 @@ const OWN_FILES = [
   'ui-regex-manager.js', 'ui-api-monitor.js', 'ui-assist.js', 'ui-companion.js',
   'ai-usage-store.js', 'ui-diagnostics.js', 'ui-global-search.js', 'ui-tag-repair.js',
   'api-auto-retry.js', 'ui-character-chats.js',
-  'group-rules.js', 'ui-group-enhancements.js',
 ];
 
 function isOwnSource(text) {
