@@ -113,7 +113,12 @@ function bindTavernEvents() {
   ].filter(Boolean).forEach((evt) => es.on(evt, debouncedSync));
 
   if (et.CHAT_CHANGED) es.on(et.CHAT_CHANGED, () => onTavernChatChanged());
-  if (et.GENERATION_STARTED) es.on(et.GENERATION_STARTED, (type) => { onTavernGenerationStarted(); onApiMonitorGenStarted(type); });
+  if (et.GENERATION_STARTED) {
+    es.on(et.GENERATION_STARTED, (type, options, dryRun) => {
+      if (!dryRun) onTavernGenerationStarted();
+      onApiMonitorGenStarted(type, options, dryRun);
+    });
+  }
   if (et.MESSAGE_RECEIVED) es.on(et.MESSAGE_RECEIVED, (msgId, type) => onTavernMessageReceived(msgId, type));
   if (et.CHARACTER_MESSAGE_RENDERED) {
     es.on(et.CHARACTER_MESSAGE_RENDERED, (msgId) => onTavernCharacterMessageRendered(msgId));

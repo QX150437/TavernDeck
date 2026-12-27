@@ -9,6 +9,7 @@ let autoRetryDeadline = 0;
 let autoRetryReason = '';
 let autoRetryInProgress = false;
 let autoRetryToken = 0;
+let autoRetryScheduledAt = 0;
 let lastManualStopAt = 0;
 let lastMainGenType = '';
 
@@ -20,7 +21,7 @@ let hooks = {
   snapshotRecord: null,
 };
 
-const NON_MAIN_GEN_TYPES = new Set(['quiet', 'impersonate', 'dryrun']);
+const NON_MAIN_GEN_TYPES = new Set(['quiet', 'impersonate', 'dryrun', 'dry_run']);
 
 export function initAutoRetryHooks(nextHooks = {}) {
   hooks = Object.assign({}, hooks, nextHooks);
@@ -79,6 +80,7 @@ export function clearAutoRetryTimers() {
   }
   clearAutoRetryStartFallbackTimer();
   autoRetryDeadline = 0;
+  autoRetryScheduledAt = 0;
 }
 
 export function cancelAutoRetry(resetCounter = true) {
@@ -212,7 +214,8 @@ export function scheduleAutoRetry(rec, reason, kind) {
   }
   const reqId = rec.id;
   autoRetryReason = reason || '请求异常';
-  autoRetryDeadline = Date.now() + delaySec * 1000;
+  autoRetryScheduledAt = Date.now();
+  autoRetryDeadline = autoRetryScheduledAt + delaySec * 1000;
 
   const msg = `${autoRetryReason}，将在 ${delaySec}s 后自动重试…`;
   try {
@@ -248,9 +251,15 @@ export function scheduleAutoRetry(rec, reason, kind) {
   return true;
 }
 
-export function onAutoRetryGenStarted(type = '') {
+export function onAutoRetryGenStarted(type = '', options = null, dryRun = false) {
   const normType = typeof type === 'string' ? type.trim().toLowerCase() : '';
-  if (NON_MAIN_GEN_TYPES.has(normType)) {
+  const opts = options && typeof options === 'object' ? options : null;
+  const isDryRun = dryRun === true || opts?.dryRun === true || opts?.isDryRun === true;
+  const hasQuietOpt = !!(opts && (opts.quiet_prompt || opts.quiet || opts.quietToLoud));
+  if (isDryRun || hasQuietOpt || NON_MAIN_GEN_TYPES.has(normType)) {
+    return;
+  }
+  if (opts?.automatic_trigger && isAutoRetryPending() && !autoRetryInProgress) {
     return;
   }
   if (normType) {
@@ -260,7 +269,9 @@ export function onAutoRetryGenStarted(type = '') {
   if (autoRetryInProgress) {
     autoRetryInProgress = false;
   } else if (isAutoRetryPending()) {
-    logWarn(`检测到新主对话生成 (${normType || 'unknown'})，已取消待执行的自动重试倒计时`);
+    const elapsedMs = autoRetryScheduledAt > 0 ? Math.max(0, Date.now() - autoRetryScheduledAt) : -1;
+    const optsKeys = opts ? Object.keys(opts).filter((k) => opts[k] !== undefined && opts[k] !== false && opts[k] !== '').join(',') : '';
+    logWarn(`检测到新主对话生成 (${normType || 'unknown'}, dryRun=${isDryRun}, quiet=${hasQuietOpt}, auto=${!!opts?.automatic_trigger}, elapsed=${elapsedMs}ms${optsKeys ? `, opts=[${optsKeys}]` : ''})，已取消待执行的自动重试倒计时`);
     cancelAutoRetry(true);
   }
 }

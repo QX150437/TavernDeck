@@ -1265,8 +1265,8 @@ function stopAllActiveGenerations() {
   }, 2600);
 }
 
-export function onApiMonitorGenStarted(type = '') {
-  onAutoRetryGenStarted(type);
+export function onApiMonitorGenStarted(type = '', options = null, dryRun = false) {
+  onAutoRetryGenStarted(type, options, dryRun);
   syncOrbStatusRing();
 }
 
