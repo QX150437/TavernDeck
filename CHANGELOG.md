@@ -1,6 +1,9 @@
 # TavernDeck 更新日志
 
 - **本次提交** (2026-12-27)
+  - 修复 API 监控「超时 / 停滞」触发自动重试时，因先调用 `stopMainChatForTimeoutRetry()` 同步触发 `abort` 导致 `rec.aborted = true` 从而直接放弃重试的 Bug。
+
+- **本次提交** (2026-12-27)
   - 修复 `GENERATION_STARTED` 事件未透传 `(options, dryRun)` 导致 `dryRun` / 静默 / 自动触发的 `normal` 生成误取消主对话自动重试倒计时的问题。
 
 - **本次提交** (2026-12-27)
