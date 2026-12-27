@@ -1,7 +1,7 @@
 export const APP_NAME = 'TavernDeck';
 export const APP_SHORT = 'TD';
 export const APP_CN = '酒馆总控台';
-export const APP_VERSION = 'v2.7.9';
+export const APP_VERSION = 'v2.8.7';
 export const STORAGE_KEY = 'TavernDeck';
 export const SCHEMA_VERSION = 3;
 export const ROOT_ID = 'tavern-deck-root';
@@ -95,25 +95,31 @@ const TOAST_COPY_ICON = "<svg viewBox='0 0 24 24' fill='none' stroke='currentCol
 const notifyRuntimeConfig = {
   tdToastTheme: 'panel',
   tdSilentToast: false,
+  tdCompactToast: false,
   nativeToastTheme: 'glass',
   nativeToastPosition: 'top-right',
+  nativeCompactToast: false,
 };
 
 export function syncNotifyRuntimeConfig(settings) {
   if (!settings || typeof settings !== 'object') return;
   notifyRuntimeConfig.tdToastTheme = settings.tdToastTheme || 'panel';
   notifyRuntimeConfig.tdSilentToast = !!settings.tdSilentToast;
+  notifyRuntimeConfig.tdCompactToast = !!settings.tdCompactToast;
   notifyRuntimeConfig.nativeToastTheme = settings.nativeToastTheme || 'glass';
   notifyRuntimeConfig.nativeToastPosition = settings.nativeToastPosition || 'top-right';
+  notifyRuntimeConfig.nativeCompactToast = !!settings.nativeCompactToast;
   if (typeof document !== 'undefined') {
     const root = document.getElementById(ROOT_ID);
     if (root) {
       root.setAttribute('data-td-toast-theme', notifyRuntimeConfig.tdToastTheme);
+      root.setAttribute('data-td-toast-compact', notifyRuntimeConfig.tdCompactToast ? '1' : '0');
       const resolvedNative = notifyRuntimeConfig.nativeToastTheme === 'follow'
         ? notifyRuntimeConfig.tdToastTheme
         : notifyRuntimeConfig.nativeToastTheme;
       root.setAttribute('data-native-toast-theme', resolvedNative);
       root.setAttribute('data-native-toast-pos', notifyRuntimeConfig.nativeToastPosition);
+      root.setAttribute('data-native-toast-compact', notifyRuntimeConfig.nativeCompactToast ? '1' : '0');
     }
   }
 }
@@ -180,7 +186,9 @@ export function showToastElement({
   if (!root) return null;
 
   const ch = channel === 'native' ? 'native' : 'td';
+  const isCompact = ch === 'native' ? notifyRuntimeConfig.nativeCompactToast : notifyRuntimeConfig.tdCompactToast;
   const k = TOAST_ICONS[kind] ? kind : 'info';
+  const hasOnClick = typeof onClick === 'function';
   let stack = root.querySelector(`.td-toast-stack.is-${ch}`);
   if (!stack) {
     stack = document.createElement('div');
@@ -188,8 +196,37 @@ export function showToastElement({
     root.appendChild(stack);
   }
 
+  const plainMsgForKey = isHtml
+    ? String(message ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    : String(message ?? '').replace(/\s+/g, ' ').trim();
+  const dedupeKey = `${k}|${String(title || '').trim()}|${plainMsgForKey}`;
+
+  if (isCompact && !hasOnClick) {
+    const existing = Array.from(stack.children).find(
+      (el) => !el.dataset.tdClosing && el.dataset.tdDedupeKey === dedupeKey,
+    );
+    if (existing) {
+      existing._tdCount = (existing._tdCount || 1) + 1;
+      let countEl = existing.querySelector('.td-toast-count');
+      if (!countEl) {
+        countEl = document.createElement('span');
+        countEl.className = 'td-toast-count';
+        const anchor = existing.querySelector('.td-toast-copy') || existing.querySelector('.td-toast-close');
+        if (anchor) existing.insertBefore(countEl, anchor);
+        else existing.appendChild(countEl);
+      }
+      countEl.textContent = `×${existing._tdCount}`;
+      existing.classList.remove('is-bumped');
+      void existing.offsetWidth;
+      existing.classList.add('is-bumped');
+      if (typeof existing._tdResetTimer === 'function') existing._tdResetTimer();
+      return existing;
+    }
+  }
+
   const toast = document.createElement('div');
   toast.className = `td-toast is-${k}`;
+  toast.dataset.tdDedupeKey = dedupeKey;
   const badgeHtml = sourceBadge ? `<span class='td-toast-badge'>${escapeHtml(sourceBadge)}</span>` : '';
   const msgBody = isHtml ? sanitizeToastHtml(message) : escapeHtml(message).replace(/\n/g, '<br>');
   const contentHtml = title
@@ -202,25 +239,39 @@ export function showToastElement({
 
   toast.innerHTML = `<span class='td-toast-icon'>${TOAST_ICONS[k]}</span>${contentHtml}${copyBtnHtml}<button type='button' class='td-toast-close' aria-label='关闭'>×</button>`;
 
+  const baseDefaultMs = isCompact
+    ? (k === 'error' ? 4200 : (k === 'warning' ? 2800 : 1800))
+    : (k === 'error' ? 4600 : (k === 'warning' ? 3600 : 2600));
+  let ms = typeof duration === 'number' && !Number.isNaN(duration) ? duration : baseDefaultMs;
+  if (isCompact && ms > 0) {
+    if (k === 'info' || k === 'success') ms = Math.min(ms, 2000);
+    else if (k === 'warning') ms = Math.min(ms, 3000);
+  }
+  let timer = null;
+  const clearTimer = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+  };
   const dismiss = () => {
     if (toast.dataset.tdClosing) return;
+    clearTimer();
     toast.dataset.tdClosing = '1';
     toast.classList.add('is-leaving');
     setTimeout(() => toast.remove(), 180);
   };
+  const startTimer = (delayMs = ms) => {
+    clearTimer();
+    if (delayMs > 0 && !toast.dataset.tdClosing) {
+      timer = setTimeout(dismiss, delayMs);
+    }
+  };
   toast._tdDismiss = dismiss;
+  toast._tdResetTimer = () => startTimer(ms);
+  startTimer(ms);
 
-  const defaultMs = k === 'error' ? 4600 : (k === 'warning' ? 3600 : 2600);
-  const ms = typeof duration === 'number' && !Number.isNaN(duration) ? duration : defaultMs;
-  let timer = ms > 0 ? setTimeout(dismiss, ms) : null;
-
-  toast.addEventListener('pointerenter', () => {
-    if (timer) { clearTimeout(timer); timer = null; }
-  });
+  toast.addEventListener('pointerenter', clearTimer);
   toast.addEventListener('pointerleave', () => {
-    if (ms > 0 && !toast.dataset.tdClosing) {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(dismiss, 1400);
+    if (ms > 0 && !toast.dataset.tdClosing && !toast.classList.contains('is-expanded')) {
+      startTimer(1400);
     }
   });
   toast.querySelector('.td-toast-copy')?.addEventListener('click', (ev) => {
@@ -256,14 +307,27 @@ export function showToastElement({
     dismiss();
   });
   toast.addEventListener('click', (ev) => {
-    if (typeof onClick === 'function') {
+    const compactNow = root.getAttribute(ch === 'native' ? 'data-native-toast-compact' : 'data-td-toast-compact') === '1';
+    if (compactNow && !hasOnClick && !toast.classList.contains('is-expanded')) {
+      const msgEl = toast.querySelector('.td-toast-msg');
+      const titleEl = toast.querySelector('.td-toast-title');
+      const hasLineBreak = /[\r\n]/.test(String(message || '')) || !!toast.querySelector('.td-toast-msg br');
+      const msgOverflow = !!(msgEl && (msgEl.scrollWidth > msgEl.clientWidth + 2 || msgEl.scrollHeight > msgEl.clientHeight + 2));
+      const titleOverflow = !!(titleEl && titleEl.scrollWidth > titleEl.clientWidth + 2);
+      if (hasLineBreak || msgOverflow || titleOverflow) {
+        toast.classList.add('is-expanded');
+        clearTimer();
+        return;
+      }
+    }
+    if (hasOnClick) {
       try { onClick(ev); } catch (err) {}
     }
     if (tapToDismiss !== false) dismiss();
   });
 
   stack.appendChild(toast);
-  const maxToasts = ch === 'native' ? 5 : 4;
+  const maxToasts = isCompact ? 2 : (ch === 'native' ? 5 : 4);
   while (stack.children.length > maxToasts) stack.firstElementChild.remove();
   return toast;
 }

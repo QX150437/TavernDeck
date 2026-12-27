@@ -1588,20 +1588,29 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
   const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
   const startedAt = Date.now();
   const promptTokens = estimateTokens(`${systemPrompt}\n${userPrompt}`);
-  const replyText = await runConfiguredAiRequest({
-    jbPrompts,
-    systemPrompt,
-    userPrompt,
-    apiCfg,
-    generationId,
-    signal,
-  });
-  recordAiCall({
-    source: 'alias', targetName: `批量短别名 (${cleanItems.length})`, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
-    durationMs: Date.now() - startedAt, status: 'ok',
-    promptTokens, completionTokens: estimateTokens(replyText),
-    resultCount: cleanItems.length, rawReply: replyText,
-  });
+  const targetName = `批量短别名 (${cleanItems.length})`;
+  let replyText = '';
+  try {
+    replyText = await runConfiguredAiRequest({
+      jbPrompts,
+      systemPrompt,
+      userPrompt,
+      apiCfg,
+      generationId,
+      signal,
+    });
+  } catch (err) {
+    if (err?.isAiAborted || err?.name === 'AbortError') {
+      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
+    } else {
+      recordAiCall({
+        source: 'alias', targetName, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
+        durationMs: Date.now() - startedAt, status: 'error', promptTokens,
+        errorText: err?.message || String(err), rawReply: err?.rawReply || '',
+      });
+    }
+    throw err;
+  }
 
   try {
     const stripped = String(replyText || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim();
@@ -1633,9 +1642,21 @@ export async function runAiGenerateAliases({ items = [], apiCfg, generationId, s
       }
     });
     if (Object.keys(aliasMap).length === 0) throw new Error('未能解析出任何有效短别名');
+    recordAiCall({
+      source: 'alias', targetName, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'ok',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      resultCount: Object.keys(aliasMap).length, rawReply: replyText,
+    });
     return aliasMap;
   } catch (err) {
     if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    recordAiCall({
+      source: 'alias', targetName, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'error',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      errorText: err?.message || String(err), rawReply: replyText,
+    });
     throw err;
   }
 }

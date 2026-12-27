@@ -1,5 +1,5 @@
 import { escapeHtml, hasTH, callTH, notify, copyToClipboard, logError } from './utils.js';
-import { state } from './store.js';
+import { state, serializeRegExpDeep } from './store.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
 import { cloneWorldbookEntry } from './utils.js';
 import { ICONS, uiCtx, withBtnLoading } from './ui-common.js';
@@ -352,7 +352,7 @@ export const globalSearchUiModule = {
             type: 'worldbookDetail',
             bookName: item.bookName,
             entries: cloned,
-            savedSnapshot: JSON.stringify(cloned),
+            savedSnapshot: JSON.stringify(serializeRegExpDeep(cloned)),
             query: '',
             dirty: false,
             _pendingFocusIdx: targetIdx >= 0 ? targetIdx : item.idx,

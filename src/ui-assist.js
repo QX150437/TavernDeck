@@ -266,6 +266,7 @@ export function destroyBrowserFullscreenGuard() {
   try {
     screen?.orientation?.removeEventListener?.('change', onOrientationChanged);
   } catch (e) {}
+  tryUnlockOrientation();
   const docEl = document.documentElement;
   docEl.classList.remove('td-browser-fs-notch-safe');
   docEl.style.removeProperty('--td-fs-notch-top');
@@ -302,6 +303,36 @@ async function toggleBrowserFullscreen() {
   return true;
 }
 
+function formatApiMonBadge(s) {
+  const apiMonOn = s.enableApiMonitorBubble !== false;
+  const retryOn = !!s.apiAutoRetryEnabled;
+  const slow = Number(s.apiMonitorSlowSec) || 45;
+  const stall = Number(s.apiMonitorStallSec) || 30;
+  if (apiMonOn) return retryOn ? `${slow}s / ${stall}s · 自动重试` : `${slow}s / ${stall}s`;
+  return retryOn ? '已关闭 · 自动重试' : '已关闭';
+}
+
+function formatTimeoutRetryRuleText(s) {
+  const apiMonOn = s.enableApiMonitorBubble !== false;
+  const slow = Number(s.apiMonitorSlowSec) || 45;
+  const stall = Number(s.apiMonitorStallSec) || 30;
+  const base = `超时/停滞规则：首响 ${slow}s（非流式自动放宽至 ${slow * 2}s）· 流式停滞 ${stall}s（每 2s 巡检，点“再等60s”会暂停）`;
+  return apiMonOn ? base : `${base}；当前已关闭上方监控气泡，“超时 / 停滞”重试暂不会生效`;
+}
+
+function syncTimeoutRetryRuleDom(modalLayerEl, s) {
+  const slow = Number(s.apiMonitorSlowSec) || 45;
+  const stall = Number(s.apiMonitorStallSec) || 30;
+  const apiMonOn = s.enableApiMonitorBubble !== false;
+  const tip = modalLayerEl?.querySelector("[data-role='apimon-retry-mon-tip']");
+  if (tip) {
+    tip.textContent = formatTimeoutRetryRuleText(s);
+    tip.style.color = apiMonOn ? 'var(--td-text-muted)' : 'var(--td-single)';
+  }
+  const lbl = modalLayerEl?.querySelector("[data-role='apimon-retry-timeout-label']");
+  if (lbl) lbl.textContent = `超时 / 停滞（${slow}s / ${stall}s）`;
+}
+
 function syncAssistBadges(modalLayerEl) {
   if (!modalLayerEl) return;
   const s = state.store.settings;
@@ -317,8 +348,13 @@ function syncAssistBadges(modalLayerEl) {
   const tdToastThemeObj = TOAST_THEME_OPTIONS.find((o) => o.id === (s.tdToastTheme || 'panel')) || TOAST_THEME_OPTIONS[0];
   const toastEl = modalLayerEl.querySelector("[data-role='assist-toast-badge']");
   if (toastEl) {
-    toastEl.textContent = s.tdSilentToast ? '静默' : tdToastThemeObj.name;
-    toastEl.className = `td-mode-tag ${s.tdSilentToast ? 'single' : 'ok'}`;
+    if (s.tdSilentToast) {
+      toastEl.textContent = '静默';
+      toastEl.className = 'td-mode-tag single';
+    } else {
+      toastEl.textContent = s.tdCompactToast ? `${tdToastThemeObj.name} · 简洁` : tdToastThemeObj.name;
+      toastEl.className = 'td-mode-tag ok';
+    }
   }
 }
 
@@ -340,10 +376,12 @@ export const assistUiModule = {
     const notchBottom = Number(s.browserFullscreenNotchBottom ?? 12);
     const notchSide = Number(s.browserFullscreenNotchSide ?? 0);
     const takeoverNativeToast = !!s.takeoverNativeToast;
+    const nativeCompactToast = !!s.nativeCompactToast;
     const nativeToastThemeObj = NATIVE_TOAST_THEME_OPTIONS.find((o) => o.id === (s.nativeToastTheme || 'glass')) || NATIVE_TOAST_THEME_OPTIONS[0];
     const nativeToastPosObj = NATIVE_TOAST_POS_OPTIONS.find((o) => o.id === (s.nativeToastPosition || 'top-right')) || NATIVE_TOAST_POS_OPTIONS[0];
     const tdToastThemeObj = TOAST_THEME_OPTIONS.find((o) => o.id === (s.tdToastTheme || 'panel')) || TOAST_THEME_OPTIONS[0];
     const tdSilentToast = !!s.tdSilentToast;
+    const tdCompactToast = !!s.tdCompactToast;
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
     const isBrowserFs = !!getBrowserFullscreenEl();
 
@@ -351,6 +389,18 @@ export const assistUiModule = {
     const apiMonRingOn = s.enableApiMonitorRing !== false;
     const apiMonSlow = Number(s.apiMonitorSlowSec) || 45;
     const apiMonStall = Number(s.apiMonitorStallSec) || 30;
+    const apiMonTitleOn = s.enableApiMonitorTitleAlert !== false;
+    const tagRepairHintOn = s.enableTagRepairHint !== false;
+    const autoRetryOn = !!s.apiAutoRetryEnabled;
+    const autoRetryMax = Number(s.apiAutoRetryMax) || 2;
+    const autoRetryDelay = Number(s.apiAutoRetryDelaySec) || 4;
+    const minCharsRaw = Number(s.apiAutoRetryMinChars);
+    const autoRetryMinChars = (!Number.isNaN(minCharsRaw) && minCharsRaw >= 1 && minCharsRaw <= 2000) ? Math.round(minCharsRaw) : 50;
+    const retryOnNet = s.apiAutoRetryOnNetwork !== false;
+    const retryOnEmpty = s.apiAutoRetryOnEmpty !== false;
+    const retryOnShort = !!s.apiAutoRetryOnShort;
+    const retryOn429 = !!s.apiAutoRetryOn429;
+    const retryOnTimeout = !!s.apiAutoRetryOnTimeout;
 
     modalLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
@@ -471,13 +521,20 @@ export const assistUiModule = {
                 </div>
                 <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='nativeToastPosition'>选择位置</button>
               </div>
+              <div class='td-setting-row' data-role='native-toast-compact-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
+                <div>
+                  <div class='td-setting-title'>酒馆通知简洁模式</div>
+                  <div class='td-setting-desc'>单行紧凑胶囊、合并重复提示、缩短停留并限制同屏 2 条；长文点击可展开</div>
+                </div>
+                <button type='button' class='td-switch ${nativeCompactToast ? 'on' : ''}' data-action='toggle-native-toast-compact'></button>
+              </div>
             </div>
           </details>
 
           <details class='td-storage-card td-storage-module' ${m.secToastOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secToastOpen'>
               <span class='td-storage-module-title'>插件通知优化（徽标：TD）</span>
-              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}' data-role='assist-toast-badge'>${tdSilentToast ? '静默' : escapeHtml(tdToastThemeObj.name)}</span>
+              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}' data-role='assist-toast-badge'>${tdSilentToast ? '静默' : escapeHtml(tdCompactToast ? `${tdToastThemeObj.name} · 简洁` : tdToastThemeObj.name)}</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
@@ -500,13 +557,20 @@ export const assistUiModule = {
                 </div>
                 <button type='button' class='td-switch ${tdSilentToast ? 'on' : ''}' data-action='toggle-td-silent-toast'></button>
               </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>简洁通知模式</div>
+                  <div class='td-setting-desc'>单行紧凑胶囊、合并重复提示、缩短停留并限制同屏 2 条；长文点击可展开</div>
+                </div>
+                <button type='button' class='td-switch ${tdCompactToast ? 'on' : ''}' data-action='toggle-td-compact-toast'></button>
+              </div>
             </div>
           </details>
 
           <details class='td-storage-card td-storage-module' ${m.secApiMonOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secApiMonOpen'>
               <span class='td-storage-module-title'>API 监控与悬浮球气泡</span>
-              <span class='td-mode-tag ${apiMonOn ? 'ok' : 'is-ignored'}' data-role='settings-apimon-badge'>${apiMonOn ? `${apiMonSlow}s / ${apiMonStall}s` : '已关闭'}</span>
+              <span class='td-mode-tag ${apiMonOn ? 'ok' : (autoRetryOn ? 'single' : 'is-ignored')}' data-role='settings-apimon-badge'>${escapeHtml(formatApiMonBadge(s))}</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
@@ -542,6 +606,63 @@ export const assistUiModule = {
                     <input class='td-input' id='td-apimon-stall-input' type='number' min='10' max='300' value='${apiMonStall}' />
                   </div>
                   <button type='button' class='td-btn primary' data-action='apply-api-monitor-thresholds' style='height:38px;align-self:flex-end;'>应用</button>
+                </div>
+                <div style='display:flex;flex-wrap:wrap;gap:8px 14px;padding-top:6px;border-top:1px dashed var(--td-border);font-size:12px;'>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-monitor-opt' data-key='enableApiMonitorTitleAlert' ${apiMonTitleOn ? 'checked' : ''} />
+                    <span>后台标签页标题提醒</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-monitor-opt' data-key='enableTagRepairHint' ${tagRepairHintOn ? 'checked' : ''} />
+                    <span>未闭合标签轻检测提示</span>
+                  </span>
+                </div>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>正文请求错误自动重试</div>
+                  <div class='td-setting-desc'>仅作用于酒馆主对话；触发前弹倒计时气泡（可随时取消），400/401/403/404/413 与风控拦截绝不重试</div>
+                </div>
+                <button type='button' class='td-switch ${autoRetryOn ? 'on' : ''}' data-action='toggle-api-auto-retry'></button>
+              </div>
+              <div class='td-size-box' data-role='apimon-retry-cfg-box' style='display:${autoRetryOn ? 'flex' : 'none'};'>
+                <div data-role='apimon-retry-mon-tip' style='font-size:11px;color:${apiMonOn ? 'var(--td-text-muted)' : 'var(--td-single)'};line-height:1.45;'>${escapeHtml(formatTimeoutRetryRuleText(s))}</div>
+                <div style='display:flex;flex-wrap:wrap;gap:8px 12px;font-size:12px;'>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnNetwork' ${retryOnNet ? 'checked' : ''} />
+                    <span>5xx / 断网 / 流式中断</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnEmpty' ${retryOnEmpty ? 'checked' : ''} />
+                    <span>空回复 (假200)</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnShort' ${retryOnShort ? 'checked' : ''} />
+                    <span data-role='apimon-retry-short-label'>回复过短（&lt; ${autoRetryMinChars} 字）</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOn429' ${retryOn429 ? 'checked' : ''} />
+                    <span>429 限流（至少等10s）</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnTimeout' ${retryOnTimeout ? 'checked' : ''} />
+                    <span data-role='apimon-retry-timeout-label'>超时 / 停滞（${apiMonSlow}s / ${apiMonStall}s）</span>
+                  </span>
+                </div>
+                <div class='td-size-inputs'>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>最大次数 (1 ~ 5)</span>
+                    <input class='td-input' id='td-apimon-retry-max' type='number' min='1' max='5' value='${autoRetryMax}' />
+                  </div>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>基础间隔 (2 ~ 60s)</span>
+                    <input class='td-input' id='td-apimon-retry-delay' type='number' min='2' max='60' value='${autoRetryDelay}' />
+                  </div>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>过短字数 (1 ~ 2000字)</span>
+                    <input class='td-input' id='td-apimon-retry-min-chars' type='number' min='1' max='2000' value='${autoRetryMinChars}' />
+                  </div>
+                  <button type='button' class='td-btn primary' data-action='apply-api-auto-retry-cfg' style='height:38px;align-self:flex-end;'>应用</button>
                 </div>
               </div>
             </div>
@@ -635,6 +756,16 @@ export const assistUiModule = {
       notify(nextVal ? 'warning' : 'info', nextVal ? '已开启静默通知：仅警告和报错弹窗' : '已关闭静默通知：恢复全部插件弹窗', { forceShow: true });
       return true;
     }
+    if (action === 'toggle-td-compact-toast') {
+      const nextVal = !state.store.settings.tdCompactToast;
+      state.store.settings.tdCompactToast = nextVal;
+      saveStore(state.store);
+      syncNotifyRuntimeConfig(state.store.settings);
+      actionEl.classList.toggle('on', nextVal);
+      syncAssistBadges(modalLayerEl);
+      notify('info', nextVal ? '已开启简洁通知模式：单行紧凑展示，长文点击可展开查看完整内容' : '已关闭简洁通知模式：恢复完整插件通知样式', { forceShow: true });
+      return true;
+    }
     if (action === 'preview-td-toast') {
       notify('success', '这是一条 TavernDeck 插件通知预览', { forceShow: true });
       return true;
@@ -708,8 +839,10 @@ export const assistUiModule = {
       syncNativeToastHook();
       const themeRow = modalLayerEl?.querySelector("[data-role='native-toast-sub']");
       const posRow = modalLayerEl?.querySelector("[data-role='native-toast-pos-sub']");
+      const compactRow = modalLayerEl?.querySelector("[data-role='native-toast-compact-sub']");
       if (themeRow) themeRow.style.display = nextVal ? 'flex' : 'none';
       if (posRow) posRow.style.display = nextVal ? 'flex' : 'none';
+      if (compactRow) compactRow.style.display = nextVal ? 'flex' : 'none';
       if (nextVal) {
         const t = (typeof toastr !== 'undefined' ? toastr : null) || window.toastr;
         if (t && typeof t.info === 'function') t.info('酒馆原生通知已由 TavernDeck 接管美化', 'SillyTavern');
@@ -717,6 +850,21 @@ export const assistUiModule = {
       } else {
         notify('info', '已恢复酒馆原生通知样式');
       }
+      return true;
+    }
+    if (action === 'toggle-native-toast-compact') {
+      const nextVal = !state.store.settings.nativeCompactToast;
+      state.store.settings.nativeCompactToast = nextVal;
+      saveStore(state.store);
+      syncNotifyRuntimeConfig(state.store.settings);
+      actionEl.classList.toggle('on', nextVal);
+      showToastElement({
+        channel: 'native',
+        kind: 'info',
+        title: 'SillyTavern',
+        message: nextVal ? '已开启酒馆通知简洁模式：单行紧凑展示，长文点击可展开查看完整内容' : '已关闭酒馆通知简洁模式：恢复完整样式',
+        sourceBadge: 'ST',
+      });
       return true;
     }
     if (action === 'preview-native-toast') {
@@ -738,10 +886,11 @@ export const assistUiModule = {
       const ringRow = modalLayerEl?.querySelector("[data-role='apimon-ring-row']");
       if (ringRow) ringRow.style.display = nextVal ? 'flex' : 'none';
       uiCtx.syncOrbStatusRing?.();
+      syncTimeoutRetryRuleDom(modalLayerEl, state.store.settings);
       const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
       if (badge) {
-        badge.textContent = nextVal ? `${Number(state.store.settings.apiMonitorSlowSec) || 45}s / ${Number(state.store.settings.apiMonitorStallSec) || 30}s` : '已关闭';
-        badge.className = `td-mode-tag ${nextVal ? 'ok' : 'is-ignored'}`;
+        badge.textContent = formatApiMonBadge(state.store.settings);
+        badge.className = `td-mode-tag ${nextVal ? 'ok' : (state.store.settings.apiAutoRetryEnabled ? 'single' : 'is-ignored')}`;
       }
       notify('info', nextVal ? '已开启悬浮球 API 监控气泡' : '已关闭悬浮球 API 监控气泡');
       return true;
@@ -753,6 +902,14 @@ export const assistUiModule = {
       actionEl.classList.toggle('on', nextVal);
       uiCtx.syncOrbStatusRing?.();
       notify('info', nextVal ? '已开启悬浮球状态指示环' : '已关闭悬浮球状态指示环');
+      return true;
+    }
+    if (action === 'toggle-api-monitor-opt') {
+      const key = actionEl.getAttribute('data-key');
+      if (key === 'enableApiMonitorTitleAlert' || key === 'enableTagRepairHint') {
+        state.store.settings[key] = !!actionEl.checked;
+        saveStore(state.store);
+      }
       return true;
     }
     if (action === 'apply-api-monitor-thresholds') {
@@ -771,9 +928,10 @@ export const assistUiModule = {
       const stallEl = modalLayerEl?.querySelector('#td-apimon-stall-input');
       if (slowEl) slowEl.value = String(slowSec);
       if (stallEl) stallEl.value = String(stallSec);
+      syncTimeoutRetryRuleDom(modalLayerEl, state.store.settings);
       const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
-      if (badge && state.store.settings.enableApiMonitorBubble !== false) {
-        badge.textContent = `${slowSec}s / ${stallSec}s`;
+      if (badge) {
+        badge.textContent = formatApiMonBadge(state.store.settings);
       }
       notify('success', `已更新预警阈值：首响 ${slowSec}s / 停滞 ${stallSec}s`);
       return true;
@@ -781,6 +939,55 @@ export const assistUiModule = {
     if (action === 'test-api-monitor-bubble') {
       const kind = actionEl.getAttribute('data-kind') === 'warn' ? 'warn' : 'error';
       uiCtx.triggerTestApiBubble?.(kind);
+      return true;
+    }
+    if (action === 'toggle-api-auto-retry') {
+      const nextVal = !state.store.settings.apiAutoRetryEnabled;
+      state.store.settings.apiAutoRetryEnabled = nextVal;
+      saveStore(state.store);
+      actionEl.classList.toggle('on', nextVal);
+      const box = modalLayerEl?.querySelector("[data-role='apimon-retry-cfg-box']");
+      if (box) box.style.display = nextVal ? 'flex' : 'none';
+      const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
+      if (badge) {
+        badge.textContent = formatApiMonBadge(state.store.settings);
+        badge.className = `td-mode-tag ${state.store.settings.enableApiMonitorBubble !== false ? 'ok' : (nextVal ? 'single' : 'is-ignored')}`;
+      }
+      notify('info', nextVal ? '已开启酒馆正文请求智能自动重试' : '已关闭正文请求自动重试');
+      return true;
+    }
+    if (action === 'toggle-api-auto-retry-flag') {
+      const key = actionEl.getAttribute('data-key');
+      if (['apiAutoRetryOnNetwork', 'apiAutoRetryOnEmpty', 'apiAutoRetryOnShort', 'apiAutoRetryOn429', 'apiAutoRetryOnTimeout'].includes(key)) {
+        state.store.settings[key] = !!actionEl.checked;
+        saveStore(state.store);
+      }
+      return true;
+    }
+    if (action === 'apply-api-auto-retry-cfg') {
+      const maxRaw = Number(modalLayerEl?.querySelector('#td-apimon-retry-max')?.value);
+      const delayRaw = Number(modalLayerEl?.querySelector('#td-apimon-retry-delay')?.value);
+      const minCharsRaw = Number(modalLayerEl?.querySelector('#td-apimon-retry-min-chars')?.value);
+      if (Number.isNaN(maxRaw) || Number.isNaN(delayRaw) || Number.isNaN(minCharsRaw)) {
+        notify('warning', '请输入有效的数值');
+        return true;
+      }
+      const maxRetries = Math.max(1, Math.min(5, Math.round(maxRaw)));
+      const baseDelaySec = Math.max(2, Math.min(60, Math.round(delayRaw)));
+      const minChars = Math.max(1, Math.min(2000, Math.round(minCharsRaw)));
+      state.store.settings.apiAutoRetryMax = maxRetries;
+      state.store.settings.apiAutoRetryDelaySec = baseDelaySec;
+      state.store.settings.apiAutoRetryMinChars = minChars;
+      saveStore(state.store);
+      const maxEl = modalLayerEl?.querySelector('#td-apimon-retry-max');
+      const delayEl = modalLayerEl?.querySelector('#td-apimon-retry-delay');
+      const minCharsEl = modalLayerEl?.querySelector('#td-apimon-retry-min-chars');
+      const shortLbl = modalLayerEl?.querySelector("[data-role='apimon-retry-short-label']");
+      if (maxEl) maxEl.value = String(maxRetries);
+      if (delayEl) delayEl.value = String(baseDelaySec);
+      if (minCharsEl) minCharsEl.value = String(minChars);
+      if (shortLbl) shortLbl.textContent = `回复过短（< ${minChars} 字）`;
+      notify('success', `已更新自动重试参数：最多 ${maxRetries} 次 / 基础间隔 ${baseDelaySec}s / 过短阈值 ${minChars} 字`);
       return true;
     }
     return false;

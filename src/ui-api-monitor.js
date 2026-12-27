@@ -2,13 +2,23 @@ import {
   escapeHtml, notify, copyToClipboard, getST, logWarn,
 } from './utils.js';
 import { state } from './store.js';
-import { redactSecrets } from './api-manager.js';
+import { redactSecrets, ensureApiSecretsLoaded } from './api-manager.js';
 import { ICONS, uiCtx, getOrbSize } from './ui-common.js';
 import { getViewportRect, getOrbPosition, wakeOrb, scheduleOrbIdle } from './ui-drag.js';
 import { notifyCompanionEvent } from './ui-companion.js';
 import {
-  resolveChannelInfo, getChannelQuotaWarningText, recordChannelUsage,
+  resolveChannelInfo, getChannelQuotaWarningText, recordChannelUsage, ensureAiHistoryLoaded,
 } from './ai-usage-store.js';
+import {
+  computeMonitorHealthStats, countConsecutiveFailures, formatBriefRecordReport,
+  formatLiveMetricsText, detectUnclosedTagsInText,
+} from './api-monitor-utils.js';
+import {
+  initAutoRetryHooks, getAutoRetryConfig, getAutoRetryCount, getLastManualStopAt,
+  markManualStop, cancelAutoRetry, classifyRetryKind, formatAutoRetryReason,
+  stopMainChatForTimeoutRetry, retryMainChatRequest, executeAutoRetryNow,
+  scheduleAutoRetry, onAutoRetryGenStarted,
+} from './api-auto-retry.js';
 
 const DEFAULT_SLOW_SEC = 45;
 const DEFAULT_STALL_SEC = 30;
@@ -27,6 +37,65 @@ let bubbleEl = null;
 let currentBubble = null;
 let lastAlertRecord = null;
 let reqSeq = 0;
+let pendingBadgeBubble = null;
+let savedDocTitle = null;
+let titleVisBound = false;
+let tagRepairTriggerFn = null;
+
+export function registerTagRepairTrigger(fn) {
+  tagRepairTriggerFn = typeof fn === 'function' ? fn : null;
+}
+
+function isFocusModeForBubble() {
+  if (state.previewCtx?.type === 'favDetail' && (state.previewCtx.isFullscreen || state.previewCtx.fullscreen)) return true;
+  if (state.selectPopup?.type === 'aiResultContentEdit') return true;
+  return false;
+}
+
+function restoreDocTitle() {
+  if (savedDocTitle !== null && typeof document !== 'undefined') {
+    document.title = savedDocTitle;
+    savedDocTitle = null;
+  }
+}
+
+function bindTitleVisibilityGuard() {
+  if (titleVisBound || typeof document === 'undefined') return;
+  titleVisBound = true;
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) restoreDocTitle();
+  });
+}
+
+function maybeSetBackgroundTitle(prefix) {
+  if (state.store?.settings?.enableApiMonitorTitleAlert === false) return;
+  if (typeof document === 'undefined' || !document.hidden) return;
+  bindTitleVisibilityGuard();
+  if (savedDocTitle === null) savedDocTitle = document.title;
+  document.title = `[${prefix}] ${savedDocTitle}`;
+}
+
+export function notifyBgAiJobBubble({ level = 'ok', title = '后台 AI 任务', message = '', sub = '' } = {}, autoHideMs = 7000) {
+  showOrbBubble({
+    reqId: `bgjob_${Date.now().toString(36)}`,
+    level,
+    title,
+    message,
+    sub: redactSecrets(sub || ''),
+    forceShow: true,
+  }, autoHideMs);
+  if (level === 'error') maybeSetBackgroundTitle('报错');
+  else if (level === 'ok') maybeSetBackgroundTitle('完成');
+}
+
+export function flushPendingMonitorBubble() {
+  if (!pendingBadgeBubble) return false;
+  const { payload, autoHideMs } = pendingBadgeBubble;
+  pendingBadgeBubble = null;
+  syncOrbStatusRing();
+  showOrbBubble({ ...payload, skipDefer: true }, autoHideMs);
+  return true;
+}
 
 function isMonitorEnabled() {
   return state.store?.settings?.enableApiMonitorBubble !== false;
@@ -41,6 +110,13 @@ function getThresholds() {
     stallSec: (!Number.isNaN(stallRaw) && stallRaw >= 10 && stallRaw <= 300) ? Math.round(stallRaw) : DEFAULT_STALL_SEC,
   };
 }
+
+initAutoRetryHooks({
+  showBubble: (payload, autoHideMs) => showOrbBubble(payload, autoHideMs),
+  updateBubbleText: (reqId, msg, title) => updateActiveBubbleText(reqId, msg, title),
+  hideBubble: () => hideOrbBubble(),
+  snapshotRecord: (rec) => snapshotRecord(rec),
+});
 
 function sanitizeUrlForDisplay(rawUrl) {
   const raw = String(rawUrl || '').trim();
@@ -120,6 +196,68 @@ function getHttpStatusHint(status) {
   return '请求返回异常状态';
 }
 
+function parseRetryAfterSec(res) {
+  const raw = String(res?.headers?.get?.('retry-after') || '').trim();
+  if (!raw) return 0;
+  const asNum = Number(raw);
+  if (!Number.isNaN(asNum) && asNum > 0) {
+    return Math.max(1, Math.min(60, Math.ceil(asNum)));
+  }
+  const ts = Date.parse(raw);
+  if (!Number.isNaN(ts)) {
+    const sec = Math.ceil((ts - Date.now()) / 1000);
+    if (sec > 0) return Math.max(1, Math.min(60, sec));
+  }
+  return 0;
+}
+
+function extractErrorCodeFromObject(parsed) {
+  if (!parsed || typeof parsed !== 'object') return 0;
+  const candidates = [
+    parsed?.error?.code,
+    parsed?.error?.status,
+    parsed?.error?.statusCode,
+    parsed?.code,
+    parsed?.status,
+    parsed?.statusCode,
+    parsed?.status_code,
+  ];
+  for (let i = 0; i < candidates.length; i++) {
+    const val = candidates[i];
+    if (typeof val === 'number' && val >= 400 && val < 600) return Math.round(val);
+    if (typeof val === 'string') {
+      const m = val.trim().match(/^(\d{3})$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (n >= 400 && n < 600) return n;
+      }
+      if (/RESOURCE_EXHAUSTED|TOO_MANY_REQUESTS|RATE_LIMIT/i.test(val)) return 429;
+    }
+  }
+  return 0;
+}
+
+function detectPlainTextErrorSignal(rawText, forceError = false) {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+  if (forceError) {
+    const codeMatch = clean.match(/\b(400|401|403|404|408|413|429|500|502|503|504)\b/);
+    return {
+      error: redactSecrets(clean).slice(0, 260),
+      errorCode: codeMatch ? Number(codeMatch[1]) : (/rate.?limit|too many requests|quota|限流|限频|配额/i.test(clean) ? 429 : 0),
+    };
+  }
+  if (/^(?:error|http\s*(?:4\d\d|5\d\d)|429\b|too many requests|rate.?limit(?:ed|\s+exceeded)?|quota\s+exceeded|resource_exhausted)/i.test(clean)
+    || /<title>\s*(?:429|500|502|503|504)\b/i.test(clean)) {
+    const codeMatch = clean.match(/\b(400|401|403|404|408|413|429|500|502|503|504)\b/);
+    return {
+      error: redactSecrets(clean).slice(0, 260),
+      errorCode: codeMatch ? Number(codeMatch[1]) : (/rate.?limit|too many requests|quota|resource_exhausted/i.test(clean) ? 429 : 0),
+    };
+  }
+  return null;
+}
+
 function extractErrorMessageFromBody(rawText) {
   const txt = String(rawText || '').trim();
   if (!txt) return '';
@@ -128,6 +266,7 @@ function extractErrorMessageFromBody(rawText) {
     const msg = parsed?.error?.message
       || (typeof parsed?.error === 'string' ? parsed.error : '')
       || parsed?.message
+      || parsed?.msg
       || parsed?.detail
       || '';
     if (msg) return redactSecrets(String(msg)).slice(0, 320);
@@ -143,12 +282,17 @@ function appendRawPreview(rec, chunkText) {
 }
 
 function extractPayloadSignals(parsed) {
-  const out = { error: '', textLen: 0, reasoningLen: 0, hasToolCall: false, finishReason: '' };
+  const out = { error: '', errorCode: 0, textLen: 0, reasoningLen: 0, hasToolCall: false, finishReason: '' };
   if (!parsed || typeof parsed !== 'object') return out;
 
-  const errMsg = parsed?.error?.message
+  const errCode = extractErrorCodeFromObject(parsed);
+  if (errCode) out.errorCode = errCode;
+
+  let errMsg = parsed?.error?.message
     || (typeof parsed?.error === 'string' ? parsed.error : '')
-    || (parsed?.type === 'error' ? (parsed?.error?.message || parsed?.message || '流式接口返回错误事件') : '');
+    || (parsed?.type === 'error' ? (parsed?.error?.message || parsed?.message || parsed?.msg || '流式接口返回错误事件') : '')
+    || ((errCode >= 400 || (parsed?.error && typeof parsed.error === 'object')) ? (parsed?.message || parsed?.msg || parsed?.detail || `接口返回错误码 ${errCode || ''}`.trim()) : '');
+  if (!errMsg && errCode >= 400) errMsg = `接口返回错误码 ${errCode}`;
   if (errMsg) out.error = redactSecrets(String(errMsg)).slice(0, 260);
 
   const choice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
@@ -214,7 +358,8 @@ function formatNowTime(ts = Date.now()) {
 export function syncOrbStatusRing() {
   const orbEl = uiCtx.getOrbEl?.();
   if (!orbEl) return;
-  orbEl.classList.remove('is-api-waiting', 'is-api-streaming', 'is-api-warn', 'is-api-error');
+  orbEl.classList.remove('is-api-waiting', 'is-api-thinking', 'is-api-streaming', 'is-api-warn', 'is-api-error', 'has-api-badge');
+  if (pendingBadgeBubble) orbEl.classList.add('has-api-badge');
   if (!isMonitorEnabled() || state.store?.settings?.enableApiMonitorRing === false) return;
 
   if (currentBubble?.level === 'error' && bubbleEl?.classList.contains('is-open')) {
@@ -225,15 +370,18 @@ export function syncOrbStatusRing() {
 
   let hasErr = false;
   let hasWarn = false;
+  let hasThinking = false;
   let hasStream = false;
   activeRequests.forEach((rec) => {
     if (rec.errorAlerted) hasErr = true;
     else if (rec.slowWarned || rec.stallWarned) hasWarn = true;
+    else if (rec.reasoningLen > 0 && rec.textLen === 0) hasThinking = true;
     else if (rec.firstByteAt) hasStream = true;
   });
 
   if (hasErr) orbEl.classList.add('is-api-error');
   else if (hasWarn) orbEl.classList.add('is-api-warn');
+  else if (hasThinking) orbEl.classList.add('is-api-thinking');
   else if (hasStream) orbEl.classList.add('is-api-streaming');
   else orbEl.classList.add('is-api-waiting');
 }
@@ -339,6 +487,12 @@ function renderOrbBubble() {
   const canStop = !!b.canStop;
   const canSnooze = !!b.canSnooze;
   const canRetry = !!b.canRetry;
+  const canContinue = !!b.canContinue;
+  const canOpenApiConfig = !!b.canOpenApiConfig;
+  const canOpenQuota = !!b.canOpenQuota;
+  const canFixTags = !!b.canFixTags;
+  const canCancelRetry = !!b.canCancelRetry;
+  const canRetryNow = !!b.canRetryNow;
   const hasDetail = !!b.record || requestHistory.length > 0;
 
   el.innerHTML = `
@@ -349,8 +503,14 @@ function renderOrbBubble() {
     </div>
     <div class='td-orb-bubble-msg' data-role='apimon-msg'>${escapeHtml(b.message || '')}</div>
     ${b.sub ? `<div class='td-orb-bubble-sub' data-role='apimon-sub' title='${escapeHtml(b.sub)}'>${escapeHtml(b.sub)}</div>` : ''}
-    ${(canStop || canSnooze || canRetry || hasDetail) ? `
+    ${(canStop || canSnooze || canRetry || canContinue || canOpenApiConfig || canOpenQuota || canFixTags || canCancelRetry || canRetryNow || hasDetail) ? `
       <div class='td-orb-bubble-actions'>
+        ${canCancelRetry ? `<button type='button' class='td-btn xs danger' data-action='apimon-cancel-retry'>取消重试</button>` : ''}
+        ${canRetryNow ? `<button type='button' class='td-btn xs primary' data-action='apimon-retry-now'>立即重试</button>` : ''}
+        ${canContinue ? `<button type='button' class='td-btn xs primary' data-action='apimon-continue'>继续生成</button>` : ''}
+        ${canFixTags ? `<button type='button' class='td-btn xs primary' data-action='apimon-fix-tags'>修标签</button>` : ''}
+        ${canOpenApiConfig ? `<button type='button' class='td-btn xs primary' data-action='apimon-open-api'>去 API 配置</button>` : ''}
+        ${canOpenQuota ? `<button type='button' class='td-btn xs primary' data-action='apimon-open-quota'>查看额度</button>` : ''}
         ${canSnooze ? `<button type='button' class='td-btn xs' data-action='apimon-snooze'>再等60s</button>` : ''}
         ${canStop ? `<button type='button' class='td-btn xs ${b.level === 'error' ? 'danger' : 'warn'}' data-action='apimon-stop'>停止生成</button>` : ''}
         ${canRetry ? `<button type='button' class='td-btn xs primary' data-action='apimon-retry'>重试</button>` : ''}
@@ -366,6 +526,11 @@ function renderOrbBubble() {
 
 function showOrbBubble(payload, autoHideMs = 0) {
   if (!isMonitorEnabled() && !payload?.forceShow) return;
+  if (!payload?.skipDefer && payload?.level !== 'error' && !payload?.canCancelRetry && isFocusModeForBubble()) {
+    pendingBadgeBubble = { payload, autoHideMs };
+    syncOrbStatusRing();
+    return;
+  }
   clearBubbleAutoHide();
   uiCtx.hideCompanionBubble?.();
   try { notifyCompanionEvent('apiAlertShown', { level: payload.level || 'info' }); } catch (e) {}
@@ -378,6 +543,12 @@ function showOrbBubble(payload, autoHideMs = 0) {
     canStop: !!payload.canStop,
     canSnooze: !!payload.canSnooze,
     canRetry: !!payload.canRetry,
+    canContinue: !!payload.canContinue,
+    canOpenApiConfig: !!payload.canOpenApiConfig,
+    canOpenQuota: !!payload.canOpenQuota,
+    canFixTags: !!payload.canFixTags,
+    canCancelRetry: !!payload.canCancelRetry,
+    canRetryNow: !!payload.canRetryNow,
     record: payload.record || null,
   };
   if (payload.record) lastAlertRecord = payload.record;
@@ -409,8 +580,11 @@ function snapshotRecord(rec) {
     id: rec.id,
     label: rec.label,
     isMainChat: !!rec.isMainChat,
+    channelKey: rec.channelKey || '',
+    channelLabel: rec.channelLabel || '',
     urlDisplay: rec.urlDisplay,
     status: rec.status || 0,
+    errorCode: Number(rec.errorCode) || 0,
     isStream: !!rec.isStream,
     expectStream: rec.expectStream,
     startedAt: rec.startedAt,
@@ -445,16 +619,38 @@ function reportRequestError(rec, title, message, sub) {
   rec.outcome = 'error';
   rec.errorText = sub || message;
   upsertHistoryRecord(rec);
-  logWarn(`API 监控异常 [${rec.label}] HTTP ${rec.status || 0}: ${redactSecrets(sub || message)}`);
-  try { notifyCompanionEvent('apiError', { status: rec.status || 0, label: rec.label }); } catch (e) {}
+  const codeDesc = rec.errorCode >= 400 && rec.status >= 200 && rec.status < 300
+    ? `HTTP ${rec.status} (内容 ${rec.errorCode})`
+    : `HTTP ${rec.status || 0}`;
+  logWarn(`API 监控异常 [${rec.label}] ${codeDesc}: ${redactSecrets(sub || message)}`);
+  const retryKind = classifyRetryKind(rec, `${message} ${sub || ''}`);
+  const retryReason = formatAutoRetryReason(rec, retryKind);
+  if (scheduleAutoRetry(rec, retryReason, retryKind)) {
+    if (activeRequests.has(rec.id)) {
+      rec.stoppedForRetry = true;
+      stopMainChatForTimeoutRetry();
+      finishRequest(rec, false);
+    }
+    return;
+  }
+  const effCode = rec.errorCode >= 400 ? rec.errorCode : (rec.status || 0);
+  const canOpenApiConfig = effCode === 401 || effCode === 403 || effCode === 404;
+  const consecFails = rec.channelKey ? countConsecutiveFailures(requestHistory, rec.channelKey) : 0;
+  let finalSub = redactSecrets(sub || '');
+  if (consecFails >= 3) {
+    finalSub = `${finalSub ? `${finalSub} · ` : ''}该渠道已连续失败 ${consecFails} 次，建议稍等或切换备用渠道`;
+  }
+  maybeSetBackgroundTitle('报错');
+  try { notifyCompanionEvent('apiError', { status: effCode, label: rec.label }); } catch (e) {}
   showOrbBubble({
     reqId: rec.id,
     level: 'error',
     title,
     message,
-    sub: redactSecrets(sub || ''),
+    sub: finalSub,
     canStop: activeRequests.has(rec.id),
     canRetry: !!rec.isMainChat && !activeRequests.has(rec.id),
+    canOpenApiConfig,
     record: snapshotRecord(rec),
   }, 0);
 }
@@ -501,6 +697,17 @@ function runWatchdogTick() {
 
     if (!rec.firstByteAt) {
       if (elapsedSec >= effectiveSlowSec) {
+        const retryCfg = getAutoRetryConfig();
+        if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && getAutoRetryCount() < retryCfg.maxRetries && Date.now() - getLastManualStopAt() >= 3000) {
+          rec.slowWarned = true;
+          rec.outcome = 'warn';
+          rec.errorText = `首响超时 (${elapsedSec}s)，已触发自动重试`;
+          rec.stoppedForRetry = true;
+          stopMainChatForTimeoutRetry();
+          finishRequest(rec, false);
+          scheduleAutoRetry(rec, `首响超时 (${elapsedSec}s)`, 'timeout');
+          return;
+        }
         const modeTip = rec.expectStream === false ? '（非流式，阈值已放宽2倍）' : '';
         const msg = `等了 ${elapsedSec}s 还没回音${modeTip}，渠道可能卡住了，要及时止损吗？`;
         if (!rec.slowWarned) {
@@ -527,7 +734,21 @@ function runWatchdogTick() {
     if (rec.isStream && rec.lastChunkAt) {
       const idleSec = Math.floor((now - rec.lastChunkAt) / 1000);
       if (idleSec >= stallSec) {
-        const msg = `已经停在原地 ${idleSec}s 没新字了，要不要先停下来重试？`;
+        const retryCfg = getAutoRetryConfig();
+        if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && getAutoRetryCount() < retryCfg.maxRetries && Date.now() - getLastManualStopAt() >= 3000) {
+          rec.stallWarned = true;
+          rec.outcome = 'warn';
+          rec.errorText = `流式停滞 (${idleSec}s)，已触发自动重试`;
+          rec.stoppedForRetry = true;
+          stopMainChatForTimeoutRetry();
+          finishRequest(rec, false);
+          scheduleAutoRetry(rec, `流式停滞 (${idleSec}s)`, 'timeout');
+          return;
+        }
+        const metricsSub = formatLiveMetricsText(rec, now);
+        const msg = (rec.reasoningLen > 0 && rec.textLen === 0)
+          ? `思考中已停滞 ${idleSec}s 没新内容了，要不要先停下来重试？`
+          : `已经停在原地 ${idleSec}s 没新字了，要不要先停下来重试？`;
         if (!rec.stallWarned) {
           rec.stallWarned = true;
           rec.outcome = 'warn';
@@ -537,13 +758,15 @@ function runWatchdogTick() {
             level: 'warn',
             title: `${rec.label} · 流式停滞`,
             message: msg,
-            sub: `已等待总时长 ${elapsedSec}s · ${rec.urlDisplay}`,
+            sub: `${metricsSub} · ${rec.urlDisplay}`,
             canStop: true,
             canSnooze: true,
             record: snapshotRecord(rec),
           }, 0);
         } else {
           updateActiveBubbleText(rec.id, msg);
+          const subEl = bubbleEl?.querySelector("[data-role='apimon-sub']");
+          if (subEl && currentBubble?.reqId === rec.id) subEl.textContent = `${metricsSub} · ${rec.urlDisplay}`;
         }
       }
     }
@@ -570,16 +793,29 @@ function checkCompletionSignals(rec) {
     return;
   }
   if (kind === 'length') {
-    reportRequestWarning(
-      rec,
-      `${rec.label} · 回复截断`,
-      `回复达到最大 Token 上限（${rec.finishReason}）被截断了。`,
-      `已输出约 ${rec.textLen} 字 · ${rec.urlDisplay}`,
-      7500,
-    );
+    rec.contentWarned = true;
+    if (!rec.outcome || rec.outcome === 'ok') rec.outcome = 'warn';
+    if (!rec.errorText) rec.errorText = `finish_reason=${rec.finishReason}`;
+    upsertHistoryRecord(rec);
+    showOrbBubble({
+      reqId: rec.id,
+      level: 'warn',
+      title: `${rec.label} · 回复截断`,
+      message: `回复达到最大 Token 上限（${rec.finishReason}）被截断了。`,
+      sub: `已输出约 ${rec.textLen} 字 · ${rec.urlDisplay}`,
+      canContinue: !!rec.isMainChat,
+      canRetry: !!rec.isMainChat,
+      record: snapshotRecord(rec),
+    }, 10000);
     return;
   }
-  if (rec.status >= 200 && rec.status < 300 && rec.parsedChunkCount > 0 && !rec.hasToolCall && rec.textLen === 0 && rec.reasoningLen === 0) {
+  if (rec.status >= 200 && rec.status < 300 && !rec.hasToolCall && rec.textLen === 0 && rec.reasoningLen === 0) {
+    rec.contentWarned = true;
+    if (!rec.outcome || rec.outcome === 'ok') rec.outcome = 'warn';
+    upsertHistoryRecord(rec);
+    if (scheduleAutoRetry(rec, '接口返回空回复 (假200)', 'empty')) {
+      return;
+    }
     reportRequestWarning(
       rec,
       `${rec.label} · 空回复 (假200)`,
@@ -587,6 +823,29 @@ function checkCompletionSignals(rec) {
       rec.urlDisplay,
       9000,
     );
+    return;
+  }
+  if (rec.isMainChat && rec.status >= 200 && rec.status < 300 && !rec.hasToolCall) {
+    const retryCfg = getAutoRetryConfig();
+    if (retryCfg.enabled && retryCfg.onShort && rec.textLen < retryCfg.minChars) {
+      rec.contentWarned = true;
+      if (!rec.outcome || rec.outcome === 'ok') rec.outcome = 'warn';
+      const shortReason = rec.textLen === 0 && rec.reasoningLen > 0
+        ? `仅收到思考内容（正文 0 字 < ${retryCfg.minChars} 字）`
+        : `回复过短 (${rec.textLen} 字 < ${retryCfg.minChars} 字)`;
+      if (!rec.errorText) rec.errorText = shortReason;
+      upsertHistoryRecord(rec);
+      if (scheduleAutoRetry(rec, shortReason, 'short')) {
+        return;
+      }
+      reportRequestWarning(
+        rec,
+        `${rec.label} · 回复过短`,
+        `${shortReason}，低于自定义阈值 ${retryCfg.minChars} 字。`,
+        rec.urlDisplay,
+        9000,
+      );
+    }
   }
 }
 
@@ -601,7 +860,10 @@ function finishRequest(rec, wasAbort = false) {
   activeRequests.delete(rec.id);
   stopWatchdogIfIdle();
 
-  if (!wasAbort) checkCompletionSignals(rec);
+  if (!wasAbort && !rec.stoppedForRetry) checkCompletionSignals(rec);
+  if (rec.isMainChat && !wasAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300) {
+    cancelAutoRetry(true);
+  }
   if (!rec.outcome) {
     rec.outcome = rec.errorAlerted ? 'error' : ((rec.slowWarned || rec.stallWarned || rec.contentWarned) ? 'warn' : 'ok');
   }
@@ -620,7 +882,9 @@ function finishRequest(rec, wasAbort = false) {
   upsertHistoryRecord(rec);
 
   if (currentBubble && currentBubble.reqId === rec.id) {
-    if (rec.errorAlerted || rec.contentWarned) {
+    if (currentBubble.canCancelRetry) {
+      // 保留自动重试倒计时气泡，不被 finishRequest 覆盖
+    } else if (rec.errorAlerted || rec.contentWarned) {
       currentBubble.canStop = false;
       currentBubble.canSnooze = false;
       currentBubble.canRetry = !!rec.isMainChat;
@@ -638,10 +902,26 @@ function sniffStreamResponse(rec, clonedRes) {
   const reader = clonedRes.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let lastSseEvent = '';
+  let nonSseRaw = '';
 
   const checkLine = (rawLine) => {
     const line = String(rawLine || '').trim();
-    if (!line.startsWith('data:')) return;
+    if (!line) {
+      lastSseEvent = '';
+      return;
+    }
+    if (line.startsWith('event:')) {
+      lastSseEvent = line.slice(6).trim().toLowerCase();
+      return;
+    }
+    if (line.startsWith(':') || line.startsWith('id:') || line.startsWith('retry:')) return;
+    if (!line.startsWith('data:')) {
+      if (nonSseRaw.length < MAX_RAW_PREVIEW) {
+        nonSseRaw += (nonSseRaw ? '\n' : '') + line.slice(0, MAX_RAW_PREVIEW - nonSseRaw.length);
+      }
+      return;
+    }
     const dataStr = line.slice(5).trim();
     if (!dataStr || dataStr === '[DONE]') return;
     try {
@@ -652,15 +932,28 @@ function sniffStreamResponse(rec, clonedRes) {
       rec.reasoningLen += sig.reasoningLen;
       if (sig.hasToolCall) rec.hasToolCall = true;
       if (sig.finishReason) rec.finishReason = sig.finishReason;
-      if (sig.error && !rec.errorAlerted) {
+      if (sig.errorCode && !rec.errorCode) rec.errorCode = sig.errorCode;
+      if ((sig.error || lastSseEvent === 'error') && !rec.errorAlerted) {
+        const msg = sig.error || redactSecrets(parsed?.message || parsed?.msg || parsed?.detail || dataStr).slice(0, 260);
         reportRequestError(
           rec,
-          `${rec.label} · 流式报错`,
-          '收到渠道报错，可以马上停下止损了。',
-          sig.error,
+          sig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 流式报错`,
+          sig.errorCode === 429 ? getHttpStatusHint(429) : '收到渠道报错，可以马上停下止损了。',
+          msg,
         );
       }
-    } catch (e) {}
+    } catch (e) {
+      const txtSig = detectPlainTextErrorSignal(dataStr, lastSseEvent === 'error');
+      if (txtSig && !rec.errorAlerted) {
+        if (txtSig.errorCode && !rec.errorCode) rec.errorCode = txtSig.errorCode;
+        reportRequestError(
+          rec,
+          txtSig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 流式报错`,
+          txtSig.errorCode === 429 ? getHttpStatusHint(429) : '收到渠道报错，可以马上停下止损了。',
+          txtSig.error,
+        );
+      }
+    }
   };
 
   const pump = () => {
@@ -672,6 +965,43 @@ function sniffStreamResponse(rec, clonedRes) {
           buffer += tail;
         }
         if (buffer.trim()) checkLine(buffer);
+        if (rec.parsedChunkCount === 0 && !rec.errorAlerted && nonSseRaw.trim()) {
+          const trimmedNonSse = nonSseRaw.trim();
+          let handled = false;
+          if (trimmedNonSse.startsWith('{')) {
+            try {
+              const parsed = JSON.parse(trimmedNonSse);
+              const sig = extractPayloadSignals(parsed);
+              rec.parsedChunkCount++;
+              rec.textLen += sig.textLen;
+              rec.reasoningLen += sig.reasoningLen;
+              if (sig.hasToolCall) rec.hasToolCall = true;
+              if (sig.finishReason) rec.finishReason = sig.finishReason;
+              if (sig.errorCode && !rec.errorCode) rec.errorCode = sig.errorCode;
+              if (sig.error) {
+                handled = true;
+                reportRequestError(
+                  rec,
+                  sig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+                  sig.errorCode === 429 ? getHttpStatusHint(429) : '渠道在 SSE 响应里返回了错误 JSON。',
+                  sig.error,
+                );
+              }
+            } catch (e) {}
+          }
+          if (!handled && !rec.errorAlerted) {
+            const txtSig = detectPlainTextErrorSignal(trimmedNonSse, false);
+            if (txtSig) {
+              if (txtSig.errorCode && !rec.errorCode) rec.errorCode = txtSig.errorCode;
+              reportRequestError(
+                rec,
+                txtSig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+                txtSig.errorCode === 429 ? getHttpStatusHint(429) : '渠道返回了异常文本内容。',
+                txtSig.error,
+              );
+            }
+          }
+        }
         finishRequest(rec, false);
         return;
       }
@@ -699,7 +1029,7 @@ function sniffStreamResponse(rec, clonedRes) {
       }
       pump();
     }).catch((err) => {
-      const isAbort = rec.aborted || err?.name === 'AbortError';
+      const isAbort = rec.aborted || rec.stoppedForRetry || err?.name === 'AbortError';
       if (!isAbort && !rec.errorAlerted) {
         reportRequestError(
           rec,
@@ -708,7 +1038,7 @@ function sniffStreamResponse(rec, clonedRes) {
           redactSecrets(err?.message || String(err)),
         );
       }
-      finishRequest(rec, isAbort);
+      finishRequest(rec, isAbort && !rec.stoppedForRetry);
     });
   };
   pump();
@@ -716,11 +1046,14 @@ function sniffStreamResponse(rec, clonedRes) {
 
 function handleInterceptedResponse(rec, res) {
   rec.status = res?.status || 0;
+  rec.retryAfterSec = parseRetryAfterSec(res);
   if (!res.ok) {
     let clone = null;
     try { clone = res.clone(); } catch (e) {}
     if (clone) {
+      rec.parsingBody = true;
       clone.text().then((rawText) => {
+        rec.parsingBody = false;
         appendRawPreview(rec, rawText);
         const detail = extractErrorMessageFromBody(rawText) || `HTTP ${rec.status}`;
         rec.errorAlerted = true;
@@ -734,6 +1067,7 @@ function handleInterceptedResponse(rec, res) {
           detail,
         );
       }).catch(() => {
+        rec.parsingBody = false;
         rec.errorAlerted = true;
         rec.outcome = 'error';
         finishRequest(rec, false);
@@ -768,15 +1102,20 @@ function handleInterceptedResponse(rec, res) {
   let clone = null;
   try { clone = res.clone(); } catch (e) {}
   if (clone) {
+    rec.parsingBody = true;
     clone.text().then((rawText) => {
+      rec.parsingBody = false;
       rec.firstByteAt = Date.now();
       rec.lastChunkAt = Date.now();
       appendRawPreview(rec, rawText);
       const trimmed = String(rawText || '').trim();
       if (/^\s*data:/m.test(trimmed)) {
         const lines = trimmed.split(/\r?\n/);
+        let lastEvt = '';
         for (let i = 0; i < lines.length; i++) {
           const ln = lines[i].trim();
+          if (!ln) { lastEvt = ''; continue; }
+          if (ln.startsWith('event:')) { lastEvt = ln.slice(6).trim().toLowerCase(); continue; }
           if (!ln.startsWith('data:')) continue;
           const ds = ln.slice(5).trim();
           if (!ds || ds === '[DONE]') continue;
@@ -788,15 +1127,38 @@ function handleInterceptedResponse(rec, res) {
             rec.reasoningLen += sig.reasoningLen;
             if (sig.hasToolCall) rec.hasToolCall = true;
             if (sig.finishReason) rec.finishReason = sig.finishReason;
-            if (sig.error) {
+            if (sig.errorCode && !rec.errorCode) rec.errorCode = sig.errorCode;
+            if (sig.error || lastEvt === 'error') {
+              const msg = sig.error || redactSecrets(p?.message || p?.msg || p?.detail || ds).slice(0, 260);
               rec.errorAlerted = true;
-              rec.errorText = sig.error;
+              rec.errorText = msg;
               rec.outcome = 'error';
               finishRequest(rec, false);
-              reportRequestError(rec, `${rec.label} · 接口报错`, '渠道在返回正文里塞了错误信息。', sig.error);
+              reportRequestError(
+                rec,
+                sig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+                sig.errorCode === 429 ? getHttpStatusHint(429) : '渠道在返回正文里塞了错误信息。',
+                msg,
+              );
               return;
             }
-          } catch (e) {}
+          } catch (e) {
+            const txtSig = detectPlainTextErrorSignal(ds, lastEvt === 'error');
+            if (txtSig) {
+              if (txtSig.errorCode && !rec.errorCode) rec.errorCode = txtSig.errorCode;
+              rec.errorAlerted = true;
+              rec.errorText = txtSig.error;
+              rec.outcome = 'error';
+              finishRequest(rec, false);
+              reportRequestError(
+                rec,
+                txtSig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+                txtSig.errorCode === 429 ? getHttpStatusHint(429) : '渠道在返回正文里塞了错误信息。',
+                txtSig.error,
+              );
+              return;
+            }
+          }
         }
       } else if (trimmed.startsWith('{')) {
         try {
@@ -807,24 +1169,50 @@ function handleInterceptedResponse(rec, res) {
           rec.reasoningLen += sig.reasoningLen;
           if (sig.hasToolCall) rec.hasToolCall = true;
           if (sig.finishReason) rec.finishReason = sig.finishReason;
+          if (sig.errorCode && !rec.errorCode) rec.errorCode = sig.errorCode;
           if (sig.error) {
             rec.errorAlerted = true;
             rec.errorText = sig.error;
             rec.outcome = 'error';
             finishRequest(rec, false);
-            reportRequestError(rec, `${rec.label} · 接口报错`, '渠道返回了错误 JSON，可以不用继续等了。', sig.error);
+            reportRequestError(
+              rec,
+              sig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+              sig.errorCode === 429 ? getHttpStatusHint(429) : '渠道返回了错误 JSON，可以不用继续等了。',
+              sig.error,
+            );
             return;
           }
         } catch (e) {}
+      } else {
+        const txtSig = detectPlainTextErrorSignal(trimmed, false);
+        if (txtSig) {
+          if (txtSig.errorCode && !rec.errorCode) rec.errorCode = txtSig.errorCode;
+          rec.errorAlerted = true;
+          rec.errorText = txtSig.error;
+          rec.outcome = 'error';
+          finishRequest(rec, false);
+          reportRequestError(
+            rec,
+            txtSig.errorCode === 429 ? `${rec.label} · 假200限流 (429)` : `${rec.label} · 接口报错`,
+            txtSig.errorCode === 429 ? getHttpStatusHint(429) : '渠道返回了异常文本内容。',
+            txtSig.error,
+          );
+          return;
+        }
       }
       finishRequest(rec, false);
-    }).catch(() => finishRequest(rec, false));
+    }).catch(() => {
+      rec.parsingBody = false;
+      finishRequest(rec, false);
+    });
   } else {
     finishRequest(rec, false);
   }
 }
 
 function stopAllActiveGenerations() {
+  markManualStop();
   let stopped = false;
   try {
     const st = getST();
@@ -874,43 +1262,45 @@ function stopAllActiveGenerations() {
   }, 2600);
 }
 
-function retryMainChatRequest() {
-  hideOrbBubble();
-  try {
-    const st = getST();
-    const chat = Array.isArray(st?.chat) ? st.chat : [];
-    const lastMsg = chat.length > 0 ? chat[chat.length - 1] : null;
-    if (lastMsg?.is_user) {
-      if (typeof st?.generate === 'function') {
-        st.generate('normal');
-        return;
-      }
-      const sendBtn = document.getElementById('send_but');
-      if (sendBtn && !sendBtn.disabled) { sendBtn.click(); return; }
-    } else if (typeof st?.generate === 'function') {
-      st.generate('regenerate');
-      return;
-    }
-    const regenBtn = document.getElementById('option_regenerate');
-    if (regenBtn) { regenBtn.click(); return; }
-    notify('warning', '未找到可用的酒馆重试入口，请手动重新发送');
-  } catch (err) {
-    logWarn('API 监控一键重试失败', err);
-    notify('error', `重试失败: ${err?.message || err}`);
-  }
-}
-
-export function onApiMonitorGenStarted() {
+export function onApiMonitorGenStarted(type = '') {
+  onAutoRetryGenStarted(type);
   syncOrbStatusRing();
 }
 
 export function onApiMonitorGenEnded() {
+  let completedOkMain = false;
   activeRequests.forEach((rec) => {
-    if (rec.isMainChat && !rec.errorAlerted && !rec.finished) {
+    if (rec.isMainChat && !rec.errorAlerted && !rec.finished && !rec.parsingBody) {
       finishRequest(rec, false);
+      if (!rec.errorAlerted && !rec.contentWarned && !rec.aborted && !rec.stoppedForRetry && rec.status >= 200 && rec.status < 300) {
+        completedOkMain = true;
+      }
     }
   });
   syncOrbStatusRing();
+  if (completedOkMain) {
+    maybeSetBackgroundTitle('完成');
+    if (state.store?.settings?.enableTagRepairHint !== false && tagRepairTriggerFn) {
+      try {
+        const st = getST();
+        const chat = Array.isArray(st?.chat) ? st.chat : [];
+        const lastMsg = chat.length > 0 ? chat[chat.length - 1] : null;
+        if (lastMsg && !lastMsg.is_user && !lastMsg.is_system && typeof lastMsg.mes === 'string') {
+          const unclosed = detectUnclosedTagsInText(lastMsg.mes);
+          if (unclosed.length > 0) {
+            showOrbBubble({
+              reqId: `taghint_${Date.now().toString(36)}`,
+              level: 'warn',
+              title: '检测到标签可能未闭合',
+              message: `疑似缺少闭合标签：${unclosed.map((t) => `<${t}>`).join('、')}`,
+              sub: '点击「修标签」可按已保存规则快速补全最新楼层',
+              canFixTags: true,
+            }, 12000);
+          }
+        }
+      } catch (e) {}
+    }
+  }
   try {
     const st = getST();
     const chatLen = Array.isArray(st?.chat) ? st.chat.length : 0;
@@ -968,7 +1358,14 @@ export function initApiMonitor() {
     if (!isPluginManaged) {
       const qWarn = getChannelQuotaWarningText(chInfo.channelKey, chInfo.label, { consume: true });
       if (qWarn) {
-        notify('warning', qWarn);
+        showOrbBubble({
+          reqId: `quota_${Date.now().toString(36)}`,
+          level: 'warn',
+          title: '渠道额度提醒',
+          message: qWarn,
+          canOpenQuota: true,
+          forceShow: true,
+        }, 9000);
         try { notifyCompanionEvent('quotaWarn', { channelKey: chInfo.channelKey, label: chInfo.label, warningText: qWarn }); } catch (e) {}
       }
     }
@@ -1001,6 +1398,10 @@ export function initApiMonitor() {
       stallWarned: false,
       contentWarned: false,
       errorAlerted: false,
+      errorCode: 0,
+      retryAfterSec: 0,
+      parsingBody: false,
+      stoppedForRetry: false,
       outcome: '',
       errorText: '',
       rawPreview: '',
@@ -1050,6 +1451,9 @@ export function initApiMonitor() {
 }
 
 export function destroyApiMonitor() {
+  cancelAutoRetry(true);
+  restoreDocTitle();
+  pendingBadgeBubble = null;
   if (watchdogTimer) {
     clearInterval(watchdogTimer);
     watchdogTimer = null;
@@ -1101,6 +1505,17 @@ export const apiMonitorUiModule = {
       (rec.textLen || rec.reasoningLen) ? `字数统计：正文 ${rec.textLen || 0} / 思考 ${rec.reasoningLen || 0}` : '',
     ].filter(Boolean).join('\n') : '暂无请求记录';
     const rawDetail = rec ? (rec.rawPreview || rec.errorText || '（无更多返回详情）') : '';
+    const hStats = computeMonitorHealthStats(requestHistory);
+    const statsBarHtml = hStats.total > 0 ? `
+      <div class='td-apimon-stats-bar'>
+        <span>成功 <b>${hStats.okCount}/${hStats.total}</b></span>
+        ${hStats.avgTtftSec !== null ? `<span>平均首响 <b>${hStats.avgTtftSec}s</b></span>` : ''}
+        ${hStats.rateLimitCount > 0 ? `<span class='is-bad'>429 <b>${hStats.rateLimitCount}</b></span>` : ''}
+        ${hStats.timeoutCount > 0 ? `<span class='is-warn'>超时 <b>${hStats.timeoutCount}</b></span>` : ''}
+        ${hStats.emptyCount > 0 ? `<span class='is-warn'>空回 <b>${hStats.emptyCount}</b></span>` : ''}
+        ${hStats.lengthCount > 0 ? `<span class='is-warn'>截断 <b>${hStats.lengthCount}</b></span>` : ''}
+        ${hStats.ttftTrend.length >= 2 ? `<span>趋势 ${hStats.ttftTrend.map((v) => `${v}s`).join('→')}</span>` : ''}
+      </div>` : '';
 
     const historyRowsHtml = requestHistory.length > 0
       ? requestHistory.map((h) => `
@@ -1137,7 +1552,7 @@ export const apiMonitorUiModule = {
             <button type='button' class='td-source-tab ${tab === 'history' ? 'active' : ''}' data-action='apimon-set-tab' data-tab='history'>最近记录 (${requestHistory.length})</button>
           </div>
           ${tab === 'history'
-            ? `<div class='td-picker-list td-scroll'>${historyRowsHtml}</div>`
+            ? `${statsBarHtml}<div class='td-picker-list td-scroll'>${historyRowsHtml}</div>`
             : `<div class='td-field' style='flex-shrink:0;'>
                  <label class='td-label'>请求摘要（已自动脱敏）</label>
                  <div class='td-code-block'>${escapeHtml(infoLines)}</div>
@@ -1153,6 +1568,7 @@ export const apiMonitorUiModule = {
                </div>`}
         </div>
         <div class='td-modal-foot'>
+          ${rec ? `<button type='button' class='td-btn' data-action='apimon-copy-brief' title='仅复制核心排查信息，方便发给渠道客服'>复制摘要</button>` : ''}
           ${rec ? `<button type='button' class='td-btn' data-action='apimon-copy-detail'>${ICONS.copy} 复制报告</button>` : ''}
           <button type='button' class='td-btn primary' data-action='close-select-popup'>关闭</button>
         </div>
@@ -1170,6 +1586,16 @@ export const apiMonitorUiModule = {
       stopAllActiveGenerations();
       return true;
     }
+    if (action === 'apimon-cancel-retry') {
+      cancelAutoRetry(true);
+      hideOrbBubble();
+      notify('info', '已取消自动重试', { skipLog: true });
+      return true;
+    }
+    if (action === 'apimon-retry-now') {
+      executeAutoRetryNow();
+      return true;
+    }
     if (action === 'apimon-snooze') {
       const reqId = currentBubble?.reqId || '';
       const rec = reqId ? activeRequests.get(reqId) : null;
@@ -1184,6 +1610,35 @@ export const apiMonitorUiModule = {
     }
     if (action === 'apimon-retry') {
       retryMainChatRequest();
+      return true;
+    }
+    if (action === 'apimon-continue') {
+      hideOrbBubble();
+      try {
+        const st = getST();
+        if (typeof st?.generate === 'function') st.generate('continue');
+        else notify('warning', '未找到可用的继续生成入口');
+      } catch (err) {
+        logWarn('API 监控继续生成失败', err);
+        notify('error', `继续生成失败: ${err?.message || err}`);
+      }
+      return true;
+    }
+    if (action === 'apimon-fix-tags') {
+      hideOrbBubble();
+      if (tagRepairTriggerFn) tagRepairTriggerFn();
+      else notify('warning', '标签修复模块尚未就绪');
+      return true;
+    }
+    if (action === 'apimon-open-api' || action === 'apimon-open-quota') {
+      const tab = action === 'apimon-open-quota' ? 'records' : 'configs';
+      hideOrbBubble();
+      Promise.all([ensureApiSecretsLoaded(false), ensureAiHistoryLoaded(false)]).finally(() => {
+        state.selectPopup = null;
+        state.modal = { type: 'apiManager', tab, recSource: 'all', recStatus: 'all', recQuery: '', recLimit: 25 };
+        if (!state.panelOpen) uiCtx.setPanelOpen?.(true);
+        else uiCtx.renderModal?.();
+      });
       return true;
     }
     if (action === 'apimon-open-history') {
@@ -1212,6 +1667,14 @@ export const apiMonitorUiModule = {
         state.selectPopup.tab = 'detail';
         uiCtx.renderSelectPopup();
       }
+      return true;
+    }
+    if (action === 'apimon-copy-brief' && state.selectPopup?.type === 'apiMonitorDetail') {
+      const rec = state.selectPopup.record || lastAlertRecord || requestHistory[0];
+      if (!rec) return true;
+      copyToClipboard(formatBriefRecordReport(rec))
+        .then(() => notify('success', '精简排查摘要已复制'))
+        .catch(() => notify('error', '复制失败'));
       return true;
     }
     if (action === 'apimon-copy-detail' && state.selectPopup?.type === 'apiMonitorDetail') {

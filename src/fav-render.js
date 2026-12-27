@@ -909,7 +909,7 @@ function extractBodyByTags(rawText, startTag, endTag) {
   let re = null;
   if (s && !e) {
     const xmlOpen = s.match(/^<([A-Za-z0-9_\u4e00-\u9fa5-]+)(?:\s[^>]*)?>$/);
-    const bracketOpen = s.match(/^$$([^\[$$]+)\]$/);
+    const bracketOpen = s.match(/^\[([^\[\]]+)\]$/);
     if (xmlOpen) {
       const name = escapeRegExpStr(xmlOpen[1]);
       re = new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'gi');

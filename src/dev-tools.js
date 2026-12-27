@@ -34,6 +34,7 @@ const OWN_FILES = [
   'character-manager.js', 'ui-characters.js', 'api-manager.js', 'ui-api-manager.js',
   'ui-regex-manager.js', 'ui-api-monitor.js', 'ui-assist.js', 'ui-companion.js',
   'ai-usage-store.js', 'ui-diagnostics.js', 'ui-global-search.js', 'ui-tag-repair.js',
+  'api-auto-retry.js', 'ui-character-chats.js',
 ];
 
 function isOwnSource(text) {
