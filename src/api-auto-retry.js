@@ -26,12 +26,15 @@ export function getAutoRetryConfig() {
   const s = state.store?.settings || {};
   const maxRaw = Number(s.apiAutoRetryMax);
   const delayRaw = Number(s.apiAutoRetryDelaySec);
+  const minCharsRaw = Number(s.apiAutoRetryMinChars);
   return {
     enabled: !!s.apiAutoRetryEnabled,
     maxRetries: (!Number.isNaN(maxRaw) && maxRaw >= 1 && maxRaw <= 5) ? Math.round(maxRaw) : 2,
     baseDelaySec: (!Number.isNaN(delayRaw) && delayRaw >= 2 && delayRaw <= 60) ? Math.round(delayRaw) : 4,
+    minChars: (!Number.isNaN(minCharsRaw) && minCharsRaw >= 1 && minCharsRaw <= 2000) ? Math.round(minCharsRaw) : 50,
     onNetwork: s.apiAutoRetryOnNetwork !== false,
     onEmpty: s.apiAutoRetryOnEmpty !== false,
+    onShort: !!s.apiAutoRetryOnShort,
     on429: !!s.apiAutoRetryOn429,
     onTimeout: !!s.apiAutoRetryOnTimeout,
   };
@@ -180,6 +183,7 @@ export function scheduleAutoRetry(rec, reason, kind) {
   if (kind === 'network' && !cfg.onNetwork) return false;
   if (kind === '429' && !cfg.on429) return false;
   if (kind === 'empty' && !cfg.onEmpty) return false;
+  if (kind === 'short' && !cfg.onShort) return false;
   if (kind === 'timeout' && !cfg.onTimeout) return false;
   if (autoRetryCount >= cfg.maxRetries) return false;
 

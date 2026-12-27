@@ -312,6 +312,27 @@ function formatApiMonBadge(s) {
   return retryOn ? '已关闭 · 自动重试' : '已关闭';
 }
 
+function formatTimeoutRetryRuleText(s) {
+  const apiMonOn = s.enableApiMonitorBubble !== false;
+  const slow = Number(s.apiMonitorSlowSec) || 45;
+  const stall = Number(s.apiMonitorStallSec) || 30;
+  const base = `超时/停滞规则：首响 ${slow}s（非流式自动放宽至 ${slow * 2}s）· 流式停滞 ${stall}s（每 2s 巡检，点“再等60s”会暂停）`;
+  return apiMonOn ? base : `${base}；当前已关闭上方监控气泡，“超时 / 停滞”重试暂不会生效`;
+}
+
+function syncTimeoutRetryRuleDom(modalLayerEl, s) {
+  const slow = Number(s.apiMonitorSlowSec) || 45;
+  const stall = Number(s.apiMonitorStallSec) || 30;
+  const apiMonOn = s.enableApiMonitorBubble !== false;
+  const tip = modalLayerEl?.querySelector("[data-role='apimon-retry-mon-tip']");
+  if (tip) {
+    tip.textContent = formatTimeoutRetryRuleText(s);
+    tip.style.color = apiMonOn ? 'var(--td-text-muted)' : 'var(--td-single)';
+  }
+  const lbl = modalLayerEl?.querySelector("[data-role='apimon-retry-timeout-label']");
+  if (lbl) lbl.textContent = `超时 / 停滞（${slow}s / ${stall}s）`;
+}
+
 function syncAssistBadges(modalLayerEl) {
   if (!modalLayerEl) return;
   const s = state.store.settings;
@@ -366,8 +387,11 @@ export const assistUiModule = {
     const autoRetryOn = !!s.apiAutoRetryEnabled;
     const autoRetryMax = Number(s.apiAutoRetryMax) || 2;
     const autoRetryDelay = Number(s.apiAutoRetryDelaySec) || 4;
+    const minCharsRaw = Number(s.apiAutoRetryMinChars);
+    const autoRetryMinChars = (!Number.isNaN(minCharsRaw) && minCharsRaw >= 1 && minCharsRaw <= 2000) ? Math.round(minCharsRaw) : 50;
     const retryOnNet = s.apiAutoRetryOnNetwork !== false;
     const retryOnEmpty = s.apiAutoRetryOnEmpty !== false;
+    const retryOnShort = !!s.apiAutoRetryOnShort;
     const retryOn429 = !!s.apiAutoRetryOn429;
     const retryOnTimeout = !!s.apiAutoRetryOnTimeout;
 
@@ -581,7 +605,7 @@ export const assistUiModule = {
                 <button type='button' class='td-switch ${autoRetryOn ? 'on' : ''}' data-action='toggle-api-auto-retry'></button>
               </div>
               <div class='td-size-box' data-role='apimon-retry-cfg-box' style='display:${autoRetryOn ? 'flex' : 'none'};'>
-                <div data-role='apimon-retry-mon-tip' style='display:${apiMonOn ? 'none' : 'block'};font-size:11px;color:var(--td-single);line-height:1.4;'>提示：已关闭 API 监控气泡，“超时 / 停滞”自动重试不会生效；如需超时重试请先开启上方监控气泡。</div>
+                <div data-role='apimon-retry-mon-tip' style='font-size:11px;color:${apiMonOn ? 'var(--td-text-muted)' : 'var(--td-single)'};line-height:1.45;'>${escapeHtml(formatTimeoutRetryRuleText(s))}</div>
                 <div style='display:flex;flex-wrap:wrap;gap:8px 12px;font-size:12px;'>
                   <span style='display:inline-flex;align-items:center;gap:5px;'>
                     <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnNetwork' ${retryOnNet ? 'checked' : ''} />
@@ -592,12 +616,16 @@ export const assistUiModule = {
                     <span>空回复 (假200)</span>
                   </span>
                   <span style='display:inline-flex;align-items:center;gap:5px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnShort' ${retryOnShort ? 'checked' : ''} />
+                    <span data-role='apimon-retry-short-label'>回复过短（&lt; ${autoRetryMinChars} 字）</span>
+                  </span>
+                  <span style='display:inline-flex;align-items:center;gap:5px;'>
                     <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOn429' ${retryOn429 ? 'checked' : ''} />
                     <span>429 限流（至少等10s）</span>
                   </span>
                   <span style='display:inline-flex;align-items:center;gap:5px;'>
                     <input type='checkbox' class='td-checkbox sm' data-action='toggle-api-auto-retry-flag' data-key='apiAutoRetryOnTimeout' ${retryOnTimeout ? 'checked' : ''} />
-                    <span>超时 / 停滞</span>
+                    <span data-role='apimon-retry-timeout-label'>超时 / 停滞（${apiMonSlow}s / ${apiMonStall}s）</span>
                   </span>
                 </div>
                 <div class='td-size-inputs'>
@@ -608,6 +636,10 @@ export const assistUiModule = {
                   <div class='td-size-input-col'>
                     <span class='td-label'>基础间隔 (2 ~ 60s)</span>
                     <input class='td-input' id='td-apimon-retry-delay' type='number' min='2' max='60' value='${autoRetryDelay}' />
+                  </div>
+                  <div class='td-size-input-col'>
+                    <span class='td-label'>过短字数 (1 ~ 2000字)</span>
+                    <input class='td-input' id='td-apimon-retry-min-chars' type='number' min='1' max='2000' value='${autoRetryMinChars}' />
                   </div>
                   <button type='button' class='td-btn primary' data-action='apply-api-auto-retry-cfg' style='height:38px;align-self:flex-end;'>应用</button>
                 </div>
@@ -806,8 +838,7 @@ export const assistUiModule = {
       const ringRow = modalLayerEl?.querySelector("[data-role='apimon-ring-row']");
       if (ringRow) ringRow.style.display = nextVal ? 'flex' : 'none';
       uiCtx.syncOrbStatusRing?.();
-      const tip = modalLayerEl?.querySelector("[data-role='apimon-retry-mon-tip']");
-      if (tip) tip.style.display = nextVal ? 'none' : 'block';
+      syncTimeoutRetryRuleDom(modalLayerEl, state.store.settings);
       const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
       if (badge) {
         badge.textContent = formatApiMonBadge(state.store.settings);
@@ -849,6 +880,7 @@ export const assistUiModule = {
       const stallEl = modalLayerEl?.querySelector('#td-apimon-stall-input');
       if (slowEl) slowEl.value = String(slowSec);
       if (stallEl) stallEl.value = String(stallSec);
+      syncTimeoutRetryRuleDom(modalLayerEl, state.store.settings);
       const badge = modalLayerEl?.querySelector("[data-role='settings-apimon-badge']");
       if (badge) {
         badge.textContent = formatApiMonBadge(state.store.settings);
@@ -878,7 +910,7 @@ export const assistUiModule = {
     }
     if (action === 'toggle-api-auto-retry-flag') {
       const key = actionEl.getAttribute('data-key');
-      if (['apiAutoRetryOnNetwork', 'apiAutoRetryOnEmpty', 'apiAutoRetryOn429', 'apiAutoRetryOnTimeout'].includes(key)) {
+      if (['apiAutoRetryOnNetwork', 'apiAutoRetryOnEmpty', 'apiAutoRetryOnShort', 'apiAutoRetryOn429', 'apiAutoRetryOnTimeout'].includes(key)) {
         state.store.settings[key] = !!actionEl.checked;
         saveStore(state.store);
       }
@@ -887,20 +919,27 @@ export const assistUiModule = {
     if (action === 'apply-api-auto-retry-cfg') {
       const maxRaw = Number(modalLayerEl?.querySelector('#td-apimon-retry-max')?.value);
       const delayRaw = Number(modalLayerEl?.querySelector('#td-apimon-retry-delay')?.value);
-      if (Number.isNaN(maxRaw) || Number.isNaN(delayRaw)) {
+      const minCharsRaw = Number(modalLayerEl?.querySelector('#td-apimon-retry-min-chars')?.value);
+      if (Number.isNaN(maxRaw) || Number.isNaN(delayRaw) || Number.isNaN(minCharsRaw)) {
         notify('warning', '请输入有效的数值');
         return true;
       }
       const maxRetries = Math.max(1, Math.min(5, Math.round(maxRaw)));
       const baseDelaySec = Math.max(2, Math.min(60, Math.round(delayRaw)));
+      const minChars = Math.max(1, Math.min(2000, Math.round(minCharsRaw)));
       state.store.settings.apiAutoRetryMax = maxRetries;
       state.store.settings.apiAutoRetryDelaySec = baseDelaySec;
+      state.store.settings.apiAutoRetryMinChars = minChars;
       saveStore(state.store);
       const maxEl = modalLayerEl?.querySelector('#td-apimon-retry-max');
       const delayEl = modalLayerEl?.querySelector('#td-apimon-retry-delay');
+      const minCharsEl = modalLayerEl?.querySelector('#td-apimon-retry-min-chars');
+      const shortLbl = modalLayerEl?.querySelector("[data-role='apimon-retry-short-label']");
       if (maxEl) maxEl.value = String(maxRetries);
       if (delayEl) delayEl.value = String(baseDelaySec);
-      notify('success', `已更新自动重试参数：最多 ${maxRetries} 次 / 基础间隔 ${baseDelaySec}s`);
+      if (minCharsEl) minCharsEl.value = String(minChars);
+      if (shortLbl) shortLbl.textContent = `回复过短（< ${minChars} 字）`;
+      notify('success', `已更新自动重试参数：最多 ${maxRetries} 次 / 基础间隔 ${baseDelaySec}s / 过短阈值 ${minChars} 字`);
       return true;
     }
     return false;

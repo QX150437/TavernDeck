@@ -823,6 +823,29 @@ function checkCompletionSignals(rec) {
       rec.urlDisplay,
       9000,
     );
+    return;
+  }
+  if (rec.isMainChat && rec.status >= 200 && rec.status < 300 && !rec.hasToolCall) {
+    const retryCfg = getAutoRetryConfig();
+    if (retryCfg.enabled && retryCfg.onShort && rec.textLen < retryCfg.minChars) {
+      rec.contentWarned = true;
+      if (!rec.outcome || rec.outcome === 'ok') rec.outcome = 'warn';
+      const shortReason = rec.textLen === 0 && rec.reasoningLen > 0
+        ? `仅收到思考内容（正文 0 字 < ${retryCfg.minChars} 字）`
+        : `回复过短 (${rec.textLen} 字 < ${retryCfg.minChars} 字)`;
+      if (!rec.errorText) rec.errorText = shortReason;
+      upsertHistoryRecord(rec);
+      if (scheduleAutoRetry(rec, shortReason, 'short')) {
+        return;
+      }
+      reportRequestWarning(
+        rec,
+        `${rec.label} · 回复过短`,
+        `${shortReason}，低于自定义阈值 ${retryCfg.minChars} 字。`,
+        rec.urlDisplay,
+        9000,
+      );
+    }
   }
 }
 
