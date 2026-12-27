@@ -1483,6 +1483,23 @@
 #tavern-deck-root[data-native-toast-compact='1'] .td-toast-stack.is-native .td-toast.is-expanded {
   width: min(360px, calc(100vw - 20px)); align-items: flex-start; border-radius: 13px; padding: 9px 11px;
 }
+#tavern-deck-root .td-toast.is-sticky { cursor: default; }
+#tavern-deck-root .td-toast.is-sticky .td-toast-msg { user-select: text; -webkit-user-select: text; }
+#tavern-deck-root[data-td-toast-compact='1'] .td-toast-stack.is-td .td-toast.is-sticky:not(.is-expanded),
+#tavern-deck-root[data-native-toast-compact='1'] .td-toast-stack.is-native .td-toast.is-sticky:not(.is-expanded) {
+  cursor: pointer; padding-right: 6px;
+}
+#tavern-deck-root[data-td-toast-compact='1'] .td-toast-stack.is-td .td-toast.is-sticky .td-toast-close,
+#tavern-deck-root[data-native-toast-compact='1'] .td-toast-stack.is-native .td-toast.is-sticky .td-toast-close {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; font-size: 15px;
+}
+.td-toast-rules-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px;
+}
+.td-toast-rules-foot {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 5px; align-items: end;
+}
 
 @keyframes tdToastIn {
   from { opacity: 0; transform: translateY(-10px) scale(0.96); }

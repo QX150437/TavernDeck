@@ -286,7 +286,7 @@ export function syncNativeToastHook() {
       const hasCustomTimeout = typeof mergedOpts.timeOut === 'number';
       const timeOut = hasCustomTimeout
         ? (mergedOpts.timeOut === 0 ? 0 : Math.max(1200, mergedOpts.timeOut))
-        : (kind === 'error' ? 5000 : (kind === 'warning' ? 4000 : 3200));
+        : undefined;
 
       const el = showToastElement({
         channel: 'native',

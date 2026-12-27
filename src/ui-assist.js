@@ -1,5 +1,6 @@
 import {
   escapeHtml, notify, syncNotifyRuntimeConfig, showToastElement, logWarn,
+  normToastSec, normToastMaxCount, normToastDedupeMode,
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { syncNativePresetCollapse, syncNativeToastHook } from './native-ui.js';
@@ -352,10 +353,102 @@ function syncAssistBadges(modalLayerEl) {
       toastEl.textContent = '静默';
       toastEl.className = 'td-mode-tag single';
     } else {
-      toastEl.textContent = s.tdCompactToast ? `${tdToastThemeObj.name} · 简洁` : tdToastThemeObj.name;
+      const parts = [tdToastThemeObj.name];
+      if (s.tdCompactToast) parts.push('简洁');
+      if (s.tdToastErrorSticky) parts.push('报错常驻');
+      toastEl.textContent = parts.join(' · ');
       toastEl.className = 'td-mode-tag ok';
     }
   }
+}
+
+function formatTdToastBadgeText(s, themeName) {
+  if (s.tdSilentToast) return '静默';
+  const parts = [themeName];
+  if (s.tdCompactToast) parts.push('简洁');
+  if (s.tdToastErrorSticky) parts.push('报错常驻');
+  return parts.join(' · ');
+}
+
+function renderToastRulesBoxHtml(ch, s, visible = true) {
+  const isNative = ch === 'native';
+  const p = isNative ? 'native' : 'td';
+  const infoSec = normToastSec(s[`${p}ToastInfoSec`]);
+  const warnSec = normToastSec(s[`${p}ToastWarnSec`]);
+  const errSec = normToastSec(s[`${p}ToastErrorSec`]);
+  const maxCnt = normToastMaxCount(s[`${p}ToastMaxCount`]);
+  const errSticky = !!s[`${p}ToastErrorSticky`];
+  const dedupe = normToastDedupeMode(s[`${p}ToastDedupe`]);
+  const defTip = isNative
+    ? '停留填 0=自动（正常 3.2/4/5s，简洁 1.8/2.8/4.2s）；同屏填 0=自动（正常 5 条 / 简洁 2 条）'
+    : '停留填 0=自动（正常 2.6/3.6/4.6s，简洁 1.8/2.8/4.2s）；同屏填 0=自动（正常 4 条 / 简洁 2 条）';
+
+  return `
+    <div class='td-size-box' data-role='${p}-toast-rules-box' style='display:${visible ? 'flex' : 'none'};'>
+      <div class='td-size-box-head'>
+        <span class='td-setting-title'>${isNative ? '酒馆通知自定义规则' : '插件通知自定义规则'}</span>
+        <div style='display:flex;gap:4px;flex-wrap:wrap;'>
+          <button type='button' class='td-chip sm' data-action='preview-error-toast' data-channel='${p}'>测报错</button>
+          <button type='button' class='td-chip sm' data-action='reset-toast-rules' data-channel='${p}'>恢复默认</button>
+        </div>
+      </div>
+      <div style='font-size:11px;color:var(--td-text-muted);line-height:1.4;'>${defTip}</div>
+      <div class='td-toast-rules-grid'>
+        <div class='td-field' style='gap:3px;'>
+          <span class='td-label' style='font-size:10.5px;'>普通/成功 (s)</span>
+          <input class='td-input' id='td-${p}-toast-info-sec' type='number' min='0' max='60' step='0.5' value='${infoSec}' style='height:32px;font-size:12.5px;padding:0 7px;' />
+        </div>
+        <div class='td-field' style='gap:3px;'>
+          <span class='td-label' style='font-size:10.5px;'>警告 (s)</span>
+          <input class='td-input' id='td-${p}-toast-warn-sec' type='number' min='0' max='60' step='0.5' value='${warnSec}' style='height:32px;font-size:12.5px;padding:0 7px;' />
+        </div>
+        <div class='td-field' data-role='${p}-toast-err-sec-wrap' style='gap:3px;opacity:${errSticky ? '0.52' : '1'};'>
+          <span class='td-label' style='font-size:10.5px;'>报错 (s)</span>
+          <input class='td-input' id='td-${p}-toast-err-sec' type='number' min='0' max='60' step='0.5' value='${errSec}' ${errSticky ? 'disabled' : ''} style='height:32px;font-size:12.5px;padding:0 7px;' />
+        </div>
+      </div>
+      <div class='td-toast-rules-foot'>
+        <div class='td-field' style='gap:3px;min-width:0;'>
+          <span class='td-label' style='font-size:10.5px;'>同屏上限 (条, 0=自动)</span>
+          <input class='td-input' id='td-${p}-toast-max-count' type='number' min='0' max='10' step='1' value='${maxCnt}' style='height:32px;font-size:12.5px;padding:0 7px;' />
+        </div>
+        <div class='td-field' style='gap:3px;min-width:0;'>
+          <span class='td-label' style='font-size:10.5px;'>合并重复通知</span>
+          <select class='td-select' data-action='change-toast-dedupe' data-channel='${p}' style='height:32px;font-size:12px;padding:0 6px;'>
+            <option value='compact' ${dedupe === 'compact' ? 'selected' : ''}>仅简洁模式</option>
+            <option value='on' ${dedupe === 'on' ? 'selected' : ''}>始终合并</option>
+            <option value='off' ${dedupe === 'off' ? 'selected' : ''}>关闭合并</option>
+          </select>
+        </div>
+        <button type='button' class='td-btn sm primary' data-action='apply-toast-rules' data-channel='${p}' style='height:32px;align-self:flex-end;'>应用</button>
+      </div>
+      <div style='display:flex;align-items:center;gap:6px;padding-top:5px;border-top:1px dashed var(--td-border);font-size:12px;'>
+        <input type='checkbox' class='td-checkbox sm' data-action='toggle-toast-error-sticky' data-channel='${p}' ${errSticky ? 'checked' : ''} />
+        <span>报错（error）不自动消失，仅点击 × 关闭（防误关、不被新通知挤掉）</span>
+      </div>
+    </div>`;
+}
+
+function syncToastRulesDom(modalLayerEl, p, s) {
+  if (!modalLayerEl) return;
+  const infoEl = modalLayerEl.querySelector(`#td-${p}-toast-info-sec`);
+  const warnEl = modalLayerEl.querySelector(`#td-${p}-toast-warn-sec`);
+  const errEl = modalLayerEl.querySelector(`#td-${p}-toast-err-sec`);
+  const errWrap = modalLayerEl.querySelector(`[data-role='${p}-toast-err-sec-wrap']`);
+  const maxEl = modalLayerEl.querySelector(`#td-${p}-toast-max-count`);
+  const stickyEl = modalLayerEl.querySelector(`[data-action='toggle-toast-error-sticky'][data-channel='${p}']`);
+  const dedupeEl = modalLayerEl.querySelector(`[data-action='change-toast-dedupe'][data-channel='${p}']`);
+  const isSticky = !!s[`${p}ToastErrorSticky`];
+  if (infoEl) infoEl.value = String(normToastSec(s[`${p}ToastInfoSec`]));
+  if (warnEl) warnEl.value = String(normToastSec(s[`${p}ToastWarnSec`]));
+  if (errEl) {
+    errEl.value = String(normToastSec(s[`${p}ToastErrorSec`]));
+    errEl.disabled = isSticky;
+  }
+  if (errWrap) errWrap.style.opacity = isSticky ? '0.52' : '1';
+  if (maxEl) maxEl.value = String(normToastMaxCount(s[`${p}ToastMaxCount`]));
+  if (stickyEl) stickyEl.checked = isSticky;
+  if (dedupeEl) dedupeEl.value = normToastDedupeMode(s[`${p}ToastDedupe`]);
 }
 
 export const assistUiModule = {
@@ -524,17 +617,18 @@ export const assistUiModule = {
               <div class='td-setting-row' data-role='native-toast-compact-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
                 <div>
                   <div class='td-setting-title'>酒馆通知简洁模式</div>
-                  <div class='td-setting-desc'>单行紧凑胶囊、合并重复提示、缩短停留并限制同屏 2 条；长文点击可展开</div>
+                  <div class='td-setting-desc'>单行紧凑胶囊、已自动隐藏冗余 SillyTavern 标题；长文点击可展开</div>
                 </div>
                 <button type='button' class='td-switch ${nativeCompactToast ? 'on' : ''}' data-action='toggle-native-toast-compact'></button>
               </div>
+              ${renderToastRulesBoxHtml('native', s, takeoverNativeToast)}
             </div>
           </details>
 
           <details class='td-storage-card td-storage-module' ${m.secToastOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secToastOpen'>
               <span class='td-storage-module-title'>插件通知优化（徽标：TD）</span>
-              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}' data-role='assist-toast-badge'>${tdSilentToast ? '静默' : escapeHtml(tdCompactToast ? `${tdToastThemeObj.name} · 简洁` : tdToastThemeObj.name)}</span>
+              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}' data-role='assist-toast-badge'>${escapeHtml(formatTdToastBadgeText(s, tdToastThemeObj.name))}</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
@@ -560,10 +654,11 @@ export const assistUiModule = {
               <div class='td-setting-row'>
                 <div>
                   <div class='td-setting-title'>简洁通知模式</div>
-                  <div class='td-setting-desc'>单行紧凑胶囊、合并重复提示、缩短停留并限制同屏 2 条；长文点击可展开</div>
+                  <div class='td-setting-desc'>单行紧凑胶囊、缩短停留并默认限制同屏 2 条；长文点击可展开</div>
                 </div>
                 <button type='button' class='td-switch ${tdCompactToast ? 'on' : ''}' data-action='toggle-td-compact-toast'></button>
               </div>
+              ${renderToastRulesBoxHtml('td', s, true)}
             </div>
           </details>
 
@@ -766,8 +861,71 @@ export const assistUiModule = {
       notify('info', nextVal ? '已开启简洁通知模式：单行紧凑展示，长文点击可展开查看完整内容' : '已关闭简洁通知模式：恢复完整插件通知样式', { forceShow: true });
       return true;
     }
+    if (action === 'toggle-toast-error-sticky') {
+      const p = actionEl.getAttribute('data-channel') === 'native' ? 'native' : 'td';
+      const nextVal = !!actionEl.checked;
+      state.store.settings[`${p}ToastErrorSticky`] = nextVal;
+      saveStore(state.store);
+      syncNotifyRuntimeConfig(state.store.settings);
+      syncToastRulesDom(modalLayerEl, p, state.store.settings);
+      if (p === 'td') syncAssistBadges(modalLayerEl);
+      const label = p === 'native' ? '酒馆通知' : '插件通知';
+      notify('info', nextVal ? `已开启${label}报错常驻：仅点击 × 关闭` : `已关闭${label}报错常驻：按设定时长自动消失`, { forceShow: true });
+      return true;
+    }
+    if (action === 'apply-toast-rules') {
+      const p = actionEl.getAttribute('data-channel') === 'native' ? 'native' : 'td';
+      const rawInfo = Number(modalLayerEl?.querySelector(`#td-${p}-toast-info-sec`)?.value);
+      const rawWarn = Number(modalLayerEl?.querySelector(`#td-${p}-toast-warn-sec`)?.value);
+      const rawErr = Number(modalLayerEl?.querySelector(`#td-${p}-toast-err-sec`)?.value);
+      const rawMax = Number(modalLayerEl?.querySelector(`#td-${p}-toast-max-count`)?.value);
+      if ([rawInfo, rawWarn, rawErr, rawMax].some((n) => Number.isNaN(n))) {
+        notify('warning', '请输入有效的数字');
+        return true;
+      }
+      state.store.settings[`${p}ToastInfoSec`] = normToastSec(rawInfo);
+      state.store.settings[`${p}ToastWarnSec`] = normToastSec(rawWarn);
+      state.store.settings[`${p}ToastErrorSec`] = normToastSec(rawErr);
+      state.store.settings[`${p}ToastMaxCount`] = normToastMaxCount(rawMax);
+      saveStore(state.store);
+      syncNotifyRuntimeConfig(state.store.settings);
+      syncToastRulesDom(modalLayerEl, p, state.store.settings);
+      const s = state.store.settings;
+      const fmtSec = (v) => (v > 0 ? `${v}s` : '自动');
+      const maxTxt = s[`${p}ToastMaxCount`] > 0 ? `${s[`${p}ToastMaxCount`]}条` : '自动';
+      notify('success', `已更新${p === 'native' ? '酒馆' : '插件'}通知规则：普通 ${fmtSec(s[`${p}ToastInfoSec`])} / 警告 ${fmtSec(s[`${p}ToastWarnSec`])} / 报错 ${s[`${p}ToastErrorSticky`] ? '常驻' : fmtSec(s[`${p}ToastErrorSec`])} · 同屏 ${maxTxt}`, { forceShow: true });
+      return true;
+    }
+    if (action === 'reset-toast-rules') {
+      const p = actionEl.getAttribute('data-channel') === 'native' ? 'native' : 'td';
+      state.store.settings[`${p}ToastInfoSec`] = 0;
+      state.store.settings[`${p}ToastWarnSec`] = 0;
+      state.store.settings[`${p}ToastErrorSec`] = 0;
+      state.store.settings[`${p}ToastMaxCount`] = 0;
+      state.store.settings[`${p}ToastErrorSticky`] = false;
+      state.store.settings[`${p}ToastDedupe`] = 'compact';
+      saveStore(state.store);
+      syncNotifyRuntimeConfig(state.store.settings);
+      syncToastRulesDom(modalLayerEl, p, state.store.settings);
+      if (p === 'td') syncAssistBadges(modalLayerEl);
+      notify('info', `已恢复${p === 'native' ? '酒馆' : '插件'}通知自定义规则为默认`, { forceShow: true });
+      return true;
+    }
     if (action === 'preview-td-toast') {
       notify('success', '这是一条 TavernDeck 插件通知预览', { forceShow: true });
+      return true;
+    }
+    if (action === 'preview-error-toast') {
+      const p = actionEl.getAttribute('data-channel') === 'native' ? 'native' : 'td';
+      const isSticky = !!state.store.settings[`${p}ToastErrorSticky`];
+      const msg = isSticky
+        ? `这是一条${p === 'native' ? '酒馆' : '插件'}报错测试通知（已开启报错常驻，点击右侧 × 才会关闭；简洁模式下点击正文可展开/收起全文）`
+        : `这是一条${p === 'native' ? '酒馆' : '插件'}报错测试通知（按当前报错停留时长自动消失）`;
+      if (p === 'native') {
+        showToastElement({ channel: 'native', kind: 'error', title: 'SillyTavern', message: msg, sourceBadge: 'ST' });
+      } else {
+        notify('error', msg, { forceShow: true, skipLog: true });
+      }
       return true;
     }
     if (action === 'toggle-browser-fullscreen') {
@@ -840,13 +998,15 @@ export const assistUiModule = {
       const themeRow = modalLayerEl?.querySelector("[data-role='native-toast-sub']");
       const posRow = modalLayerEl?.querySelector("[data-role='native-toast-pos-sub']");
       const compactRow = modalLayerEl?.querySelector("[data-role='native-toast-compact-sub']");
+      const rulesBox = modalLayerEl?.querySelector("[data-role='native-toast-rules-box']");
       if (themeRow) themeRow.style.display = nextVal ? 'flex' : 'none';
       if (posRow) posRow.style.display = nextVal ? 'flex' : 'none';
       if (compactRow) compactRow.style.display = nextVal ? 'flex' : 'none';
+      if (rulesBox) rulesBox.style.display = nextVal ? 'flex' : 'none';
       if (nextVal) {
         const t = (typeof toastr !== 'undefined' ? toastr : null) || window.toastr;
         if (t && typeof t.info === 'function') t.info('酒馆原生通知已由 TavernDeck 接管美化', 'SillyTavern');
-        else showToastElement({ channel: 'native', kind: 'info', title: 'SillyTavern', message: '酒馆原生通知已由 TavernDeck 接管美化', sourceBadge: 'ST' });
+        else showToastElement({ channel: 'native', kind: 'info', message: '酒馆原生通知已由 TavernDeck 接管美化', sourceBadge: 'ST' });
       } else {
         notify('info', '已恢复酒馆原生通知样式');
       }
@@ -861,7 +1021,6 @@ export const assistUiModule = {
       showToastElement({
         channel: 'native',
         kind: 'info',
-        title: 'SillyTavern',
         message: nextVal ? '已开启酒馆通知简洁模式：单行紧凑展示，长文点击可展开查看完整内容' : '已关闭酒馆通知简洁模式：恢复完整样式',
         sourceBadge: 'ST',
       });
@@ -872,7 +1031,7 @@ export const assistUiModule = {
       if (t && typeof t.info === 'function' && state.store.settings.takeoverNativeToast) {
         t.info('这是一条模拟的酒馆原生 UI 通知预览', 'SillyTavern');
       } else {
-        showToastElement({ channel: 'native', kind: 'info', title: 'SillyTavern', message: '这是一条模拟的酒馆原生 UI 通知预览', sourceBadge: 'ST' });
+        showToastElement({ channel: 'native', kind: 'info', message: '这是一条模拟的酒馆原生 UI 通知预览', sourceBadge: 'ST' });
       }
       return true;
     }
@@ -997,7 +1156,16 @@ export const assistUiModule = {
     return false;
   },
 
-  handleChange() {
+  handleChange(e) {
+    const el = e?.target?.closest?.("[data-action='change-toast-dedupe']");
+    if (el) {
+      const p = el.getAttribute('data-channel') === 'native' ? 'native' : 'td';
+      const mode = normToastDedupeMode(el.value);
+      state.store.settings[`${p}ToastDedupe`] = mode;
+      saveStore(state.store);
+      syncNotifyRuntimeConfig(state.store.settings);
+      return true;
+    }
     return false;
   },
 };
