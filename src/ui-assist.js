@@ -410,17 +410,17 @@ function renderToastRulesBoxHtml(ch, s, visible = true) {
       <div class='td-toast-rules-foot'>
         <div class='td-field' style='gap:3px;min-width:0;'>
           <span class='td-label' style='font-size:10.5px;'>同屏上限 (条, 0=自动)</span>
-          <input class='td-input' id='td-${p}-toast-max-count' type='number' min='0' max='10' step='1' value='${maxCnt}' style='height:32px;font-size:12.5px;padding:0 7px;' />
+          <input class='td-input' id='td-${p}-toast-max-count' type='number' min='0' max='10' step='1' value='${maxCnt}' style='height:30px;font-size:12px;padding:0 7px;' />
         </div>
         <div class='td-field' style='gap:3px;min-width:0;'>
           <span class='td-label' style='font-size:10.5px;'>合并重复通知</span>
-          <select class='td-select' data-action='change-toast-dedupe' data-channel='${p}' style='height:32px;font-size:12px;padding:0 6px;'>
+          <select class='td-select' data-action='change-toast-dedupe' data-channel='${p}' style='padding:0 6px;'>
             <option value='compact' ${dedupe === 'compact' ? 'selected' : ''}>仅简洁模式</option>
             <option value='on' ${dedupe === 'on' ? 'selected' : ''}>始终合并</option>
             <option value='off' ${dedupe === 'off' ? 'selected' : ''}>关闭合并</option>
           </select>
         </div>
-        <button type='button' class='td-btn sm primary' data-action='apply-toast-rules' data-channel='${p}' style='height:32px;align-self:flex-end;'>应用</button>
+        <button type='button' class='td-btn sm primary' data-action='apply-toast-rules' data-channel='${p}' style='height:30px;align-self:flex-end;'>应用</button>
       </div>
       <div style='display:flex;align-items:center;gap:6px;padding-top:5px;border-top:1px dashed var(--td-border);font-size:12px;'>
         <input type='checkbox' class='td-checkbox sm' data-action='toggle-toast-error-sticky' data-channel='${p}' ${errSticky ? 'checked' : ''} />

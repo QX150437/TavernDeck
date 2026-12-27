@@ -46,6 +46,7 @@
    - **耗时操作 Loading 态**：涉及异步读写、数据加载、文件导出或接口请求的按钮，必须使用 `withBtnLoading` 包装以提供加载动画并防止重复点击；列表级异步扫描、检索或防抖加载同样需在界面中展示明确的 Loading 状态。
    - **AI 请求与安全导出**：**所有使用 AI 来辅助修改/修复的地方都必须支持后台请求功能**（关闭弹窗或面板不中止请求，仅点击「停止」按钮才中止，任务完成后自动弹出检视界面）；同时支持读秒、手动中止（`AbortController` + `stopGenerationById`）、报错详情查看，以及将修改前原数据存入 `recordAiCall` 的 `recoveryPayload` 供「API 管理 → 额度与记录」还原；预设导出必须经过脱敏检查弹窗，导入预设/世界书需做重复检测。
    - **按钮排版与模块化折叠**：同一操作栏内按钮保持同尺寸（列表行统一 `.td-btn.sm` / `.td-btn.sm.icon-only`），双/四按钮并排优先使用 `.td-dual-btn-row`；设置与存储管理面板按功能使用 `.td-storage-module` 默认折叠展示并在折叠头展示状态摘要。
+   - **下拉选择框样式统一**：所有 `<select>` 下拉框统一使用 `.td-select` 类（基准样式对齐正则管理下的预设选择器：`height: 30px; min-height: 30px; max-height: 30px; font-size: 12px; font-weight: 600; border-radius: 9px;`；纵向表单默认 `width: 100%; flex: 0 0 auto;`，横向栏内按 `flex: 1 1 0; width: auto;` 伸缩），禁止在组件内写死 `34px / 36px` 或 `13px` 行内样式破坏一致性。
    - **图标与固定按钮**：统一使用 `ICONS` 线性 SVG；横向滚动筛选栏右侧的管理按钮统一使用 `.td-chip-bar-wrap` + `.td-bar-fixed-btn`，并通过 `data-scroll-bar` 保留横向滚动位置；长标题支持点击展示全文（`show-full-title`）。
    - **统一命名与视图共识**：世界书绑定统一称「主世界书 / 附加世界书 / 聊天世界书」；收藏夹、笔记、角色卡分类统一称「标签」（复选框多选，复用 `renderTagCheckboxesHtml` / `renderTagManagerPopupHtml`）；收藏夹内容统一称「收藏词句 / 收藏全文」（简称「词句 / 全文」）；「使用中」预设、User 人设、角色卡自动置顶；世界书触发策略统一用 LED 指示灯。
    - **全屏预览与移动端兼容**：`.td-modal.td-preview-fullscreen` 必须设置 `isolation: isolate`；全屏内浮动操作条必须使用 `position: absolute` + `transform: translateZ(0)`（禁止在 `overflow: hidden` / `backdrop-filter` 容器内使用 `position: fixed`）；阅读/编辑切换及高亮/批注更新优先通过 `postMessage` 原地更新，避免重建 `iframe` 回顶。
