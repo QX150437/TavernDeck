@@ -10,7 +10,7 @@ import {
 } from './store.js';
 import {
   refreshAllCatalogs, resolveGroupItemStatus, getGroupEffectiveRefs, getGroupSubtreeStats,
-  getComboStatus, getSceneMatchStatus, toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup,
+  getComboStatus, getSceneMatchStatus, getToggleUndoInfo, toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup,
 } from './catalog.js';
 import { syncTopBarButton, cleanupNativeUiHooks } from './native-ui.js';
 import { isInActiveChat } from './worldbook-manager.js';
@@ -326,6 +326,12 @@ export function syncEntryStatesUI() {
     }
   });
 
+  const undoBtn = panelMainEl.querySelector("[data-role='gt-undo-btn']");
+  if (undoBtn) {
+    const info = getToggleUndoInfo();
+    undoBtn.style.display = info ? '' : 'none';
+    if (info) undoBtn.title = `撤销：${info.label}`;
+  }
   const statStrong = panelMainEl.querySelector('.td-stat-pill strong');
   if (statStrong) {
     statStrong.textContent = String(state.catalog.preset.filter((p) => !!p.enabled).length);
@@ -703,6 +709,10 @@ export function renderMain() {
         <button type='button' class='td-chip sm ${state.store.settings.groupPanel?.showQuickBar !== false ? 'active' : ''}' data-action='gt-toggle-quickbar'>快捷条</button>
         <button type='button' class='td-chip sm ${state.store.settings.groupPanel?.useAliasInMain ? 'active' : ''}' data-action='gt-toggle-use-alias'>主面板短别名</button>
         <button type='button' class='td-chip sm' data-action='gt-cycle-chip-cols'>矩阵列:${{ auto: '自动', 2: '2列', 3: '3列' }[String(state.store.settings.groupPanel?.chipCols || 'auto')]}</button>
+        <button type='button' class='td-chip sm' data-action='gt-open-scenes'>场景</button>
+        <button type='button' class='td-chip sm' data-action='gt-open-smart-build'>智能建组</button>
+        <button type='button' class='td-chip sm' data-action='gt-open-issues'>诊断</button>
+        <button type='button' class='td-chip sm' data-action='gt-open-io' data-kind='scheme'>导入导出</button>
       </div>
       ${activeSources.length > 0 ? `
         <div class='td-scheme-sources-row'>

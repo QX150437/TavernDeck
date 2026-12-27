@@ -55,6 +55,7 @@ export function undoLastToggleMutation() {
   const muts = top.prevStates.map((p) => ({ ref: p.ref, enabled: p.enabled }));
   return applyItemMutations(muts).then((ok) => {
     if (ok) notify('success', `已撤销「${top.label}」（恢复 ${muts.length} 项）`);
+    else toggleUndoStack.push(top);
     return ok;
   });
 }
@@ -943,6 +944,10 @@ export function toggleMultiGroupAll(groupId) {
     });
   }
 
+  if (unlockedRows.length === 0) {
+    notify('info', `分组「${group.name}」内全部条目已锁定，请先解锁后再一键切换`);
+    return Promise.resolve(false);
+  }
   if (storeChanged) saveStore(state.store);
   const mutList = Array.from(mutationMap.values());
   const lockedSkipped = validRows.length - unlockedRows.length;
@@ -1108,7 +1113,7 @@ function findFuzzyCandidatesForMissingRef(ref) {
   return scored.slice(0, 3);
 }
 
-export function scanSchemeIssues(scheme = getActiveScheme()) {
+export function scanSchemeIssues(scheme = getActiveScheme(), includeSuggestions = true) {
   const issues = [];
   const walk = (groups) => {
     (groups || []).forEach((g) => {
@@ -1124,7 +1129,7 @@ export function scanSchemeIssues(scheme = getActiveScheme()) {
             ref,
             kind: isBlocked ? 'blocked' : 'missing',
             reason: st.blockedReason || '未在当前目录中找到该条目',
-            suggestions: isBlocked ? [] : findFuzzyCandidatesForMissingRef(ref),
+            suggestions: (isBlocked || !includeSuggestions) ? [] : findFuzzyCandidatesForMissingRef(ref),
           });
         });
       }

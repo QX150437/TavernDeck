@@ -836,6 +836,12 @@
   display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 3px;
   border-radius: 10px; background: var(--td-surface); border: 1px solid var(--td-border);
 }
+.td-group-items .td-group-empty {
+  grid-column: 1 / -1; width: 100%;
+}
+.td-group-menu-btn.is-active {
+  border-color: var(--td-accent); background: var(--td-accent-soft); color: var(--td-accent);
+}
 
 .td-chip-toggle, .td-seg-opt {
   display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px;

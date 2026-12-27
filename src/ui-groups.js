@@ -56,6 +56,7 @@ export function groupMatchesGlobalFilter(group, globalQuery, globalFilter, activ
 }
 
 export function getGroupItemsLayoutClass(group) {
+  if (state.groupTempListView?.[group.id]) return '';
   const layout = group.meta?.layout || 'list';
   if (layout === 'chips') return `is-chips cols-${String(state.store.settings.groupPanel?.chipCols || 'auto')}`;
   if (layout === 'segmented') return 'is-segmented';
@@ -73,7 +74,7 @@ export function renderGroupItemsListHtml(group) {
   const pFilter = state.groupPanelFilter || 'all';
   const useAlias = !!state.store.settings.groupPanel?.useAliasInMain;
   const isMulti = group.mode === 'multi';
-  const layout = group.meta?.layout || 'list';
+  const layout = state.groupTempListView?.[group.id] ? 'list' : (group.meta?.layout || 'list');
 
   const collapseEnabled = state.store.settings.collapseEntryActions !== false;
   const collapsedCfg = state.store.settings.collapsedEntryItems || { badge: true, preview: false, remove: true };
@@ -167,7 +168,7 @@ export function renderGroupItemsListHtml(group) {
     }
 
     const drawerId = `${group.id}::${k}`;
-    const drawerOpen = hasAnyFolded && state.activeItemDrawerId === drawerId;
+    const drawerOpen = state.activeItemDrawerId === drawerId;
     const disableTitle = isOtherPreset ? st.blockedReason : (locked ? '已锁定防误关，点击锁图标或更多操作解锁' : '');
     const controlBtn = isMulti
       ? `<button type='button' class='td-switch sm ${enabled ? 'on' : ''}' data-action='toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''} title='${escapeHtml(disableTitle || '点击开关条目')}'></button>`
@@ -182,7 +183,7 @@ export function renderGroupItemsListHtml(group) {
       !foldPreview && !unavailable ? `<button class='td-icon-btn' data-action='preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='预览与编辑'>${ICONS.eye}</button>` : '',
       !foldRemove && !isRule ? `<button class='td-icon-btn danger' data-action='remove-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='从分组移除'>${ICONS.minusCircle}</button>` : '',
       controlBtn,
-      hasAnyFolded ? `<button class='td-icon-btn ${drawerOpen ? 'is-active' : ''}' data-action='toggle-item-drawer' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='更多操作'>${ICONS.more}</button>` : '',
+      `<button class='td-icon-btn ${drawerOpen ? 'is-active' : ''}' data-action='toggle-item-drawer' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='更多操作（锁定/别名/复制移动）'>${ICONS.more}</button>`,
     ].join('');
     const drawerHtml = drawerOpen
       ? `
@@ -297,7 +298,10 @@ export function renderGroupHtml(group, depth) {
   const groupGripHtml = dragEnabled
     ? `<span class='td-drag-grip' data-drag-type='group' data-group-id='${escapeHtml(group.id)}' data-drag-label='${escapeHtml(group.name)}' title='按住拖拽排序或嵌套'>${ICONS.gripDots}</span>`
     : '';
+  const isTempList = !!state.groupTempListView?.[group.id];
+  const isCompactLayout = group.meta?.layout === 'chips' || group.meta?.layout === 'segmented';
   const foldedMenuBtns = [
+    isCompactLayout ? `<button class='td-group-menu-btn ${isTempList ? 'is-active' : ''}' data-action='toggle-group-list-manage' data-group-id='${escapeHtml(group.id)}'>${ICONS.list} ${isTempList ? '回到按钮视图' : '列表管理'}</button>` : '',
     foldQuick && isMulti ? `<button class='td-group-menu-btn' data-action='toggle-multi-group' data-group-id='${escapeHtml(group.id)}'>${isSwitchOn ? (isMemory ? '记忆关闭' : '一键全关') : (isMemory ? '记忆恢复' : '一键全开')}</button>` : '',
     foldAdd ? `<button class='td-group-menu-btn' data-action='open-picker' data-group-id='${escapeHtml(group.id)}'>${ICONS.plus} 添加条目</button>` : '',
     foldSub ? `<button class='td-group-menu-btn' data-action='new-subgroup' data-group-id='${escapeHtml(group.id)}'>${ICONS.folderPlus} 子分组</button>` : '',
@@ -795,12 +799,19 @@ export const groupsUiModule = {
       uiCtx.updateGroupItemsDom(groupId);
       return true;
     }
+    if (action === 'toggle-group-list-manage') {
+      e.stopPropagation();
+      state.groupTempListView = state.groupTempListView || {};
+      state.groupTempListView[groupId] = !state.groupTempListView[groupId];
+      uiCtx.renderMainBodyOnly();
+      return true;
+    }
     if (action === 'edit-entry-alias') {
       e.stopPropagation();
       const origName = actionEl.getAttribute('data-item-name') || itemKey;
       openPrompt({
-        title: '设置条目短别名（仅轻量模式生效）',
-        message: `原名称：${origName}\n留空则恢复显示原名称，不会修改原预设。`,
+        title: '设置条目短别名',
+        message: `原名称：${origName}\n轻量模式直接生效；主面板开启「主面板短别名」后同步生效，不会修改原预设。`,
         placeholder: '输入 2~8 字短别名...',
         defaultValue: getEntryAlias(itemKey),
         confirmText: '保存',

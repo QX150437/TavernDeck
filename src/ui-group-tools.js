@@ -76,7 +76,7 @@ export function renderQuickBarHtml() {
   const q = state.groupPanelSearch || '';
   const filter = state.groupPanelFilter || 'all';
   const undoInfo = getToggleUndoInfo();
-  const issues = scanSchemeIssues(activeScheme);
+  const issues = scanSchemeIssues(activeScheme, false);
   const schemeOpts = vis.schemes.map((s) => (
     `<option value='${escapeHtml(s.id)}' ${s.id === activeScheme.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
   )).join('');
@@ -96,7 +96,7 @@ export function renderQuickBarHtml() {
         <button type='button' class='td-chip sm ${filter === 'enabled' ? 'active' : ''}' data-action='gt-set-filter' data-filter='enabled'>已启用</button>
         <button type='button' class='td-chip sm ${filter === 'issue' ? 'active' : ''} ${issues.length > 0 ? 'has-issue' : ''}' data-action='gt-set-filter' data-filter='issue'>异常${issues.length > 0 ? ` (${issues.length})` : ''}</button>
         <div class='td-quickbar-spacer'></div>
-        ${undoInfo ? `<button type='button' class='td-chip sm td-undo-chip' data-action='gt-undo-toggle' title='撤销：${escapeHtml(undoInfo.label)}'>${ICONS.undo} 撤销</button>` : ''}
+        <button type='button' class='td-chip sm td-undo-chip' data-action='gt-undo-toggle' data-role='gt-undo-btn' style='${undoInfo ? '' : 'display:none;'}' title='${undoInfo ? `撤销：${escapeHtml(undoInfo.label)}` : '撤销上次开关'}'>${ICONS.undo} 撤销</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-collapse='0' title='全部展开'>${ICONS.maximize}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-collapse='1' title='全部折叠'>${ICONS.minimize}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-open-scenes' title='快捷场景管理'>${ICONS.sparkles}</button>
@@ -184,6 +184,23 @@ function renderSceneManagerPopup(sp, selectLayerEl) {
   uiCtx.syncOverlayBounds();
 }
 
+function buildComboPickerRowsHtml(sp) {
+  const items = getAllCatalogItemsForCombo(sp.source || 'preset', sp.query || '');
+  const selectedSet = sp.editing?.refKeys || new Set();
+  if (items.length === 0) return "<div class='td-group-empty'>当前来源下无匹配条目</div>";
+  return items.map((it) => {
+    const checked = selectedSet.has(it.key);
+    return `
+      <div class='td-picker-row ${checked ? 'checked' : ''}' style='min-height:40px;padding:7px 10px;'>
+        <div class='td-picker-left'>
+          <input type='checkbox' class='td-checkbox' data-action='gt-combo-toggle-ref' data-item-key='${escapeHtml(it.key)}' ${checked ? 'checked' : ''} />
+          <span class='td-item-name' title='${escapeHtml(it.name)}'>${escapeHtml(it.name)}</span>
+          <span class='td-src-badge'>${escapeHtml(TYPE_LABELS[it.type] || it.type)}</span>
+        </div>
+      </div>`;
+  }).join('');
+}
+
 function renderComboManagerPopup(sp, selectLayerEl) {
   const found = findGroupNode(getActiveScheme().groups, sp.groupId);
   const group = found?.group;
@@ -193,21 +210,8 @@ function renderComboManagerPopup(sp, selectLayerEl) {
   if (sp.editing) {
     const ed = sp.editing;
     const src = sp.source || 'preset';
-    const items = getAllCatalogItemsForCombo(src, sp.query || '');
     const selectedSet = ed.refKeys;
-    const rowsHtml = items.length === 0
-      ? "<div class='td-group-empty'>当前来源下无匹配条目</div>"
-      : items.map((it) => {
-          const checked = selectedSet.has(it.key);
-          return `
-            <div class='td-picker-row ${checked ? 'checked' : ''}' style='min-height:40px;padding:7px 10px;'>
-              <div class='td-picker-left'>
-                <input type='checkbox' class='td-checkbox' data-action='gt-combo-toggle-ref' data-item-key='${escapeHtml(it.key)}' ${checked ? 'checked' : ''} />
-                <span class='td-item-name' title='${escapeHtml(it.name)}'>${escapeHtml(it.name)}</span>
-                <span class='td-src-badge'>${escapeHtml(TYPE_LABELS[it.type] || it.type)}</span>
-              </div>
-            </div>`;
-        }).join('');
+    const rowsHtml = buildComboPickerRowsHtml(sp);
     selectLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
         <div class='td-modal-head'>
@@ -455,7 +459,11 @@ function renderGroupIoPopup(sp, selectLayerEl) {
           <button type='button' class='td-btn sm' data-action='gt-io-copy' data-kind='${group ? 'group' : 'scheme'}' ${group ? `data-group-id='${escapeHtml(group.id)}'` : ''}>${ICONS.copy} 复制 JSON</button>
         </div>
         <div class='td-field'>
-          <label class='td-label'>粘贴导入 JSON（支持分组或方案导出文件）</label>
+          <div style='display:flex;align-items:center;justify-content:space-between;gap:6px;'>
+            <label class='td-label'>粘贴或选择 JSON 文件导入</label>
+            <button type='button' class='td-btn xs' data-action='gt-io-pick-file'>${ICONS.upload} 选择文件</button>
+            <input type='file' id='td-gt-io-file' accept='.json,application/json' style='display:none;' />
+          </div>
           <textarea class='td-textarea' id='td-gt-io-text' placeholder='{"app":"TavernDeckGroup", ...}' style='min-height:110px;font-size:12px;'></textarea>
         </div>
         <div class='td-dual-btn-row'>
@@ -513,7 +521,11 @@ export const groupToolsUiModule = {
     if (action === 'gt-reset-global-filter') { state.groupPanelSearch = ''; state.groupPanelFilter = 'all'; uiCtx.renderMain(); return true; }
     if (action === 'gt-set-filter') { state.groupPanelFilter = actionEl.getAttribute('data-filter') || 'all'; uiCtx.renderMain(); return true; }
     if (action === 'gt-undo-toggle') {
-      withBtnLoading(actionEl, () => undoLastToggleMutation().then(() => { uiCtx.syncEntryStatesUI(); uiCtx.renderMain(); }));
+      withBtnLoading(actionEl, () => undoLastToggleMutation().then(() => {
+        uiCtx.syncEntryStatesUI();
+        if (state.liteOpen) uiCtx.syncLiteEntryStatesUI();
+        if (state.panelOpen) uiCtx.renderMain();
+      }));
       return true;
     }
     if (action === 'gt-toggle-all-collapse') {
@@ -576,8 +588,10 @@ export const groupToolsUiModule = {
       if (!sc) return true;
       const task = applySceneStates(sc, gid);
       uiCtx.syncEntryStatesUI();
+      if (state.liteOpen) uiCtx.syncLiteEntryStatesUI();
       task.then(() => {
         uiCtx.syncEntryStatesUI();
+        if (state.liteOpen) uiCtx.syncLiteEntryStatesUI();
         if (state.selectPopup?.type === 'groupSceneManager') uiCtx.renderSelectPopup();
         if (state.panelOpen) uiCtx.renderMain();
       });
@@ -712,9 +726,15 @@ export const groupToolsUiModule = {
     }
     if (action === 'gt-sb-toggle' && sp?.type === 'groupSmartBuild') {
       const id = actionEl.getAttribute('data-draft-id');
-      if (sp.selectedIds.has(id)) sp.selectedIds.delete(id);
-      else sp.selectedIds.add(id);
-      uiCtx.renderSelectPopup();
+      const checked = !sp.selectedIds.has(id);
+      if (checked) sp.selectedIds.add(id);
+      else sp.selectedIds.delete(id);
+      actionEl.checked = checked;
+      actionEl.closest('.td-picker-row')?.classList.toggle('checked', checked);
+      const cntEl = selectLayerEl?.querySelector('.td-modal-foot span');
+      if (cntEl) cntEl.textContent = `已选 ${sp.selectedIds.size} 组`;
+      const applyBtn = selectLayerEl?.querySelector("[data-action='gt-sb-apply']");
+      if (applyBtn) applyBtn.disabled = sp.selectedIds.size === 0;
       return true;
     }
     if (action === 'gt-sb-apply' && sp?.type === 'groupSmartBuild') {
@@ -832,6 +852,10 @@ export const groupToolsUiModule = {
       if (data) copyToClipboard(JSON.stringify(data, null, 2)).then(() => notify('success', '已复制 JSON 到剪贴板'));
       return true;
     }
+    if (action === 'gt-io-pick-file') {
+      selectLayerEl?.querySelector('#td-gt-io-file')?.click();
+      return true;
+    }
     if (action === 'gt-io-import') {
       const raw = (selectLayerEl?.querySelector('#td-gt-io-text')?.value || '').trim();
       if (!raw) { notify('warning', '请先粘贴 JSON 内容'); return true; }
@@ -873,12 +897,13 @@ export const groupToolsUiModule = {
     }
     if (t.id === 'td-gt-combo-search' && state.selectPopup?.type === 'groupComboManager') {
       state.selectPopup.query = t.value;
-      if (state.selectPopup.editing) {
-        const layer = uiCtx.getSelectLayer();
-        state.selectPopup.editing.name = layer?.querySelector('#td-gt-combo-name')?.value ?? state.selectPopup.editing.name;
-        state.selectPopup.editing.alias = layer?.querySelector('#td-gt-combo-alias')?.value ?? state.selectPopup.editing.alias;
-      }
-      uiCtx.renderSelectPopup();
+      clearTimeout(t._tdCbTimer);
+      t._tdCbTimer = setTimeout(() => {
+        const listEl = uiCtx.getSelectLayer()?.querySelector('.td-picker-list');
+        if (listEl && state.selectPopup?.type === 'groupComboManager' && state.selectPopup.editing) {
+          listEl.innerHTML = buildComboPickerRowsHtml(state.selectPopup);
+        }
+      }, 120);
       return true;
     }
     return false;
@@ -891,6 +916,20 @@ export const groupToolsUiModule = {
       setActiveSchemeId(t.value);
       if (state.panelOpen) uiCtx.renderMain();
       if (state.liteOpen) uiCtx.renderLitePanel();
+      return true;
+    }
+    if (t.id === 'td-gt-io-file' && state.selectPopup?.type === 'groupIoModal') {
+      const file = t.files?.[0];
+      if (!file) return true;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const ta = uiCtx.getSelectLayer()?.querySelector('#td-gt-io-text');
+        if (ta) ta.value = String(reader.result || '');
+        notify('info', `已读取「${file.name}」，请点击下方按钮确认导入`);
+      };
+      reader.onerror = () => notify('error', '读取文件失败');
+      reader.readAsText(file);
+      t.value = '';
       return true;
     }
     return false;
