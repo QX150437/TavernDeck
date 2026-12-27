@@ -348,8 +348,13 @@ function syncAssistBadges(modalLayerEl) {
   const tdToastThemeObj = TOAST_THEME_OPTIONS.find((o) => o.id === (s.tdToastTheme || 'panel')) || TOAST_THEME_OPTIONS[0];
   const toastEl = modalLayerEl.querySelector("[data-role='assist-toast-badge']");
   if (toastEl) {
-    toastEl.textContent = s.tdSilentToast ? '静默' : tdToastThemeObj.name;
-    toastEl.className = `td-mode-tag ${s.tdSilentToast ? 'single' : 'ok'}`;
+    if (s.tdSilentToast) {
+      toastEl.textContent = '静默';
+      toastEl.className = 'td-mode-tag single';
+    } else {
+      toastEl.textContent = s.tdCompactToast ? `${tdToastThemeObj.name} · 简洁` : tdToastThemeObj.name;
+      toastEl.className = 'td-mode-tag ok';
+    }
   }
 }
 
@@ -371,10 +376,12 @@ export const assistUiModule = {
     const notchBottom = Number(s.browserFullscreenNotchBottom ?? 12);
     const notchSide = Number(s.browserFullscreenNotchSide ?? 0);
     const takeoverNativeToast = !!s.takeoverNativeToast;
+    const nativeCompactToast = !!s.nativeCompactToast;
     const nativeToastThemeObj = NATIVE_TOAST_THEME_OPTIONS.find((o) => o.id === (s.nativeToastTheme || 'glass')) || NATIVE_TOAST_THEME_OPTIONS[0];
     const nativeToastPosObj = NATIVE_TOAST_POS_OPTIONS.find((o) => o.id === (s.nativeToastPosition || 'top-right')) || NATIVE_TOAST_POS_OPTIONS[0];
     const tdToastThemeObj = TOAST_THEME_OPTIONS.find((o) => o.id === (s.tdToastTheme || 'panel')) || TOAST_THEME_OPTIONS[0];
     const tdSilentToast = !!s.tdSilentToast;
+    const tdCompactToast = !!s.tdCompactToast;
     const nativeCount = (collapseNative ? 1 : 0) + (renderNativeOnToggle ? 1 : 0) + (autoScrollBottom ? 1 : 0) + (autoScrollNewTop ? 1 : 0) + (enableSelQuickBar ? 1 : 0) + (takeoverNativeToast ? 1 : 0);
     const isBrowserFs = !!getBrowserFullscreenEl();
 
@@ -514,13 +521,20 @@ export const assistUiModule = {
                 </div>
                 <button type='button' class='td-btn sm' data-action='open-select-popup' data-select-type='nativeToastPosition'>选择位置</button>
               </div>
+              <div class='td-setting-row' data-role='native-toast-compact-sub' style='display:${takeoverNativeToast ? 'flex' : 'none'};'>
+                <div>
+                  <div class='td-setting-title'>酒馆通知简洁模式</div>
+                  <div class='td-setting-desc'>单行紧凑胶囊、合并重复提示、缩短停留并限制同屏 2 条；长文点击可展开</div>
+                </div>
+                <button type='button' class='td-switch ${nativeCompactToast ? 'on' : ''}' data-action='toggle-native-toast-compact'></button>
+              </div>
             </div>
           </details>
 
           <details class='td-storage-card td-storage-module' ${m.secToastOpen ? 'open' : ''}>
             <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secToastOpen'>
               <span class='td-storage-module-title'>插件通知优化（徽标：TD）</span>
-              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}' data-role='assist-toast-badge'>${tdSilentToast ? '静默' : escapeHtml(tdToastThemeObj.name)}</span>
+              <span class='td-mode-tag ${tdSilentToast ? 'single' : 'ok'}' data-role='assist-toast-badge'>${tdSilentToast ? '静默' : escapeHtml(tdCompactToast ? `${tdToastThemeObj.name} · 简洁` : tdToastThemeObj.name)}</span>
             </summary>
             <div class='td-storage-module-body'>
               <div class='td-setting-row'>
@@ -542,6 +556,13 @@ export const assistUiModule = {
                   <div class='td-setting-desc'>开启后仅警告和报错弹窗，普通/成功提示仅记入日志</div>
                 </div>
                 <button type='button' class='td-switch ${tdSilentToast ? 'on' : ''}' data-action='toggle-td-silent-toast'></button>
+              </div>
+              <div class='td-setting-row'>
+                <div>
+                  <div class='td-setting-title'>简洁通知模式</div>
+                  <div class='td-setting-desc'>单行紧凑胶囊、合并重复提示、缩短停留并限制同屏 2 条；长文点击可展开</div>
+                </div>
+                <button type='button' class='td-switch ${tdCompactToast ? 'on' : ''}' data-action='toggle-td-compact-toast'></button>
               </div>
             </div>
           </details>
@@ -735,6 +756,16 @@ export const assistUiModule = {
       notify(nextVal ? 'warning' : 'info', nextVal ? '已开启静默通知：仅警告和报错弹窗' : '已关闭静默通知：恢复全部插件弹窗', { forceShow: true });
       return true;
     }
+    if (action === 'toggle-td-compact-toast') {
+      const nextVal = !state.store.settings.tdCompactToast;
+      state.store.settings.tdCompactToast = nextVal;
+      saveStore(state.store);
+      syncNotifyRuntimeConfig(state.store.settings);
+      actionEl.classList.toggle('on', nextVal);
+      syncAssistBadges(modalLayerEl);
+      notify('info', nextVal ? '已开启简洁通知模式：单行紧凑展示，长文点击可展开查看完整内容' : '已关闭简洁通知模式：恢复完整插件通知样式', { forceShow: true });
+      return true;
+    }
     if (action === 'preview-td-toast') {
       notify('success', '这是一条 TavernDeck 插件通知预览', { forceShow: true });
       return true;
@@ -808,8 +839,10 @@ export const assistUiModule = {
       syncNativeToastHook();
       const themeRow = modalLayerEl?.querySelector("[data-role='native-toast-sub']");
       const posRow = modalLayerEl?.querySelector("[data-role='native-toast-pos-sub']");
+      const compactRow = modalLayerEl?.querySelector("[data-role='native-toast-compact-sub']");
       if (themeRow) themeRow.style.display = nextVal ? 'flex' : 'none';
       if (posRow) posRow.style.display = nextVal ? 'flex' : 'none';
+      if (compactRow) compactRow.style.display = nextVal ? 'flex' : 'none';
       if (nextVal) {
         const t = (typeof toastr !== 'undefined' ? toastr : null) || window.toastr;
         if (t && typeof t.info === 'function') t.info('酒馆原生通知已由 TavernDeck 接管美化', 'SillyTavern');
@@ -817,6 +850,21 @@ export const assistUiModule = {
       } else {
         notify('info', '已恢复酒馆原生通知样式');
       }
+      return true;
+    }
+    if (action === 'toggle-native-toast-compact') {
+      const nextVal = !state.store.settings.nativeCompactToast;
+      state.store.settings.nativeCompactToast = nextVal;
+      saveStore(state.store);
+      syncNotifyRuntimeConfig(state.store.settings);
+      actionEl.classList.toggle('on', nextVal);
+      showToastElement({
+        channel: 'native',
+        kind: 'info',
+        title: 'SillyTavern',
+        message: nextVal ? '已开启酒馆通知简洁模式：单行紧凑展示，长文点击可展开查看完整内容' : '已关闭酒馆通知简洁模式：恢复完整样式',
+        sourceBadge: 'ST',
+      });
       return true;
     }
     if (action === 'preview-native-toast') {

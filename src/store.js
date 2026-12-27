@@ -324,8 +324,10 @@ export function createDefaultStore() {
       takeoverNativeToast: false,
       nativeToastTheme: 'glass',
       nativeToastPosition: 'top-right',
+      nativeCompactToast: false,
       tdToastTheme: 'panel',
       tdSilentToast: false,
+      tdCompactToast: false,
       showOrb: true,
       orbAutoEdge: true,
       liteMode: false,
@@ -507,8 +509,10 @@ export function loadStore() {
     if (!['top-right', 'top-center', 'bottom-right'].includes(settings.nativeToastPosition)) {
       settings.nativeToastPosition = 'top-right';
     }
+    settings.nativeCompactToast = !!settings.nativeCompactToast;
     if (!settings.tdToastTheme) settings.tdToastTheme = 'panel';
     settings.tdSilentToast = !!settings.tdSilentToast;
+    settings.tdCompactToast = !!settings.tdCompactToast;
     settings.toolsLayout = normalizeToolsLayout(raw.settings?.toolsLayout);
     settings.collapsedGroupItems = Object.assign(
       {},
