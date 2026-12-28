@@ -9,10 +9,6 @@ import {
   ICONS, TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS, uiCtx,
 } from './ui-common.js';
 import { renderAssistTagRepairSectionHtml } from './ui-tag-repair.js';
-import {
-  getAlertMediaSettings, formatAudioSize, saveCustomAlertAudio, deleteCustomAlertAudio,
-  playAlertSound, getSystemNotifyEnvStatus, requestSystemNotifyPermission, sendSystemNotification,
-} from './alert-media.js';
 
 let fsGuardBound = false;
 let origViewportContent = null;
@@ -337,105 +333,6 @@ function syncTimeoutRetryRuleDom(modalLayerEl, s) {
   }
   const lbl = modalLayerEl?.querySelector("[data-role='apimon-retry-timeout-label']");
   if (lbl) lbl.textContent = `超时 / 停滞（${slow}s / ${stall}s）`;
-}
-
-function formatAlertMediaBadge() {
-  const cfg = getAlertMediaSettings();
-  const parts = [];
-  if (cfg.successMode !== 'off' || cfg.errorMode !== 'off') parts.push('提示音');
-  if (cfg.sysNotifyEnabled) parts.push('系统弹窗');
-  return parts.length > 0 ? parts.join(' · ') : '未开启';
-}
-
-function renderAlertMediaSectionHtml(m) {
-  const cfg = getAlertMediaSettings();
-  const env = getSystemNotifyEnvStatus();
-  const permBadge = !env.supported
-    ? { cls: 'is-ignored', text: '不支持' }
-    : (env.permission === 'granted'
-      ? { cls: 'ok', text: '已授权' }
-      : (env.permission === 'denied' ? { cls: 'del', text: '已拒绝' } : { cls: 'single', text: '未授权' }));
-  const badgeText = formatAlertMediaBadge();
-
-  return `
-    <details class='td-storage-card td-storage-module' ${m.secAlertMediaOpen ? 'open' : ''}>
-      <summary class='td-storage-card-head td-storage-module-head' data-action='assist-toggle-sec' data-sec='secAlertMediaOpen'>
-        <span class='td-storage-module-title'>提示音与手机系统通知</span>
-        <span class='td-mode-tag ${badgeText === '未开启' ? 'is-ignored' : 'ok'}' data-role='assist-media-badge'>${escapeHtml(badgeText)}</span>
-      </summary>
-      <div class='td-storage-module-body'>
-        <div class='td-size-box'>
-          <div class='td-size-box-head'>
-            <span class='td-setting-title'>请求成功 / 失败提示音</span>
-            <span class='td-src-badge' data-role='alert-vol-val'>音量 ${cfg.volume}%</span>
-          </div>
-          <div class='td-form-grid'>
-            <div class='td-field' style='gap:4px;'>
-              <span class='td-label' style='font-size:11.5px;'>成功提示音</span>
-              <select class='td-select' data-action='alert-sound-mode' data-kind='success'>
-                <option value='off' ${cfg.successMode === 'off' ? 'selected' : ''}>关闭</option>
-                <option value='builtin' ${cfg.successMode === 'builtin' ? 'selected' : ''}>内置提示音（清脆和弦）</option>
-                <option value='custom' ${cfg.successMode === 'custom' ? 'selected' : ''}>自定义本地音频</option>
-              </select>
-              <div style='display:flex;align-items:center;gap:4px;flex-wrap:wrap;'>
-                <button type='button' class='td-btn xs' data-action='alert-sound-test' data-kind='success'>试听</button>
-                <button type='button' class='td-btn xs' data-action='alert-sound-upload' data-kind='success'>上传音频</button>
-                ${cfg.successName ? `<button type='button' class='td-btn xs danger' data-action='alert-sound-clear' data-kind='success'>清除</button>` : ''}
-                <input type='file' id='td-alert-file-success' accept='audio/*' style='display:none;' />
-              </div>
-              <div style='font-size:10.5px;color:var(--td-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(cfg.successName || '')}'>${cfg.successName ? `已传：${escapeHtml(cfg.successName)} (${formatAudioSize(cfg.successSize)})` : '未上传自定义音频（≤ 2MB，存本地 IndexedDB）'}</div>
-            </div>
-            <div class='td-field' style='gap:4px;'>
-              <span class='td-label' style='font-size:11.5px;'>失败提示音</span>
-              <select class='td-select' data-action='alert-sound-mode' data-kind='error'>
-                <option value='off' ${cfg.errorMode === 'off' ? 'selected' : ''}>关闭</option>
-                <option value='builtin' ${cfg.errorMode === 'builtin' ? 'selected' : ''}>内置提示音（低沉警示）</option>
-                <option value='custom' ${cfg.errorMode === 'custom' ? 'selected' : ''}>自定义本地音频</option>
-              </select>
-              <div style='display:flex;align-items:center;gap:4px;flex-wrap:wrap;'>
-                <button type='button' class='td-btn xs' data-action='alert-sound-test' data-kind='error'>试听</button>
-                <button type='button' class='td-btn xs' data-action='alert-sound-upload' data-kind='error'>上传音频</button>
-                ${cfg.errorName ? `<button type='button' class='td-btn xs danger' data-action='alert-sound-clear' data-kind='error'>清除</button>` : ''}
-                <input type='file' id='td-alert-file-error' accept='audio/*' style='display:none;' />
-              </div>
-              <div style='font-size:10.5px;color:var(--td-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='${escapeHtml(cfg.errorName || '')}'>${cfg.errorName ? `已传：${escapeHtml(cfg.errorName)} (${formatAudioSize(cfg.errorSize)})` : '未上传自定义音频（≤ 2MB，存本地 IndexedDB）'}</div>
-            </div>
-          </div>
-          <input type='range' class='td-range' id='td-alert-vol-range' min='0' max='100' step='5' value='${cfg.volume}' />
-          <div style='font-size:11px;color:var(--td-text-muted);'>提示：浏览器策略要求页面有点击交互后才能发声，上传后建议点一次「试听」激活音频。</div>
-        </div>
-
-        <div class='td-setting-row' style='flex-direction:column;align-items:stretch;gap:7px;'>
-          <div style='display:flex;align-items:center;justify-content:space-between;gap:12px;'>
-            <div>
-              <div class='td-setting-title'>手机 / 系统级通知弹窗</div>
-              <div class='td-setting-desc'>切换至视频 App 或后台标签页时尝试弹出系统通知栏提醒</div>
-            </div>
-            <button type='button' class='td-switch ${cfg.sysNotifyEnabled ? 'on' : ''}' data-action='toggle-system-notify'></button>
-          </div>
-          <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:6px;border-top:1px dashed var(--td-border);'>
-            <span class='td-mode-tag ${permBadge.cls}' data-role='sys-notify-perm-badge'>权限：${permBadge.text}</span>
-            <button type='button' class='td-btn xs primary' data-action='req-system-notify-perm' ${!env.supported || env.permission === 'granted' ? 'disabled' : ''}>申请权限</button>
-            <button type='button' class='td-btn xs' data-action='test-system-notify' ${!env.supported ? 'disabled' : ''}>发送测试通知</button>
-          </div>
-          <div style='font-size:11px;color:var(--td-text-muted);line-height:1.45;'>${escapeHtml(env.hint)}</div>
-          <div style='display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;'>
-            <span style='display:inline-flex;align-items:center;gap:5px;'>
-              <input type='checkbox' class='td-checkbox sm' data-action='toggle-alert-media-flag' data-key='systemNotifyOnlyHidden' ${cfg.sysNotifyOnlyHidden ? 'checked' : ''} />
-              <span>仅切后台时弹系统通知</span>
-            </span>
-            <span style='display:inline-flex;align-items:center;gap:5px;'>
-              <input type='checkbox' class='td-checkbox sm' data-action='toggle-alert-media-flag' data-key='systemNotifyVibrate' ${cfg.sysNotifyVibrate ? 'checked' : ''} />
-              <span>附带手机震动</span>
-            </span>
-            <span style='display:inline-flex;align-items:center;gap:5px;'>
-              <input type='checkbox' class='td-checkbox sm' data-action='toggle-alert-media-flag' data-key='apiAlertIncludeBgAi' ${cfg.includeBgAi ? 'checked' : ''} />
-              <span>含插件后台 AI 任务</span>
-            </span>
-          </div>
-        </div>
-      </div>
-    </details>`;
 }
 
 function syncAssistBadges(modalLayerEl) {
@@ -867,8 +764,6 @@ export const assistUiModule = {
             </div>
           </details>
 
-          ${renderAlertMediaSectionHtml(m)}
-
           ${renderAssistTagRepairSectionHtml(m)}
 
           <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
@@ -1256,144 +1151,15 @@ export const assistUiModule = {
       notify('success', `已更新自动重试参数：最多 ${maxRetries} 次 / 基础间隔 ${baseDelaySec}s / 过短阈值 ${minChars} 字`);
       return true;
     }
-    if (action === 'alert-sound-test') {
-      const k = actionEl.getAttribute('data-kind') === 'error' ? 'error' : 'success';
-      playAlertSound(k, { force: true }).then((ok) => {
-        if (!ok) notify('warning', '播放未生效，请检查音量或浏览器静音设置');
-      });
-      return true;
-    }
-    if (action === 'alert-sound-upload') {
-      const k = actionEl.getAttribute('data-kind') === 'error' ? 'error' : 'success';
-      modalLayerEl?.querySelector(`#td-alert-file-${k}`)?.click();
-      return true;
-    }
-    if (action === 'alert-sound-clear') {
-      const k = actionEl.getAttribute('data-kind') === 'error' ? 'error' : 'success';
-      const cap = k === 'error' ? 'Error' : 'Success';
-      deleteCustomAlertAudio(k).then(() => {
-        delete state.store.settings[`apiAlertSound${cap}Name`];
-        delete state.store.settings[`apiAlertSound${cap}Size`];
-        if (state.store.settings[`apiAlertSound${cap}`] === 'custom') {
-          state.store.settings[`apiAlertSound${cap}`] = 'builtin';
-        }
-        saveStore(state.store);
-        uiCtx.renderModal();
-        notify('info', `已清除自定义${k === 'error' ? '失败' : '成功'}提示音，已切回内置提示音`);
-      });
-      return true;
-    }
-    if (action === 'toggle-system-notify') {
-      const nextVal = !state.store.settings.enableSystemNotify;
-      state.store.settings.enableSystemNotify = nextVal;
-      saveStore(state.store);
-      actionEl.classList.toggle('on', nextVal);
-      const badge = modalLayerEl?.querySelector("[data-role='assist-media-badge']");
-      if (badge) {
-        const txt = formatAlertMediaBadge();
-        badge.textContent = txt;
-        badge.className = `td-mode-tag ${txt === '未开启' ? 'is-ignored' : 'ok'}`;
-      }
-      if (nextVal && getSystemNotifyEnvStatus().permission === 'default') {
-        requestSystemNotifyPermission()
-          .then((perm) => {
-            uiCtx.renderModal();
-            notify(perm === 'granted' ? 'success' : 'warning', perm === 'granted' ? '系统通知已开启并授权成功' : '未获得系统通知授权');
-          })
-          .catch((err) => notify('warning', err?.message || String(err)));
-        return true;
-      }
-      notify('info', nextVal ? '已开启手机/系统级通知弹窗' : '已关闭手机/系统级通知弹窗');
-      return true;
-    }
-    if (action === 'toggle-alert-media-flag') {
-      const key = actionEl.getAttribute('data-key');
-      if (['systemNotifyOnlyHidden', 'systemNotifyVibrate', 'apiAlertIncludeBgAi'].includes(key)) {
-        state.store.settings[key] = !!actionEl.checked;
-        saveStore(state.store);
-      }
-      return true;
-    }
-    if (action === 'req-system-notify-perm') {
-      requestSystemNotifyPermission()
-        .then((perm) => {
-          uiCtx.renderModal();
-          notify(perm === 'granted' ? 'success' : 'warning', perm === 'granted' ? '已成功获取通知权限！' : `通知权限状态：${perm}`);
-        })
-        .catch((err) => notify('warning', err?.message || String(err)));
-      return true;
-    }
-    if (action === 'test-system-notify') {
-      const env = getSystemNotifyEnvStatus();
-      const send = () => sendSystemNotification({
-        title: 'TavernDeck · 测试系统通知',
-        body: '如果你在手机通知栏看到这条消息，说明后台提醒已可用！',
-        tag: 'td-sys-test',
-        vibrate: state.store.settings.systemNotifyVibrate !== false,
-      }).then((ok) => notify(ok ? 'success' : 'warning', ok ? '已发送测试系统通知，请查看通知栏' : '系统通知发送失败，请检查系统/浏览器权限'));
-      if (env.permission === 'default') {
-        requestSystemNotifyPermission().then((p) => { uiCtx.renderModal(); if (p === 'granted') send(); else notify('warning', '未授予通知权限'); }).catch((err) => notify('warning', err?.message || String(err)));
-      } else if (env.permission === 'granted') {
-        send();
-      } else {
-        notify('warning', env.hint || '当前无法发送系统通知');
-      }
-      return true;
-    }
     return false;
   },
 
-  handleInput(e) {
-    if (e?.target?.id === 'td-alert-vol-range') {
-      const vol = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
-      state.store.settings.apiAlertSoundVolume = vol;
-      const lbl = uiCtx.getModalLayer()?.querySelector("[data-role='alert-vol-val']");
-      if (lbl) lbl.textContent = `音量 ${vol}%`;
-      return true;
-    }
+  handleInput() {
     return false;
   },
 
   handleChange(e) {
-    const t = e?.target;
-    if (!t) return false;
-    if (t.id === 'td-alert-vol-range') {
-      saveStore(state.store);
-      return true;
-    }
-    if (t.id === 'td-alert-file-success' || t.id === 'td-alert-file-error') {
-      const k = t.id.endsWith('error') ? 'error' : 'success';
-      const cap = k === 'error' ? 'Error' : 'Success';
-      const file = t.files?.[0];
-      t.value = '';
-      if (!file) return true;
-      saveCustomAlertAudio(k, file)
-        .then((meta) => {
-          state.store.settings[`apiAlertSound${cap}Name`] = meta.name;
-          state.store.settings[`apiAlertSound${cap}Size`] = meta.size;
-          state.store.settings[`apiAlertSound${cap}`] = 'custom';
-          saveStore(state.store);
-          uiCtx.renderModal();
-          notify('success', `已保存自定义${k === 'error' ? '失败' : '成功'}提示音：${meta.name}`);
-        })
-        .catch((err) => notify('error', err?.message || String(err)));
-      return true;
-    }
-    const modeSel = t.closest?.("[data-action='alert-sound-mode']");
-    if (modeSel) {
-      const k = modeSel.getAttribute('data-kind') === 'error' ? 'error' : 'success';
-      const cap = k === 'error' ? 'Error' : 'Success';
-      state.store.settings[`apiAlertSound${cap}`] = ['off', 'builtin', 'custom'].includes(modeSel.value) ? modeSel.value : 'off';
-      saveStore(state.store);
-      const badge = uiCtx.getModalLayer()?.querySelector("[data-role='assist-media-badge']");
-      if (badge) {
-        const txt = formatAlertMediaBadge();
-        badge.textContent = txt;
-        badge.className = `td-mode-tag ${txt === '未开启' ? 'is-ignored' : 'ok'}`;
-      }
-      return true;
-    }
-    const el = t.closest?.("[data-action='change-toast-dedupe']");
+    const el = e?.target?.closest?.("[data-action='change-toast-dedupe']");
     if (el) {
       const p = el.getAttribute('data-channel') === 'native' ? 'native' : 'td';
       const mode = normToastDedupeMode(el.value);
