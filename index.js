@@ -20,7 +20,6 @@ import {
 } from './src/ui-app.js';
 import { onApiMonitorGenStarted, onApiMonitorGenEnded } from './src/ui-api-monitor.js';
 import { initCompanion } from './src/ui-companion.js';
-import { checkAndHandleLinkedScene } from './src/ui-group-insights.js';
 
 let booted = false;
 let initialSynced = false;
@@ -113,10 +112,7 @@ function bindTavernEvents() {
     et.CHAT_CHANGED,
   ].filter(Boolean).forEach((evt) => es.on(evt, debouncedSync));
 
-  if (et.CHAT_CHANGED) es.on(et.CHAT_CHANGED, () => {
-    onTavernChatChanged();
-    setTimeout(() => checkAndHandleLinkedScene(), 420);
-  });
+  if (et.CHAT_CHANGED) es.on(et.CHAT_CHANGED, () => onTavernChatChanged());
   if (et.GENERATION_STARTED) {
     es.on(et.GENERATION_STARTED, (type, options, dryRun) => {
       if (!dryRun) onTavernGenerationStarted();

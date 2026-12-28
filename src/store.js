@@ -370,10 +370,6 @@ export function createDefaultStore() {
         showQuickBar: true,
         useAliasInMain: false,
         chipCols: 'auto',
-        showTokens: false,
-        touchLock: false,
-        liteEnabledOnly: false,
-        litePinnedOnly: false,
       },
       aiEditConfig: {
         proxyPreset: '',
@@ -484,16 +480,12 @@ function normalizeSceneList(raw) {
           if (k) states[k] = !!sc.states[k];
         });
       }
-      const out = {
+      return {
         id: sc.id || genId(),
         name: String(sc.name).trim() || '未命名场景',
         color: typeof sc.color === 'string' ? sc.color.trim() : '',
         states,
       };
-      if (typeof sc.charName === 'string' && sc.charName.trim()) out.charName = sc.charName.trim();
-      if (typeof sc.chatId === 'string' && sc.chatId.trim()) out.chatId = sc.chatId.trim();
-      if (sc.autoApply) out.autoApply = true;
-      return out;
     });
 }
 
@@ -547,7 +539,6 @@ function normalizeGroupMeta(raw) {
   if (m.layout === 'chips' || m.layout === 'segmented') meta.layout = m.layout;
   if (typeof m.color === 'string' && m.color.trim()) meta.color = m.color.trim();
   if (typeof m.note === 'string' && m.note.trim()) meta.note = m.note.trim();
-  if (m.pinned) meta.pinned = true;
   if (m.cascadeChildren) meta.cascadeChildren = true;
   if (m.required) meta.required = true;
   if (typeof m.defaultKey === 'string' && m.defaultKey.trim()) meta.defaultKey = m.defaultKey.trim();
@@ -660,10 +651,6 @@ export function loadStore() {
       showQuickBar: rawGp.showQuickBar !== false,
       useAliasInMain: !!rawGp.useAliasInMain,
       chipCols: ['auto', '2', '3'].includes(String(rawGp.chipCols)) ? String(rawGp.chipCols) : 'auto',
-      showTokens: !!rawGp.showTokens,
-      touchLock: !!rawGp.touchLock,
-      liteEnabledOnly: !!rawGp.liteEnabledOnly,
-      litePinnedOnly: !!rawGp.litePinnedOnly,
     };
     settings.enableApiMonitorBubble = raw.settings?.enableApiMonitorBubble !== false;
     settings.enableApiMonitorRing = raw.settings?.enableApiMonitorRing !== false;
@@ -1193,34 +1180,6 @@ export function setGroupLockedKeys(groupId, keys) {
   const clean = Array.from(new Set((Array.isArray(keys) ? keys : []).filter(Boolean).map(String)));
   if (clean.length > 0) meta.lockedKeys = clean;
   else delete meta.lockedKeys;
-  saveStore(state.store);
-  return true;
-}
-
-export function toggleGroupPinned(groupId) {
-  const found = findGroupNode(getActiveScheme().groups, groupId);
-  if (!found) return false;
-  const meta = (found.group.meta = found.group.meta || {});
-  const next = !meta.pinned;
-  if (next) meta.pinned = true;
-  else delete meta.pinned;
-  saveStore(state.store);
-  return next;
-}
-
-export function updateSceneLink(sceneId, linkData, groupId = null) {
-  const scheme = getActiveScheme();
-  const list = groupId ? (findGroupNode(scheme.groups, groupId)?.group?.meta?.scenes || []) : (scheme.scenes || []);
-  const sc = list.find((s) => s.id === sceneId);
-  if (!sc) return false;
-  const charName = String(linkData?.charName || '').trim();
-  const chatId = String(linkData?.chatId || '').trim();
-  if (charName) sc.charName = charName;
-  else delete sc.charName;
-  if (chatId) sc.chatId = chatId;
-  else delete sc.chatId;
-  if (linkData?.autoApply && (charName || chatId)) sc.autoApply = true;
-  else delete sc.autoApply;
   saveStore(state.store);
   return true;
 }

@@ -1775,7 +1775,6 @@ export async function runAiGenerateGroups({
   items = [],
   instruction = '',
   includeSummary = false,
-  withAliases = false,
   apiCfg,
   generationId,
   signal,
@@ -1807,14 +1806,11 @@ export async function runAiGenerateGroups({
     '你会收到一份条目清单（仅含 idx、name、type、on 及可选 folder/brief），请结合用户偏好将其科学地归类为易用的控制分组。',
     '输出要求（必须严格遵守）：',
     '1. 仅输出合法 JSON 对象（推荐置于 ```json ... ``` 代码块中），格式严格为：',
-    withAliases
-      ? '   {"summary": "整体分组思路（1~2句）", "groups": [{"name": "分组名", "mode": "multi"|"single", "layout": "list"|"chips"|"segmented", "color": "#6366f1"|"#10b981"|"#f59e0b"|"#ef4444"|"#ec4899"|"#06b6d4"|"#8b5cf6"|"", "note": "简短说明(可选)", "items": [idx1, idx2]}], "aliases": {"idx1": "2~8字短别名"}}'
-      : '   {"summary": "整体分组思路（1~2句）", "groups": [{"name": "分组名", "mode": "multi"|"single", "layout": "list"|"chips"|"segmented", "color": "#6366f1"|"#10b981"|"#f59e0b"|"#ef4444"|"#ec4899"|"#06b6d4"|"#8b5cf6"|"", "note": "简短说明(可选)", "items": [idx1, idx2]}]}',
+    '   {"summary": "整体分组思路（1~2句）", "groups": [{"name": "分组名", "mode": "multi"|"single", "layout": "list"|"chips"|"segmented", "color": "#6366f1"|"#10b981"|"#f59e0b"|"#ef4444"|"#ec4899"|"#06b6d4"|"#8b5cf6"|"", "note": "简短说明(可选)", "items": [idx1, idx2]}]}',
     '2. mode 建议：互斥切换（如文风/字数/视角/难度）用 "single"，可叠加开关用 "multi"。',
     '3. layout 建议：2~4 个互斥项用 "segmented"，高频短名开关用 "chips"，条目较多或名称较长用 "list"。',
     '4. items 数组只能填写输入清单中真实存在的整数 idx，严禁编造或修改索引；尽量过滤掉纯装饰分隔行，把功能条目合理归组；每组条目不要为空。',
-    ...(withAliases ? ['5. aliases 为每个归组条目生成 2~8 个汉字或等效短词的精简别名，去掉序号/符号/括号冗余。'] : []),
-    `${withAliases ? '6' : '5'}. 保持 JSON 语法绝对合法，不得出现尾逗号。`,
+    '5. 保持 JSON 语法绝对合法，不得出现尾逗号。',
   ].join('\n');
 
   const userPrompt = [
@@ -1912,16 +1908,6 @@ export async function runAiGenerateGroups({
     });
 
     if (groups.length === 0) throw new Error('AI 返回的分组中未匹配到任何有效条目');
-    const aliasMap = {};
-    if (withAliases && parsed?.aliases && typeof parsed.aliases === 'object') {
-      Object.entries(parsed.aliases).forEach(([rawIdx, rawAlias]) => {
-        const idx = Number(rawIdx);
-        const clean = String(rawAlias || '').trim().slice(0, 18);
-        if (!Number.isNaN(idx) && validItems[idx]?.key && clean) {
-          aliasMap[validItems[idx].key] = clean;
-        }
-      });
-    }
     const summary = typeof parsed?.summary === 'string' ? parsed.summary.trim() : '';
     const unassignedCount = Math.max(0, validItems.length - assigned.size);
 
@@ -1931,9 +1917,9 @@ export async function runAiGenerateGroups({
       promptTokens, completionTokens: estimateTokens(replyText),
       resultCount: groups.length, summary, rawReply: replyText,
       recoverable: true,
-      recoveryPayload: { type: 'aiGroupPlan', summary, rawReply: replyText, groups, aliasMap },
+      recoveryPayload: { type: 'aiGroupPlan', summary, rawReply: replyText, groups },
     });
-    return { rawReply: replyText, summary, groups, aliasMap, unassignedCount };
+    return { rawReply: replyText, summary, groups, unassignedCount };
   } catch (err) {
     if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
     recordAiCall({

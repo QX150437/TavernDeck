@@ -894,24 +894,6 @@
 .td-lite-divider { font-size: 11px; font-weight: 800; color: var(--td-text-muted); padding: 4px 4px 1px; border-bottom: 1px dashed var(--td-border); }
 .td-lite-item.is-combo { background: var(--td-accent-soft); }
 .td-lite-item.is-locked { background: rgba(245, 158, 11, 0.06); }
-.td-pin-badge { font-size: 11px; flex-shrink: 0; line-height: 1; }
-.td-tok-badge {
-  font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 5px;
-  background: var(--td-accent-soft); color: var(--td-accent); font-family: ui-monospace, monospace; flex-shrink: 0;
-}
-.td-icon-btn.is-lock-active {
-  background: var(--td-single-soft); color: var(--td-single); border: 1px solid rgba(245, 158, 11, 0.48);
-}
-.td-body.is-touch-locked .td-switch,
-.td-body.is-touch-locked .td-radio-btn,
-.td-body.is-touch-locked .td-chip-toggle,
-.td-body.is-touch-locked .td-seg-opt,
-.td-lite-body.is-touch-locked .td-switch,
-.td-lite-body.is-touch-locked .td-radio-btn,
-.td-lite-body.is-touch-locked .td-chip-toggle,
-.td-lite-body.is-touch-locked .td-seg-opt {
-  opacity: 0.62;
-}
 
 /* === SECTION: 弹窗层与表单 === */
 .td-modal-layer, .td-preview-layer, .td-select-layer, .td-confirm-layer, .td-help-layer {
