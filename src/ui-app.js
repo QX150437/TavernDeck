@@ -10,7 +10,7 @@ import {
 } from './store.js';
 import {
   refreshAllCatalogs, resolveGroupItemStatus, getGroupEffectiveRefs, getGroupSubtreeStats,
-  getComboStatus, getSceneMatchStatus, getToggleUndoInfo, isItemLockedInGroup,
+  getComboStatus, getSceneMatchStatus, getToggleUndoInfo, isItemLockedInGroup, sortGroupsPinnedFirst,
   toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup,
 } from './catalog.js';
 import { syncTopBarButton, cleanupNativeUiHooks } from './native-ui.js';
@@ -45,6 +45,7 @@ import {
 } from './ui-views.js';
 import { groupsUiModule, renderGroupHtml, renderGroupItemsListHtml, getGroupItemsLayoutClass, updatePickerList } from './ui-groups.js';
 import { groupToolsUiModule, renderQuickBarHtml, renderScenesBarHtml } from './ui-group-tools.js';
+import { groupInsightsUiModule } from './ui-group-insights.js';
 import { snapshotsUiModule, updateSnapshotList } from './ui-snapshots.js';
 import { mergeDialogsUiModule } from './ui-merge-dialogs.js';
 import { mergePanelUiModule, updateDualMergeBody } from './ui-merge-panel.js';
@@ -79,6 +80,7 @@ const UI_MODULES = [
   mergePanelUiModule,
   groupsUiModule,
   groupToolsUiModule,
+  groupInsightsUiModule,
   snapshotsUiModule,
   presetsUiModule,
   regexTestUiModule,
@@ -365,8 +367,11 @@ function liteGroupMatchesFilter(group, q, enabledOnly, activeScheme) {
 
 function renderLiteGroupHtml(group, depth = 0) {
   const activeScheme = getActiveScheme();
+  const gp = state.store.settings.groupPanel || {};
   const lq = (state.liteSearch || '').trim().toLowerCase();
-  const enabledOnly = !!state.liteEnabledOnly;
+  const enabledOnly = !!gp.liteEnabledOnly;
+  const pinnedOnly = !!gp.litePinnedOnly;
+  if (depth === 0 && pinnedOnly && !group.meta?.pinned) return '';
   if ((lq || enabledOnly) && !liteGroupMatchesFilter(group, lq, enabledOnly, activeScheme)) return '';
   if (group.meta?.kind === 'divider') {
     const dStyle = group.meta?.color ? `style='color:${escapeHtml(group.meta.color)};'` : '';
@@ -436,7 +441,7 @@ function renderLiteGroupHtml(group, depth = 0) {
   }).join('');
 
   const childrenHtml = children.length > 0
-    ? `<div class='td-lite-children'>${children.map((cg) => renderLiteGroupHtml(cg, depth + 1)).join('')}</div>`
+    ? `<div class='td-lite-children'>${sortGroupsPinnedFirst(children).map((cg) => renderLiteGroupHtml(cg, depth + 1)).join('')}</div>`
     : '';
   const bodyItems = combosHtml || itemsHtml
     ? (isCompact ? `<div class='td-lite-items ${layout === 'segmented' ? 'is-segmented' : 'is-chips'}'>${combosHtml}${itemsHtml}</div>` : `${combosHtml}${itemsHtml}`)
@@ -463,7 +468,7 @@ function buildLiteBodyHtml() {
   if (activeScheme.groups.length === 0) {
     return `<div class='td-lite-empty' style='padding:18px 8px;'>当前方案暂无分组，点右上角展开完整版添加</div>`;
   }
-  const html = activeScheme.groups.map((g) => renderLiteGroupHtml(g, 0)).join('');
+  const html = sortGroupsPinnedFirst(activeScheme.groups).map((g) => renderLiteGroupHtml(g, 0)).join('');
   return html.trim() ? html : `<div class='td-lite-empty' style='padding:14px 8px;'>当前搜索或筛选下无匹配项</div>`;
 }
 
@@ -489,15 +494,17 @@ export function renderLitePanel() {
     <div class='td-lite-head'>
       ${schemeHtml}
       <button type='button' class='td-icon-btn ${undoInfo ? '' : 'is-hidden-btn'}' data-action='gt-undo-toggle' data-role='lite-undo-btn' style='${undoInfo ? '' : 'display:none;'}' title='${undoInfo ? `撤销：${escapeHtml(undoInfo.label)}` : '撤销上次开关'}'>${ICONS.undo}</button>
+      <button type='button' class='td-icon-btn ${state.store.settings.groupPanel?.touchLock ? 'is-lock-active' : ''}' data-action='gi-toggle-touch-lock' title='防误触锁'>${state.store.settings.groupPanel?.touchLock ? '🔒' : '🔓'}</button>
       <button type='button' class='td-icon-btn ${state.liteSearchOpen || state.liteSearch ? 'is-active' : ''}' data-action='lite-toggle-search' title='搜索条目'>${ICONS.code}</button>
-      <button type='button' class='td-icon-btn ${state.liteEnabledOnly ? 'is-active' : ''}' data-action='lite-toggle-enabled-only' title='仅看已启用'>${ICONS.check}</button>
+      <button type='button' class='td-icon-btn ${state.store.settings.groupPanel?.litePinnedOnly ? 'is-active' : ''}' data-action='lite-toggle-pinned-only' title='仅看置顶分组'>📌</button>
+      <button type='button' class='td-icon-btn ${state.store.settings.groupPanel?.liteEnabledOnly ? 'is-active' : ''}' data-action='lite-toggle-enabled-only' title='仅看已启用'>${ICONS.check}</button>
       <button type='button' class='td-icon-btn' data-action='open-alias-manager' title='短别名管理（含 AI 生成）'>${ICONS.sparkles}</button>
       <button type='button' class='td-icon-btn' data-action='lite-open-full' title='展开完整控制台'>${ICONS.maximize}</button>
       <button type='button' class='td-icon-btn' data-action='lite-close' title='收起'>${ICONS.close}</button>
     </div>
     ${searchBarHtml}
     ${scenesHtml}
-    <div class='td-lite-body td-scroll'>${buildLiteBodyHtml()}</div>`;
+    <div class='td-lite-body td-scroll ${state.store.settings.groupPanel?.touchLock ? 'is-touch-locked' : ''}'>${buildLiteBodyHtml()}</div>`;
   liteEl.classList.add('is-open');
   bindLiteStickyScroll();
   updateLiteStickyHeaders();
@@ -682,7 +689,7 @@ function buildGroupListHtml() {
         </div>
       </div>`;
   }
-  const rendered = activeScheme.groups.map((g) => renderGroupHtml(g, 0)).join('');
+  const rendered = sortGroupsPinnedFirst(activeScheme.groups).map((g) => renderGroupHtml(g, 0)).join('');
   if (!rendered.trim()) {
     return `
       <div class='td-empty'>
@@ -789,6 +796,9 @@ export function renderMain() {
         <button type='button' class='td-chip sm' data-action='open-alias-manager'>短别名</button>
         <button type='button' class='td-chip sm' data-action='gt-open-scenes'>场景</button>
         <button type='button' class='td-chip sm' data-action='gt-open-smart-build'>智能建组</button>
+        <button type='button' class='td-chip sm' data-action='gi-open-unassigned'>未归组</button>
+        <button type='button' class='td-chip sm ${state.store.settings.groupPanel?.showTokens ? 'active' : ''}' data-action='gi-toggle-tokens'>Token估算</button>
+        <button type='button' class='td-chip sm ${state.store.settings.groupPanel?.touchLock ? 'active' : ''}' data-action='gi-toggle-touch-lock'>防误触锁</button>
         <button type='button' class='td-chip sm' data-action='gt-open-issues'>诊断</button>
         <button type='button' class='td-chip sm' data-action='gt-open-io' data-kind='scheme'>导入导出</button>
       </div>
@@ -806,7 +816,7 @@ export function renderMain() {
     </div>
     ${renderQuickBarHtml()}
     ${renderScenesBarHtml(activeScheme.scenes || [], null, activeScheme)}
-    <div class='td-body'>${buildGroupListHtml()}</div>`;
+    <div class='td-body ${state.store.settings.groupPanel?.touchLock ? 'is-touch-locked' : ''}'>${buildGroupListHtml()}</div>`;
 
   const nextBody = panelMainEl.querySelector('.td-body');
   if (nextBody && prevScrollTop > 0) nextBody.scrollTop = prevScrollTop;
@@ -1223,8 +1233,17 @@ function handleRootClick(e) {
     if (b) { b.innerHTML = buildLiteBodyHtml(); updateLiteStickyHeaders(); }
     return;
   }
+  if (action === 'lite-toggle-pinned-only') {
+    const gp = (state.store.settings.groupPanel = state.store.settings.groupPanel || {});
+    gp.litePinnedOnly = !gp.litePinnedOnly;
+    saveStore(state.store);
+    renderLitePanel();
+    return;
+  }
   if (action === 'lite-toggle-enabled-only') {
-    state.liteEnabledOnly = !state.liteEnabledOnly;
+    const gp = (state.store.settings.groupPanel = state.store.settings.groupPanel || {});
+    gp.liteEnabledOnly = !gp.liteEnabledOnly;
+    saveStore(state.store);
     renderLitePanel();
     return;
   }

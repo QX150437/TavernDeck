@@ -4,12 +4,13 @@ import {
 import {
   state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, findGroupNode,
   setActiveSchemeId, setAllGroupsCollapsed, duplicateGroup, copyOrMoveGroupToScheme,
-  createOrUpdateScheme, setGroupLockedKeys,
+  createOrUpdateScheme, setGroupLockedKeys, setEntryAliasesBatch,
   addItemRefToGroup, reorderGroupItemsByKeys, saveSchemeScene, deleteSchemeScene,
   saveGroupScene, deleteGroupScene, saveGroupCombo, deleteGroupCombo,
   rebindGroupItemRef, cleanIssuesInScheme, insertGroupsIntoScheme,
   buildGroupOrSchemeExport, importGroupOrSchemePayload,
 } from './store.js';
+import { estimateSceneTokens, formatTokensShort } from './ui-group-insights.js';
 import {
   resolveGroupItemStatus, getGroupEffectiveRefs, isItemLockedInGroup,
   getToggleUndoInfo, undoLastToggleMutation,
@@ -103,6 +104,9 @@ export function renderQuickBarHtml() {
         <button type='button' class='td-chip sm td-undo-chip' data-action='gt-undo-toggle' data-role='gt-undo-btn' style='${undoInfo ? '' : 'display:none;'}' title='${undoInfo ? `撤销：${escapeHtml(undoInfo.label)}` : '撤销上次开关'}'>${ICONS.undo} 撤销</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-collapse='0' title='全部展开'>${ICONS.maximize}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-collapse='1' title='全部折叠'>${ICONS.minimize}</button>
+        <button type='button' class='td-icon-btn sm-qb ${gp.touchLock ? 'is-lock-active' : ''}' data-action='gi-toggle-touch-lock' title='${gp.touchLock ? '防误触锁已开（点击解锁）' : '防误触锁（滚动保护）'}'>${gp.touchLock ? '🔒' : '🔓'}</button>
+        <button type='button' class='td-icon-btn sm-qb ${gp.showTokens ? 'is-active' : ''}' data-action='gi-toggle-tokens' title='显示估算 Token'>T</button>
+        <button type='button' class='td-icon-btn sm-qb' data-action='gi-open-unassigned' title='未归组条目补录'>${ICONS.plus}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='open-alias-manager' title='条目短别名管理（含 AI 一键精简）'>${ICONS.edit}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-open-scenes' title='快捷场景管理'>${ICONS.sparkles}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-open-smart-build' title='一键智能建组（含 AI 规划）'>${ICONS.layers}</button>
@@ -143,9 +147,13 @@ function renderSceneManagerPopup(sp, selectLayerEl) {
                 ${sc.color ? `<span class='td-scene-dot lg' style='background:${escapeHtml(sc.color)};'></span>` : ''}
                 <span class='td-mgr-row-title'>${escapeHtml(sc.name)}</span>
                 <span class='td-mode-tag ${match === 'exact' ? 'ok' : (match === 'partial' ? 'single' : 'multi')}'>${match === 'exact' ? '已匹配' : (match === 'partial' ? '部分匹配' : `${onCnt}/${cnt} 开`)}</span>
+                ${state.store.settings.groupPanel?.showTokens ? `<span class='td-tok-badge'>~${formatTokensShort(estimateSceneTokens(sc))}</span>` : ''}
+                ${(sc.charName || sc.chatId) ? `<span class='td-src-badge'>联动${sc.autoApply ? '·自动' : ''}</span>` : ''}
               </div>
               <div class='td-mgr-row-actions'>
                 <button type='button' class='td-btn sm primary' data-action='gt-apply-scene' data-scene-id='${escapeHtml(sc.id)}' ${group ? `data-group-id='${escapeHtml(group.id)}'` : ''}>应用</button>
+                <button type='button' class='td-btn sm icon-only' data-action='gi-scene-preview' data-scene-id='${escapeHtml(sc.id)}' ${group ? `data-group-id='${escapeHtml(group.id)}'` : ''} title='预览变更'>${ICONS.eye}</button>
+                <button type='button' class='td-btn sm icon-only' data-action='gi-scene-link' data-scene-id='${escapeHtml(sc.id)}' ${group ? `data-group-id='${escapeHtml(group.id)}'` : ''} title='角色/聊天自动联动'>${ICONS.link}</button>
                 <button type='button' class='td-btn sm icon-only' data-action='gt-scene-overwrite' data-scene-id='${escapeHtml(sc.id)}' title='用当前状态覆盖'>${ICONS.save}</button>
                 <button type='button' class='td-btn sm icon-only' data-action='gt-scene-edit' data-scene-id='${escapeHtml(sc.id)}' title='编辑'>${ICONS.edit}</button>
                 <button type='button' class='td-btn sm icon-only danger' data-action='gt-scene-del' data-scene-id='${escapeHtml(sc.id)}' title='删除'>${ICONS.trash}</button>
@@ -406,7 +414,8 @@ function renderSmartBuildPopup(sp, selectLayerEl) {
             ${[['preset', '预设'], ['worldbook', '世界书'], ['script', '脚本'], ['regex', '正则']].map(([sk, lb]) => (
               `<label class='td-regex-chk' style='font-size:11.5px;'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-src' data-src='${sk}' ${sp.aiSources.has(sk) ? 'checked' : ''} />${lb}</label>`
             )).join('')}
-            <label class='td-regex-chk' style='font-size:11.5px;margin-left:auto;' title='默认只发条目名称与类型，极省 Token；勾选后附带前80字摘要'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-brief' ${sp.aiIncludeSummary ? 'checked' : ''} />附摘要</label>
+            <label class='td-regex-chk' style='font-size:11.5px;margin-left:auto;' title='单次请求同时生成条目短别名'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-aliases' ${sp.aiWithAliases ? 'checked' : ''} />起别名</label>
+            <label class='td-regex-chk' style='font-size:11.5px;' title='默认只发条目名称与类型，极省 Token；勾选后附带前80字摘要'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-brief' ${sp.aiIncludeSummary ? 'checked' : ''} />附摘要</label>
           </div>
           <div style='display:flex;gap:5px;flex-wrap:wrap;align-items:center;flex-shrink:0;'>
             ${AI_GROUP_TPLS.map((t) => `<button type='button' class='td-chip sm' data-action='gt-ai-fill-tpl' data-tpl='${t.id}'>${t.label}</button>`).join('')}
@@ -992,6 +1001,10 @@ export const groupToolsUiModule = {
       sp.aiIncludeSummary = !!actionEl.checked;
       return true;
     }
+    if (action === 'gt-ai-toggle-aliases' && sp?.type === 'groupSmartBuild') {
+      sp.aiWithAliases = !!actionEl.checked;
+      return true;
+    }
     if (action === 'gt-ai-fill-tpl' && sp?.type === 'groupSmartBuild') {
       const tpl = AI_GROUP_TPLS.find((t) => t.id === actionEl.getAttribute('data-tpl'));
       if (tpl) {
@@ -1074,11 +1087,12 @@ export const groupToolsUiModule = {
         items,
         instruction: sp.aiInstruction || '',
         includeSummary: !!sp.aiIncludeSummary,
+        withAliases: !!sp.aiWithAliases,
         apiCfg: state.store?.settings?.aiEditConfig || {},
         generationId: job.generationId,
         signal: job.abortController?.signal,
       })
-        .then(({ groups, summary, unassignedCount }) => {
+        .then(({ groups, summary, aliasMap, unassignedCount }) => {
           if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
           if (job.cancelled) return;
           job.loading = false;
@@ -1086,16 +1100,19 @@ export const groupToolsUiModule = {
           job.generationId = '';
           job.drafts = groups;
           job.summary = summary;
+          job.aliasMap = aliasMap || {};
           job.unassignedCount = unassignedCount;
           const curSp = state.selectPopup;
           if (curSp?.type === 'groupSmartBuild' && curSp.mode === 'ai') {
             curSp.aiLoading = false;
             curSp.aiDrafts = groups;
             curSp.aiSummary = summary;
+            curSp.aiAliasMap = aliasMap || {};
             curSp.aiUnassigned = unassignedCount;
             curSp.selectedIds = new Set(groups.map((d) => d.id));
             uiCtx.renderSelectPopup();
-            notify('success', `AI 已规划 ${groups.length} 个分组，请核对勾选后应用`);
+            const aCnt = Object.keys(aliasMap || {}).length;
+            notify('success', `AI 已规划 ${groups.length} 个分组${aCnt > 0 ? `及 ${aCnt} 个短别名` : ''}，请核对勾选后应用`);
           } else {
             notify('success', `后台 AI 已规划好 ${groups.length} 个分组，重新打开「智能建组」即可检视应用`);
           }
@@ -1146,12 +1163,16 @@ export const groupToolsUiModule = {
         createOrUpdateScheme({ name: sName });
       }
       const cnt = insertGroupsIntoScheme(picked);
+      let aliasSaved = 0;
+      if (sp.mode === 'ai' && sp.aiAliasMap && Object.keys(sp.aiAliasMap).length > 0) {
+        aliasSaved = setEntryAliasesBatch(sp.aiAliasMap);
+      }
       if (sp.mode === 'ai' && state.groupAiJob && !state.groupAiJob.loading) state.groupAiJob = null;
       state.selectPopup = null;
       uiCtx.renderSelectPopup();
       uiCtx.renderMain();
       if (state.liteOpen) uiCtx.renderLitePanel();
-      notify('success', action === 'gt-sb-apply-new-scheme' ? `已新建方案并导入 ${cnt} 个分组` : `已生成 ${cnt} 个分组`);
+      notify('success', `${action === 'gt-sb-apply-new-scheme' ? `已新建方案并导入 ${cnt} 个分组` : `已生成 ${cnt} 个分组`}${aliasSaved > 0 ? `（并保存 ${aliasSaved} 个短别名）` : ''}`);
       return true;
     }
 

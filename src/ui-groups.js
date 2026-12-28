@@ -6,14 +6,15 @@ import {
   state, saveStore, ensureSchemesPool, getBoundSchemeIds, getVisibleSchemes,
   getActiveScheme, getSchemeSources, setPresetBindingsForPreset, removeSchemeSource,
   setActiveSchemeId, findGroupNode, getEntryAlias, setEntryAlias, setEntryAliasesBatch, clearEntryAliasesByKeys,
-  createOrUpdateScheme, deleteActiveScheme, createOrUpdateGroup, toggleGroupLockedKey,
+  createOrUpdateScheme, deleteActiveScheme, createOrUpdateGroup, toggleGroupLockedKey, toggleGroupPinned,
   clearGroupContents, deleteGroup, removeEntryFromGroup, setGroupItems,
 } from './store.js';
 import {
   refreshWorldbookCatalog, refreshAllCatalogs, resolveGroupItemStatus,
-  getGroupEffectiveRefs, getGroupSubtreeStats, getComboStatus, isItemLockedInGroup,
+  getGroupEffectiveRefs, getGroupSubtreeStats, getComboStatus, isItemLockedInGroup, sortGroupsPinnedFirst,
   resolveDynamicRuleItems, getSceneMatchStatus, toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup, saveEditedEntry,
 } from './catalog.js';
+import { estimateGroupTokens, formatTokensShort } from './ui-group-insights.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
 import { runAiGenerateAliases, fetchModelsForApiTarget, stopAiGenerationRequest } from './ai-preset-edit.js';
@@ -275,11 +276,14 @@ export function renderGroupHtml(group, depth) {
     ? (stats.directTotal > 0 ? `${stats.directActive}/${stats.directTotal} · 全${stats.active}/${stats.total}` : `全${stats.active}/${stats.total}`)
     : `${stats.directActive}/${stats.directTotal}`;
 
+  const isPinned = !!group.meta?.pinned;
+  const showTok = !!state.store.settings.groupPanel?.showTokens;
+  const tokHtml = showTok ? `<span class='td-tok-badge'>~${formatTokensShort(estimateGroupTokens(group, activeScheme, true))}</span>` : '';
   const itemsLayoutCls = getGroupItemsLayoutClass(group);
   const itemsHtml = renderGroupItemsListHtml(group);
   const groupScenesHtml = renderGroupScenesInlineHtml(group, activeScheme);
   const childrenHtml = children.length > 0
-    ? `<div class='td-group-children' data-parent-group-id='${escapeHtml(group.id)}'>${children.map((cg) => renderGroupHtml(cg, depth + 1)).join('')}</div>`
+    ? `<div class='td-group-children' data-parent-group-id='${escapeHtml(group.id)}'>${sortGroupsPinnedFirst(children).map((cg) => renderGroupHtml(cg, depth + 1)).join('')}</div>`
     : '';
   const switchTitle = isMemory
     ? (isSwitchOn ? '记忆开关：点击记住当前并关闭' : '记忆开关：点击恢复上次启用状态')
@@ -306,6 +310,7 @@ export function renderGroupHtml(group, depth) {
     foldAdd ? `<button class='td-group-menu-btn' data-action='open-picker' data-group-id='${escapeHtml(group.id)}'>${ICONS.plus} 添加条目</button>` : '',
     foldSub ? `<button class='td-group-menu-btn' data-action='new-subgroup' data-group-id='${escapeHtml(group.id)}'>${ICONS.folderPlus} 子分组</button>` : '',
     foldEdit ? `<button class='td-group-menu-btn' data-action='edit-group' data-group-id='${escapeHtml(group.id)}'>${ICONS.edit} 编辑</button>` : '',
+    `<button class='td-group-menu-btn ${isPinned ? 'is-active' : ''}' data-action='toggle-group-pin' data-group-id='${escapeHtml(group.id)}'>📌 ${isPinned ? '取消置顶' : '置顶'}</button>`,
     `<button class='td-group-menu-btn' data-action='gt-open-locks' data-group-id='${escapeHtml(group.id)}'>🔒 批量锁定</button>`,
     `<button class='td-group-menu-btn' data-action='gt-open-scenes' data-group-id='${escapeHtml(group.id)}'>${ICONS.sparkles} 场景</button>`,
     `<button class='td-group-menu-btn' data-action='gt-open-combos' data-group-id='${escapeHtml(group.id)}'>${ICONS.link} 复合</button>`,
@@ -335,11 +340,13 @@ export function renderGroupHtml(group, depth) {
           <div class='td-group-left'>
             ${groupGripHtml}
             <span class='td-chevron'>${ICONS.chevron}</span>
+            ${isPinned ? "<span class='td-pin-badge' title='已置顶'>📌</span>" : ''}
             <span class='td-group-name' title='${escapeHtml(group.name)}'>${escapeHtml(group.name)}</span>
             <span class='td-mode-tag ${isMulti ? 'multi' : 'single'}'>${isMulti ? (isMemory ? '多·记' : (cascade ? '多·级' : '多选')) : '单选'}</span>
             ${isExclusive ? "<span class='td-mode-tag single'>互斥</span>" : ''}
             ${hasRule ? "<span class='td-mode-tag ok'>动态</span>" : ''}
             <span class='td-count-tag'>${countText}</span>
+            ${tokHtml}
           </div>
           <div class='td-group-actions' data-stop-collapse='1'>${groupInlineActions}</div>
         </div>
@@ -1113,6 +1120,14 @@ export const groupsUiModule = {
       const task = toggleComboInGroup(groupId, actionEl.getAttribute('data-combo-id'));
       uiCtx.syncEntryStatesUI();
       task.then(() => { uiCtx.syncEntryStatesUI(); if (state.panelOpen) uiCtx.renderMain(); });
+      return true;
+    }
+    if (action === 'toggle-group-pin') {
+      e.stopPropagation();
+      const pinned = toggleGroupPinned(groupId);
+      uiCtx.renderMainBodyOnly();
+      if (state.liteOpen) uiCtx.renderLitePanel();
+      notify('info', pinned ? '已置顶该分组' : '已取消置顶');
       return true;
     }
     if (action === 'toggle-lock-entry') {

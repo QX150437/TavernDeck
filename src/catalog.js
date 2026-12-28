@@ -810,7 +810,26 @@ function collectExclusiveSiblingDisableMutations(path, mutationMap, activeScheme
   return storeChanged;
 }
 
+function isTouchLocked() {
+  return !!state.store?.settings?.groupPanel?.touchLock;
+}
+
+export function sortGroupsPinnedFirst(groups) {
+  if (!Array.isArray(groups) || groups.length <= 1) return Array.isArray(groups) ? groups : [];
+  const pinned = [];
+  const rest = [];
+  groups.forEach((g) => {
+    if (g?.meta?.pinned) pinned.push(g);
+    else rest.push(g);
+  });
+  return pinned.length > 0 ? [...pinned, ...rest] : groups;
+}
+
 export function toggleEntryInGroup(groupId, itemKey) {
+  if (isTouchLocked()) {
+    notify('info', '防误触锁已开启，请先点击 🔒 解锁后再切换开关');
+    return Promise.resolve(false);
+  }
   const activeScheme = getActiveScheme();
   const path = findGroupPath(activeScheme.groups, groupId);
   if (!path) return Promise.resolve(false);
@@ -885,6 +904,10 @@ function collectGroupCascadeRows(node, out, activeScheme, includeChildren) {
 }
 
 export function toggleMultiGroupAll(groupId) {
+  if (isTouchLocked()) {
+    notify('info', '防误触锁已开启，请先点击 🔒 解锁后再切换开关');
+    return Promise.resolve(false);
+  }
   const activeScheme = getActiveScheme();
   const path = findGroupPath(activeScheme.groups, groupId);
   if (!path) return Promise.resolve(false);
@@ -961,6 +984,10 @@ export function toggleMultiGroupAll(groupId) {
 }
 
 export function toggleComboInGroup(groupId, comboId) {
+  if (isTouchLocked()) {
+    notify('info', '防误触锁已开启，请先点击 🔒 解锁后再切换开关');
+    return Promise.resolve(false);
+  }
   const activeScheme = getActiveScheme();
   const path = findGroupPath(activeScheme.groups, groupId);
   if (!path) return Promise.resolve(false);
@@ -1039,7 +1066,67 @@ export function getSceneMatchStatus(scene, activeScheme = getActiveScheme()) {
   return matched > 0 ? 'partial' : 'none';
 }
 
-export function applySceneStates(scene, scopeGroupId = null) {
+export function computeSceneDiff(scene, activeScheme = getActiveScheme()) {
+  const lockedSet = collectLockedKeySetInScheme(activeScheme.groups);
+  const toEnable = [];
+  const toDisable = [];
+  const skippedLocked = [];
+  const missing = [];
+  let unchanged = 0;
+
+  Object.entries(scene?.states || {}).forEach(([key, targetOn]) => {
+    const entry = state.catalog.byKey.get(key);
+    if (!entry) { missing.push(key); return; }
+    const curOn = !!entry.enabled;
+    const nextOn = !!targetOn;
+    if (curOn === nextOn) { unchanged++; return; }
+    if (!nextOn && (lockedSet.has(key) || lockedSet.has(entry.key))) {
+      skippedLocked.push(entry.name || key);
+      return;
+    }
+    if (nextOn) toEnable.push(entry.name || key);
+    else toDisable.push(entry.name || key);
+  });
+
+  return { toEnable, toDisable, skippedLocked, missing, unchanged };
+}
+
+export function collectSchemeUnassignedItems(activeScheme = getActiveScheme()) {
+  const assigned = new Set();
+  const walk = (groups) => {
+    (groups || []).forEach((g) => {
+      if (g.meta?.kind !== 'divider') {
+        getGroupEffectiveRefs(g).forEach(({ key }) => assigned.add(key));
+        (g.meta?.combos || []).forEach((cb) => {
+          (cb.refs || []).forEach((r) => {
+            const k = r?.key || makeItemKey(r);
+            if (k) assigned.add(k);
+          });
+        });
+      }
+      if (Array.isArray(g.children)) walk(g.children);
+    });
+  };
+  walk(activeScheme?.groups || []);
+
+  const out = [];
+  const pushIfUnassigned = (it, type) => {
+    if (!it || !it.key || assigned.has(it.key)) return;
+    if (it.legacyKey && assigned.has(it.legacyKey)) return;
+    out.push({ key: it.key, ref: it.ref, type, name: it.name || it.key, enabled: !!it.enabled, folder: it.folder || '' });
+  };
+  (state.catalog.preset || []).forEach((it) => pushIfUnassigned(it, 'preset'));
+  (state.catalog.worldbook.groups || []).forEach((g) => (g.items || []).forEach((it) => pushIfUnassigned(it, 'worldbook')));
+  (state.catalog.script || []).forEach((g) => (g.items || []).forEach((it) => pushIfUnassigned(it, 'script')));
+  (state.catalog.regex || []).forEach((g) => (g.items || []).forEach((it) => pushIfUnassigned(it, 'regex')));
+  return out;
+}
+
+export function applySceneStates(scene, scopeGroupId = null, opts = {}) {
+  if (!opts?.bypassLock && isTouchLocked()) {
+    notify('info', '防误触锁已开启，请先点击 🔒 解锁后再切换场景');
+    return Promise.resolve(false);
+  }
   if (!scene || typeof scene.states !== 'object') return Promise.resolve(false);
   const scheme = getActiveScheme();
   const lockedSet = collectLockedKeySetInScheme(scheme.groups);

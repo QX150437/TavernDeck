@@ -38,6 +38,7 @@ const AI_SOURCE_LABELS = {
   mvu: 'MVU更新',
   tagRepair: '标签修复',
   alias: '短别名',
+  groupPlan: 'AI分组',
   companion: '陪伴助手',
 };
 
@@ -226,7 +227,7 @@ function renderApiRecordsTabHtml(m) {
             ${batchMode ? '' : `
               <div class='td-mgr-row-actions'>
                 ${r.recoverable ? `<button type='button' class='td-btn xs warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
-                ${r.recoverable && Array.isArray(r.recoveryPayload?.results) ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复检视</button>` : ''}
+                ${r.recoverable && (Array.isArray(r.recoveryPayload?.results) || (r.recoveryPayload?.type === 'aiGroupPlan' && Array.isArray(r.recoveryPayload?.groups))) ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复检视</button>` : ''}
                 <button type='button' class='td-btn xs' data-action='api-rec-view' data-id='${escapeHtml(r.id)}'>${ICONS.eye} 详情</button>
                 <button type='button' class='td-btn xs danger icon-only' data-action='api-rec-del' data-id='${escapeHtml(r.id)}' title='删除记录'>${ICONS.trash}</button>
               </div>`}
@@ -290,7 +291,7 @@ function renderApiRecordsTabHtml(m) {
         </div>
       </div>` : ''}
     <div class='td-filter-bar' style='flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;'>
-      ${[['all', '全部'], ['recoverable', '可恢复'], ['preset', '预设'], ['worldbook', '世界书'], ['regex', '正则'], ['persona', '人设'], ['mvu', '变量'], ['tagRepair', '标签'], ['companion', '陪伴']].map(([v, label]) => {
+      ${[['all', '全部'], ['recoverable', '可恢复'], ['preset', '预设'], ['worldbook', '世界书'], ['regex', '正则'], ['persona', '人设'], ['mvu', '变量'], ['tagRepair', '标签'], ['groupPlan', '分组'], ['companion', '陪伴']].map(([v, label]) => {
         const isStatus = v === 'recoverable';
         const active = isStatus ? statusFilter === v : (srcFilter === v && statusFilter === 'all');
         return `<button type='button' class='td-chip sm ${active ? 'active' : ''}' data-action='api-rec-filter' data-kind='${isStatus ? 'status' : 'source'}' data-val='${v}'>${label}</button>`;
@@ -669,7 +670,7 @@ export const apiManagerUiModule = {
           </div>
           <div class='td-modal-foot'>
             ${r.recoverable ? `<button type='button' class='td-btn warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
-            ${r.recoverable && Array.isArray(r.recoveryPayload?.results) ? `<button type='button' class='td-btn primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复到检视弹窗</button>` : ''}
+            ${r.recoverable && (Array.isArray(r.recoveryPayload?.results) || (r.recoveryPayload?.type === 'aiGroupPlan' && Array.isArray(r.recoveryPayload?.groups))) ? `<button type='button' class='td-btn primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复到检视弹窗</button>` : ''}
             <button type='button' class='td-btn' data-action='close-select-popup'>关闭</button>
           </div>
         </div>`;
@@ -891,6 +892,28 @@ export const apiManagerUiModule = {
       const id = actionEl.getAttribute('data-id');
       const rec = getAiHistoryListSync().find((x) => x.id === id);
       const rp = rec?.recoveryPayload;
+      if (rp?.type === 'aiGroupPlan' && Array.isArray(rp.groups) && rp.groups.length > 0) {
+        const clonedGroups = JSON.parse(JSON.stringify(rp.groups));
+        state.selectPopup = {
+          type: 'groupSmartBuild',
+          mode: 'ai',
+          drafts: [],
+          aiDrafts: clonedGroups,
+          aiSummary: rp.summary || '',
+          aiAliasMap: rp.aliasMap && typeof rp.aliasMap === 'object' ? JSON.parse(JSON.stringify(rp.aliasMap)) : {},
+          aiUnassigned: 0,
+          aiSources: new Set(['preset']),
+          aiIncludeSummary: false,
+          aiWithAliases: !!rp.aliasMap && Object.keys(rp.aliasMap).length > 0,
+          aiInstruction: '',
+          aiError: '',
+          aiLoading: false,
+          selectedIds: new Set(clonedGroups.map((g) => g.id)),
+        };
+        uiCtx.renderSelectPopup();
+        notify('success', `已恢复 ${clonedGroups.length} 个 AI 规划分组到检视弹窗`);
+        return true;
+      }
       if (!rec || !rp || !Array.isArray(rp.results) || rp.results.length === 0) {
         notify('warning', '该记录没有可恢复的检视结果');
         return true;
