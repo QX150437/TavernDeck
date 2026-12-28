@@ -6,6 +6,7 @@ import { redactSecrets, ensureApiSecretsLoaded } from './api-manager.js';
 import { ICONS, uiCtx, getOrbSize } from './ui-common.js';
 import { getViewportRect, getOrbPosition, wakeOrb, scheduleOrbIdle } from './ui-drag.js';
 import { notifyCompanionEvent } from './ui-companion.js';
+import { triggerAlertFeedback } from './alert-media.js';
 import {
   resolveChannelInfo, getChannelQuotaWarningText, recordChannelUsage, ensureAiHistoryLoaded,
 } from './ai-usage-store.js';
@@ -84,8 +85,13 @@ export function notifyBgAiJobBubble({ level = 'ok', title = '后台 AI 任务', 
     sub: redactSecrets(sub || ''),
     forceShow: true,
   }, autoHideMs);
-  if (level === 'error') maybeSetBackgroundTitle('报错');
-  else if (level === 'ok') maybeSetBackgroundTitle('完成');
+  if (level === 'error') {
+    maybeSetBackgroundTitle('报错');
+    triggerAlertFeedback('error', { title, body: message || sub, isMainChat: false, tag: 'td-bg-ai-err' });
+  } else if (level === 'ok') {
+    maybeSetBackgroundTitle('完成');
+    triggerAlertFeedback('success', { title, body: message || sub, isMainChat: false, tag: 'td-bg-ai-ok' });
+  }
 }
 
 export function flushPendingMonitorBubble() {
@@ -644,6 +650,12 @@ function reportRequestError(rec, title, message, sub) {
     finalSub = `${finalSub ? `${finalSub} · ` : ''}该渠道已连续失败 ${consecFails} 次，建议稍等或切换备用渠道`;
   }
   maybeSetBackgroundTitle('报错');
+  triggerAlertFeedback('error', {
+    title,
+    body: `${message}${finalSub ? ` · ${finalSub}` : ''}`,
+    isMainChat: !!rec.isMainChat,
+    tag: 'td-api-err',
+  });
   try { notifyCompanionEvent('apiError', { status: effCode, label: rec.label }); } catch (e) {}
   showOrbBubble({
     reqId: rec.id,
@@ -1286,6 +1298,21 @@ export function onApiMonitorGenEnded() {
   syncOrbStatusRing();
   if (completedOkMain) {
     maybeSetBackgroundTitle('完成');
+    let previewSnippet = 'AI 正文已生成完毕，点击切回查看。';
+    try {
+      const chatArr = Array.isArray(getST()?.chat) ? getST().chat : [];
+      const lm = chatArr.length > 0 ? chatArr[chatArr.length - 1] : null;
+      if (lm && !lm.is_user && !lm.is_system && typeof lm.mes === 'string') {
+        const cleaned = lm.mes.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (cleaned) previewSnippet = cleaned.slice(0, 90);
+      }
+    } catch (e) {}
+    triggerAlertFeedback('success', {
+      title: '酒馆回复已完成',
+      body: previewSnippet,
+      isMainChat: true,
+      tag: 'td-api-ok',
+    });
     if (state.store?.settings?.enableTagRepairHint !== false && tagRepairTriggerFn) {
       try {
         const st = getST();
