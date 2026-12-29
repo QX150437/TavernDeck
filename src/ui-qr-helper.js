@@ -5,6 +5,8 @@ import { ICONS } from './ui-common.js';
 const QR_MORE_BTN_ID = 'td-qr-more-btn';
 const QR_POPUP_ID = 'td-qr-overflow-popup';
 const QR_HIDDEN_CLS = 'td-qr-hidden';
+const QR_GROUP_EMPTY_CLS = 'td-qr-group-empty';
+const QR_ALL_HIDDEN_CLS = 'td-qr-all-hidden';
 const QR_KEEP_OPEN_CLS = 'td-qr-keep-open';
 const QR_STYLED_CLS = 'td-qr-styled';
 const QR_COMPACT_ROW_CLS = 'td-qr-compact-row';
@@ -150,9 +152,54 @@ function getSendButtonAnchor() {
 
 function getQrButtonLabel(btn) {
   if (!btn) return '';
-  return String(btn.querySelector('.qr--button-label')?.textContent || btn.getAttribute('title') || btn.textContent || '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return String(
+    btn.querySelector('.qr--button-label')?.textContent
+    || btn.getAttribute('title')
+    || btn.getAttribute('aria-label')
+    || btn.textContent
+    || '',
+  ).replace(/\s+/g, ' ').trim();
+}
+
+function setQrBtnHidden(btn, hidden) {
+  if (!btn) return;
+  if (hidden) {
+    btn.classList.add(QR_HIDDEN_CLS);
+    btn.setAttribute('data-td-qr-hidden', '1');
+    if (btn.dataset.tdOrigDisplay === undefined) {
+      btn.dataset.tdOrigDisplay = btn.style.getPropertyValue('display');
+      btn.dataset.tdOrigDisplayPri = btn.style.getPropertyPriority('display');
+    }
+    btn.style.setProperty('display', 'none', 'important');
+  } else {
+    btn.classList.remove(QR_HIDDEN_CLS);
+    btn.removeAttribute('data-td-qr-hidden');
+    if (btn.dataset.tdOrigDisplay !== undefined) {
+      if (btn.dataset.tdOrigDisplay) {
+        btn.style.setProperty('display', btn.dataset.tdOrigDisplay, btn.dataset.tdOrigDisplayPri || '');
+      } else {
+        btn.style.removeProperty('display');
+      }
+      delete btn.dataset.tdOrigDisplay;
+      delete btn.dataset.tdOrigDisplayPri;
+    }
+  }
+}
+
+function syncQrEmptyContainers(qrBar, visibleShownCount) {
+  if (!qrBar) return;
+  qrBar.querySelectorAll('.qr--buttons, .qr--set').forEach((container) => {
+    const hasVisibleBtn = Array.from(container.querySelectorAll('.qr--button'))
+      .some((b) => b && b.id !== QR_MORE_BTN_ID && !b.classList.contains(QR_HIDDEN_CLS));
+    container.classList.toggle(QR_GROUP_EMPTY_CLS, !hasVisibleBtn);
+  });
+  qrBar.classList.toggle(QR_ALL_HIDDEN_CLS, visibleShownCount <= 0);
+}
+
+function clearQrEmptyContainers(qrBar) {
+  if (!qrBar) return;
+  qrBar.classList.remove(QR_ALL_HIDDEN_CLS);
+  qrBar.querySelectorAll(`.${QR_GROUP_EMPTY_CLS}`).forEach((el) => el.classList.remove(QR_GROUP_EMPTY_CLS));
 }
 
 function collectQrButtons(qrBar) {
@@ -319,7 +366,9 @@ function toggleQrPopup() {
   qrPopupOpen = true;
   qrPopupSearch = '';
   const qrBar = getQrBarEl();
-  qrBar?.classList.add(QR_KEEP_OPEN_CLS);
+  if (qrBar && !qrBar.classList.contains(QR_ALL_HIDDEN_CLS)) {
+    qrBar.classList.add(QR_KEEP_OPEN_CLS);
+  }
   document.getElementById(QR_MORE_BTN_ID)?.classList.add('is-open');
   const popup = ensureQrPopupEl();
   popup.innerHTML = buildQrPopupInnerHtml();
@@ -348,9 +397,10 @@ function cleanupQrBarEffects() {
   removeMoreBtn();
   const qrBar = getQrBarEl();
   if (qrBar) {
-    qrBar.classList.remove(QR_KEEP_OPEN_CLS, QR_STYLED_CLS, QR_COMPACT_ROW_CLS);
+    qrBar.classList.remove(QR_KEEP_OPEN_CLS, QR_STYLED_CLS, QR_COMPACT_ROW_CLS, QR_ALL_HIDDEN_CLS);
     qrBar.removeAttribute('data-td-qr-theme');
-    collectQrButtons(qrBar).forEach((b) => b.classList.remove(QR_HIDDEN_CLS));
+    collectQrButtons(qrBar).forEach((b) => setQrBtnHidden(b, false));
+    clearQrEmptyContainers(qrBar);
   }
 }
 
@@ -405,7 +455,9 @@ export function syncQrHelperDom() {
 
     // 2. 按钮收纳逻辑
     if (!cfg.enabled) {
-      collectQrButtons(qrBar).forEach((b) => b.classList.remove(QR_HIDDEN_CLS));
+      const allBtns = collectQrButtons(qrBar);
+      allBtns.forEach((b) => setQrBtnHidden(b, false));
+      clearQrEmptyContainers(qrBar);
       lastOverflowEntries = [];
       removeMoreBtn();
       qrBar.classList.remove(QR_KEEP_OPEN_CLS);
@@ -422,23 +474,24 @@ export function syncQrHelperDom() {
     buttons.forEach((btn, idx) => {
       const label = getQrButtonLabel(btn);
       if (!label || hiddenSet.has(label)) {
-        btn.classList.add(QR_HIDDEN_CLS);
+        setQrBtnHidden(btn, true);
         return;
       }
       const isPinned = cfg.manualPin
         ? pinnedSet.has(label)
         : (visibleShownCount < cfg.maxVisible);
       if (isPinned) {
-        btn.classList.remove(QR_HIDDEN_CLS);
+        setQrBtnHidden(btn, false);
         visibleShownCount++;
       } else {
-        btn.classList.add(QR_HIDDEN_CLS);
+        setQrBtnHidden(btn, true);
         overflow.push({ idx, label, btn });
       }
     });
 
+    syncQrEmptyContainers(qrBar, visibleShownCount);
     lastOverflowEntries = overflow;
-    qrBar.classList.toggle(QR_KEEP_OPEN_CLS, qrPopupOpen);
+    qrBar.classList.toggle(QR_KEEP_OPEN_CLS, qrPopupOpen && visibleShownCount > 0);
 
     if (overflow.length === 0) {
       removeMoreBtn();
