@@ -12,7 +12,7 @@ import {
 import {
   refreshWorldbookCatalog, refreshAllCatalogs, resolveGroupItemStatus,
   getGroupEffectiveRefs, getGroupSubtreeStats, getComboStatus, isItemLockedInGroup,
-  resolveDynamicRuleItems, getSceneMatchStatus, toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup, saveEditedEntry,
+  analyzeDynamicRule, resolveDynamicRuleItems, getSceneMatchStatus, toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup, saveEditedEntry,
 } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
 import { getPresetDetail, getPresetRegexes } from './preset-manager.js';
@@ -27,6 +27,65 @@ const GROUP_COLORS = ['', '#6366f1', '#10b981', '#f59e0b', '#ef4444', '#ec4899',
 
 function matchText(text, q) {
   return !q || String(text || '').toLowerCase().includes(q);
+}
+
+function highlightRuleMatch(text, keywords, regexStr) {
+  let html = escapeHtml(String(text || ''));
+  const terms = (keywords || []).filter(Boolean).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (terms.length > 0) {
+    try {
+      html = html.replace(new RegExp(`(${terms.join('|')})`, 'ig'), '<mark class="td-rule-mark">$1</mark>');
+      return html;
+    } catch (e) {}
+  }
+  if (regexStr) {
+    try {
+      html = html.replace(new RegExp(`(${regexStr})`, 'ig'), '<mark class="td-rule-mark">$1</mark>');
+    } catch (e) {}
+  }
+  return html;
+}
+
+function buildRulePreviewInnerHtml(rule, isEditGroup) {
+  if (!rule || !rule.source) return '';
+  const res = analyzeDynamicRule(rule);
+  if (res.error) {
+    return `<div class='td-rule-error'>${escapeHtml(res.error)}</div>`;
+  }
+  const excludeSet = new Set(Array.isArray(rule.excludeKeys) ? rule.excludeKeys : []);
+  const headHtml = `
+    <div class='td-rule-preview-head'>
+      <span>匹配 <strong>${res.matchedCount}</strong> 项${res.excludedCount > 0 ? `（已排除 ${res.excludedCount}）` : ''}</span>
+      <div style='display:flex;gap:4px;flex-wrap:wrap;'>
+        ${res.excludedCount > 0 ? `<button type='button' class='td-chip sm' data-action='rule-clear-excludes'>恢复全部排除</button>` : ''}
+        ${isEditGroup && res.matchedCount > 0 ? `<button type='button' class='td-chip sm' data-action='rule-convert-manual' title='将当前匹配结果转为手动条目并关闭动态规则'>转为手动条目</button>` : ''}
+      </div>
+    </div>`;
+  if (res.allItems.length === 0) {
+    return `${headHtml}<div class='td-group-empty' style='padding:10px 6px;'>当前规则未匹配到任何条目</div>`;
+  }
+  const MAX_SHOW = 80;
+  const shown = res.allItems.slice(0, MAX_SHOW);
+  const rowsHtml = shown.map((it) => {
+    const isEx = excludeSet.has(it.key);
+    const strat = it.type === 'worldbook'
+      ? (it.raw?.strategy?.type || (it.raw?.constant ? 'constant' : (it.raw?.vectorized ? 'vectorized' : 'selective')))
+      : '';
+    const ledHtml = strat ? `<span class='td-wb-led is-${escapeHtml(strat)}'></span>` : '';
+    const nameHtml = highlightRuleMatch(it.name || it.key, res.keywords, rule.regex);
+    return `
+      <div class='td-rule-preview-row ${isEx ? 'is-excluded' : ''}'>
+        <input type='checkbox' class='td-checkbox sm' data-action='toggle-rule-exclude' data-item-key='${escapeHtml(it.key)}' ${isEx ? '' : 'checked'} title='${isEx ? '取消排除以重新收录' : '取消勾选即可排除此条'}' />
+        ${ledHtml}
+        <span class='td-rule-preview-name' title='${escapeHtml(it.name || it.key)}'>${nameHtml}</span>
+        <span class='td-src-badge'>${escapeHtml(TYPE_LABELS[it.type] || it.type)}</span>
+        ${it.enabled ? "<span class='td-mode-tag multi'>启用</span>" : ''}
+      </div>`;
+  }).join('');
+  const moreHtml = res.allItems.length > MAX_SHOW
+    ? `<div style='font-size:11px;color:var(--td-text-dim);text-align:center;padding:4px 0;'>仅展示前 ${MAX_SHOW} / ${res.allItems.length} 项</div>`
+    : '';
+  return `${headHtml}<div class='td-rule-preview-list td-scroll'>${rowsHtml}${moreHtml}</div>`;
 }
 
 export function groupMatchesGlobalFilter(group, globalQuery, globalFilter, activeScheme) {
@@ -650,8 +709,11 @@ export const groupsUiModule = {
       const colorDots = GROUP_COLORS.map((c) => (
         `<button type='button' class='td-color-dot ${(m.color || '') === c ? 'active' : ''}' data-action='set-modal-color' data-color='${escapeHtml(c)}' style='${c ? `background:${escapeHtml(c)};` : ''}' title='${c || '默认色'}'>${c ? '' : '×'}</button>`
       )).join('');
-      const rule = m.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' };
-      const ruleMatchCount = rule.source ? resolveDynamicRuleItems(rule).length : 0;
+      const rule = m.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '', matchMode: 'any', matchField: 'name', excludeKeys: [] };
+      const ruleRes = rule.source ? analyzeDynamicRule(rule) : null;
+      const ruleBadgeText = !rule.source
+        ? '未启用'
+        : (ruleRes.error ? '规则有误' : `匹配 ${ruleRes.matchedCount} 项${ruleRes.excludedCount > 0 ? ` (-${ruleRes.excludedCount})` : ''}`);
       const wbOpts = [
         `<option value=''>全部已加载世界书</option>`,
         ...(state.catalog.worldbook.groups || []).map((g) => `<option value='${escapeHtml(g.bookName)}' ${rule.book === g.bookName ? 'selected' : ''}>${escapeHtml(g.bookName)}</option>`),
@@ -715,7 +777,7 @@ export const groupsUiModule = {
               </div>
             </details>
             <details class='td-storage-card td-storage-module' ${rule.source ? 'open' : ''}>
-              <summary class='td-storage-card-head td-storage-module-head'><span class='td-storage-module-title'>动态规则收录（自动同步）</span><span class='td-count-tag' data-role='rule-preview-cnt'>${rule.source ? `匹配 ${ruleMatchCount} 项` : '未启用'}</span></summary>
+              <summary class='td-storage-card-head td-storage-module-head'><span class='td-storage-module-title'>动态规则收录（自动同步）</span><span class='td-count-tag' data-role='rule-preview-cnt'>${escapeHtml(ruleBadgeText)}</span></summary>
               <div class='td-storage-module-body'>
                 <select class='td-select' id='td-group-rule-source'>
                   <option value='' ${!rule.source ? 'selected' : ''}>不启用动态规则</option>
@@ -743,9 +805,21 @@ export const groupsUiModule = {
                   </select>` : ''}
                 ${rule.source ? `
                   <div class='td-form-grid'>
-                    <input type='text' class='td-input' id='td-group-rule-keyword' placeholder='关键词过滤' value='${escapeHtml(rule.keyword || '')}' style='height:32px;font-size:12.5px;' />
+                    <input type='text' class='td-input' id='td-group-rule-keyword' placeholder='多关键词用空格/逗号分隔' value='${escapeHtml(rule.keyword || '')}' style='height:32px;font-size:12.5px;' />
                     <input type='text' class='td-input' id='td-group-rule-regex' placeholder='正则过滤（可选）' value='${escapeHtml(rule.regex || '')}' style='height:32px;font-size:12.5px;' />
-                  </div>` : ''}
+                  </div>
+                  <div class='td-form-grid'>
+                    <select class='td-select' id='td-group-rule-match-mode'>
+                      <option value='any' ${rule.matchMode !== 'all' ? 'selected' : ''}>多关键词：任一匹配</option>
+                      <option value='all' ${rule.matchMode === 'all' ? 'selected' : ''}>多关键词：全部匹配</option>
+                    </select>
+                    <select class='td-select' id='td-group-rule-match-field'>
+                      <option value='name' ${(rule.matchField || 'name') === 'name' ? 'selected' : ''}>匹配范围：仅标题/目录</option>
+                      <option value='keys' ${rule.matchField === 'keys' ? 'selected' : ''}>匹配范围：标题+关键词</option>
+                      <option value='content' ${rule.matchField === 'content' ? 'selected' : ''}>匹配范围：标题+正文</option>
+                    </select>
+                  </div>
+                  <div class='td-rule-preview-box' data-role='rule-preview-box'>${buildRulePreviewInnerHtml(rule, isEdit)}</div>` : ''}
               </div>
             </details>` : ''}
           </div>
@@ -1097,7 +1171,7 @@ export const groupsUiModule = {
       state.modal = {
         type: 'groupForm', groupId: null, parentId: null, name: '', mode: 'multi', kind: 'normal', layout: 'list',
         color: '', note: '', memoryToggle: false, exclusiveChildren: false, cascadeChildren: false,
-        required: false, defaultKey: '', rule: { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' },
+        required: false, defaultKey: '', rule: { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '', matchMode: 'any', matchField: 'name', excludeKeys: [] },
       };
       uiCtx.renderModal();
       return true;
@@ -1108,7 +1182,7 @@ export const groupsUiModule = {
       state.modal = {
         type: 'groupForm', groupId: null, parentId: found.group.id, parentName: found.group.name, name: '', mode: 'multi', kind: 'normal', layout: 'list',
         color: '', note: '', memoryToggle: false, exclusiveChildren: false, cascadeChildren: false,
-        required: false, defaultKey: '', rule: { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' },
+        required: false, defaultKey: '', rule: { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '', matchMode: 'any', matchField: 'name', excludeKeys: [] },
       };
       uiCtx.renderModal();
       return true;
@@ -1122,7 +1196,9 @@ export const groupsUiModule = {
         kind: mt.kind === 'divider' ? 'divider' : 'normal', layout: mt.layout || 'list', color: mt.color || '', note: mt.note || '',
         memoryToggle: !!mt.memoryToggle, exclusiveChildren: !!mt.exclusiveChildren, cascadeChildren: !!mt.cascadeChildren,
         required: !!mt.required, defaultKey: mt.defaultKey || '',
-        rule: mt.rule ? Object.assign({ source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' }, mt.rule) : { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' },
+        rule: mt.rule
+          ? Object.assign({ source: '', book: '', scope: '', strategy: '', keyword: '', regex: '', matchMode: 'any', matchField: 'name', excludeKeys: [] }, mt.rule, { excludeKeys: Array.isArray(mt.rule.excludeKeys) ? mt.rule.excludeKeys.slice() : [] })
+          : { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '', matchMode: 'any', matchField: 'name', excludeKeys: [] },
       };
       uiCtx.renderModal();
       return true;
@@ -1282,6 +1358,61 @@ export const groupsUiModule = {
       }
       return true;
     }
+    if (action === 'toggle-rule-exclude' && state.modal?.type === 'groupForm') {
+      const k = actionEl.getAttribute('data-item-key');
+      const r = state.modal.rule;
+      if (!k || !r) return true;
+      const ex = new Set(Array.isArray(r.excludeKeys) ? r.excludeKeys : []);
+      if (actionEl.checked) ex.delete(k);
+      else ex.add(k);
+      r.excludeKeys = Array.from(ex);
+      actionEl.closest('.td-rule-preview-row')?.classList.toggle('is-excluded', !actionEl.checked);
+      const res = analyzeDynamicRule(r);
+      const cntEl = modalLayerEl?.querySelector("[data-role='rule-preview-cnt']");
+      if (cntEl) cntEl.textContent = res.error ? '规则有误' : `匹配 ${res.matchedCount} 项${res.excludedCount > 0 ? ` (-${res.excludedCount})` : ''}`;
+      const boxEl = modalLayerEl?.querySelector("[data-role='rule-preview-box']");
+      if (boxEl) boxEl.innerHTML = buildRulePreviewInnerHtml(r, !!state.modal.groupId);
+      return true;
+    }
+    if (action === 'rule-clear-excludes' && state.modal?.type === 'groupForm' && state.modal.rule) {
+      state.modal.rule.excludeKeys = [];
+      const res = analyzeDynamicRule(state.modal.rule);
+      const cntEl = modalLayerEl?.querySelector("[data-role='rule-preview-cnt']");
+      if (cntEl) cntEl.textContent = res.error ? '规则有误' : `匹配 ${res.matchedCount} 项`;
+      const boxEl = modalLayerEl?.querySelector("[data-role='rule-preview-box']");
+      if (boxEl) boxEl.innerHTML = buildRulePreviewInnerHtml(state.modal.rule, !!state.modal.groupId);
+      return true;
+    }
+    if (action === 'rule-convert-manual' && state.modal?.type === 'groupForm' && state.modal.groupId && state.modal.rule) {
+      const r = state.modal.rule;
+      const matched = resolveDynamicRuleItems(r);
+      if (matched.length === 0) { notify('warning', '当前规则没有可固化的条目'); return true; }
+      confirmBySetting('saveAndApply', {
+        title: '转为手动条目确认',
+        message: `将当前规则命中的 ${matched.length} 个条目合并写入该分组，并关闭动态规则收录吗？`,
+        confirmText: '确认固化',
+        confirmClass: 'primary',
+        onConfirm: () => {
+          const found = findGroupNode(getActiveScheme().groups, state.modal.groupId);
+          if (!found) return;
+          found.group.items = found.group.items || [];
+          const seen = new Set(found.group.items.map((it) => it.key || makeItemKey(it)));
+          matched.forEach((it) => {
+            if (!seen.has(it.key)) {
+              const cloned = cloneItemRef(it.ref);
+              if (cloned) { found.group.items.push(cloned); seen.add(cloned.key); }
+            }
+          });
+          if (found.group.meta) delete found.group.meta.rule;
+          saveStore(state.store);
+          state.modal.rule = { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '', matchMode: 'any', matchField: 'name', excludeKeys: [] };
+          uiCtx.renderModal();
+          uiCtx.renderMain();
+          notify('success', `已固化 ${matched.length} 个条目为手动列表`);
+        },
+      });
+      return true;
+    }
     if (action === 'submit-group-form' && state.modal?.type === 'groupForm') {
       const inp = modalLayerEl?.querySelector('#td-group-name-input');
       const noteInp = modalLayerEl?.querySelector('#td-group-note-input');
@@ -1404,11 +1535,19 @@ export const groupsUiModule = {
     if (id === 'td-group-name-input' && state.modal?.type === 'groupForm') { state.modal.name = target.value; return true; }
     if (id === 'td-group-note-input' && state.modal?.type === 'groupForm') { state.modal.note = target.value; return true; }
     if (state.modal?.type === 'groupForm' && (id === 'td-group-rule-keyword' || id === 'td-group-rule-regex')) {
-      state.modal.rule = state.modal.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' };
+      state.modal.rule = state.modal.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '', matchMode: 'any', matchField: 'name', excludeKeys: [] };
       if (id === 'td-group-rule-keyword') state.modal.rule.keyword = target.value;
       else state.modal.rule.regex = target.value;
-      const cntEl = uiCtx.getModalLayer()?.querySelector("[data-role='rule-preview-cnt']");
-      if (cntEl && state.modal.rule.source) cntEl.textContent = `匹配 ${resolveDynamicRuleItems(state.modal.rule).length} 项`;
+      clearTimeout(target._tdRuleTimer);
+      target._tdRuleTimer = setTimeout(() => {
+        if (state.modal?.type !== 'groupForm' || !state.modal.rule?.source) return;
+        const res = analyzeDynamicRule(state.modal.rule);
+        const layer = uiCtx.getModalLayer();
+        const cntEl = layer?.querySelector("[data-role='rule-preview-cnt']");
+        if (cntEl) cntEl.textContent = res.error ? '规则有误' : `匹配 ${res.matchedCount} 项${res.excludedCount > 0 ? ` (-${res.excludedCount})` : ''}`;
+        const boxEl = layer?.querySelector("[data-role='rule-preview-box']");
+        if (boxEl) boxEl.innerHTML = buildRulePreviewInnerHtml(state.modal.rule, !!state.modal.groupId);
+      }, 120);
       return true;
     }
     if (id === 'td-scheme-name-input' && state.modal?.type === 'schemeForm') { state.modal.name = target.value; return true; }
@@ -1474,15 +1613,21 @@ export const groupsUiModule = {
       uiCtx.performSwitchPreset(nextPreset);
       return true;
     }
-    if (state.modal?.type === 'groupForm' && ['td-group-rule-source', 'td-group-rule-book', 'td-group-rule-scope', 'td-group-rule-strategy', 'td-group-default-select'].includes(id)) {
-      state.modal.rule = state.modal.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '' };
-      if (id === 'td-group-rule-source') { state.modal.rule.source = target.value; uiCtx.renderModal(); return true; }
+    if (state.modal?.type === 'groupForm' && ['td-group-rule-source', 'td-group-rule-book', 'td-group-rule-scope', 'td-group-rule-strategy', 'td-group-rule-match-mode', 'td-group-rule-match-field', 'td-group-default-select'].includes(id)) {
+      state.modal.rule = state.modal.rule || { source: '', book: '', scope: '', strategy: '', keyword: '', regex: '', matchMode: 'any', matchField: 'name', excludeKeys: [] };
+      if (id === 'td-group-rule-source') { state.modal.rule.source = target.value; state.modal.rule.excludeKeys = []; uiCtx.renderModal(); return true; }
       if (id === 'td-group-rule-book') state.modal.rule.book = target.value;
       else if (id === 'td-group-rule-scope') state.modal.rule.scope = target.value;
       else if (id === 'td-group-rule-strategy') state.modal.rule.strategy = target.value;
+      else if (id === 'td-group-rule-match-mode') state.modal.rule.matchMode = target.value === 'all' ? 'all' : 'any';
+      else if (id === 'td-group-rule-match-field') state.modal.rule.matchField = target.value;
       else if (id === 'td-group-default-select') { state.modal.defaultKey = target.value; return true; }
-      const cntEl = uiCtx.getModalLayer()?.querySelector("[data-role='rule-preview-cnt']");
-      if (cntEl && state.modal.rule.source) cntEl.textContent = `匹配 ${resolveDynamicRuleItems(state.modal.rule).length} 项`;
+      const res = analyzeDynamicRule(state.modal.rule);
+      const layer = uiCtx.getModalLayer();
+      const cntEl = layer?.querySelector("[data-role='rule-preview-cnt']");
+      if (cntEl && state.modal.rule.source) cntEl.textContent = res.error ? '规则有误' : `匹配 ${res.matchedCount} 项${res.excludedCount > 0 ? ` (-${res.excludedCount})` : ''}`;
+      const boxEl = layer?.querySelector("[data-role='rule-preview-box']");
+      if (boxEl) boxEl.innerHTML = buildRulePreviewInnerHtml(state.modal.rule, !!state.modal.groupId);
       return true;
     }
     if (id === 'td-scheme-select') { setActiveSchemeId(target.value); uiCtx.renderMain(); if (state.liteOpen) uiCtx.renderLitePanel(); return true; }

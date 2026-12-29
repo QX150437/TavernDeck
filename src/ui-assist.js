@@ -9,6 +9,10 @@ import {
   ICONS, TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS, uiCtx,
 } from './ui-common.js';
 import { renderAssistTagRepairSectionHtml } from './ui-tag-repair.js';
+import {
+  renderAssistSoundSectionHtml, handleAssistSoundClick,
+  handleAssistSoundInput, handleAssistSoundChange,
+} from './sound-notify.js';
 
 let fsGuardBound = false;
 let origViewportContent = null;
@@ -764,6 +768,8 @@ export const assistUiModule = {
             </div>
           </details>
 
+          ${renderAssistSoundSectionHtml(m)}
+
           ${renderAssistTagRepairSectionHtml(m)}
 
           <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
@@ -800,6 +806,9 @@ export const assistUiModule = {
     if (action === 'assist-toggle-sec' && state.modal?.type === 'assistCenter') {
       const sec = actionEl.getAttribute('data-sec');
       if (sec) state.modal[sec] = !state.modal[sec];
+      return true;
+    }
+    if (action.startsWith('snd-') && handleAssistSoundClick(actionEl, action, uiCtx)) {
       return true;
     }
     if (action === 'toggle-browser-fs-lock-portrait') {
@@ -1154,11 +1163,13 @@ export const assistUiModule = {
     return false;
   },
 
-  handleInput() {
+  handleInput(e) {
+    if (handleAssistSoundInput(e)) return true;
     return false;
   },
 
   handleChange(e) {
+    if (handleAssistSoundChange(e, uiCtx)) return true;
     const el = e?.target?.closest?.("[data-action='change-toast-dedupe']");
     if (el) {
       const p = el.getAttribute('data-channel') === 'native' ? 'native' : 'td';

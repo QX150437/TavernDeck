@@ -19,6 +19,7 @@ import {
   stopMainChatForTimeoutRetry, retryMainChatRequest, executeAutoRetryNow,
   scheduleAutoRetry, onAutoRetryGenStarted,
 } from './api-auto-retry.js';
+import { initSoundNotify, playChatSound } from './sound-notify.js';
 
 const DEFAULT_SLOW_SEC = 45;
 const DEFAULT_STALL_SEC = 30;
@@ -629,12 +630,20 @@ function reportRequestError(rec, title, message, sub) {
   const retryKind = classifyRetryKind(rec, `${message} ${sub || ''}`);
   const retryReason = formatAutoRetryReason(rec, retryKind);
   if (scheduleAutoRetry(rec, retryReason, retryKind)) {
+    if (rec.isMainChat && !rec.isMock && !rec.soundPlayed && state.store?.settings?.chatSound?.muteOnAutoRetry === false) {
+      rec.soundPlayed = true;
+      playChatSound('error', { reason: 'retry' });
+    }
     if (activeRequests.has(rec.id)) {
       rec.stoppedForRetry = true;
       stopMainChatForTimeoutRetry();
       finishRequest(rec, false);
     }
     return;
+  }
+  if (rec.isMainChat && !rec.isMock && !rec.soundPlayed) {
+    rec.soundPlayed = true;
+    playChatSound('error', { reason: 'error' });
   }
   const effCode = rec.errorCode >= 400 ? rec.errorCode : (rec.status || 0);
   const canOpenApiConfig = effCode === 401 || effCode === 403 || effCode === 404;
@@ -788,6 +797,10 @@ function checkCompletionSignals(rec) {
   if (rec.aborted || rec.errorAlerted) return;
   const kind = classifyFinishReason(rec.finishReason);
   if (kind === 'filter') {
+    if (rec.isMainChat && !rec.isMock && !rec.soundPlayed) {
+      rec.soundPlayed = true;
+      playChatSound('error', { reason: 'filter' });
+    }
     reportRequestWarning(
       rec,
       `${rec.label} · 风控拦截`,
@@ -820,6 +833,10 @@ function checkCompletionSignals(rec) {
     upsertHistoryRecord(rec);
     if (scheduleAutoRetry(rec, '接口返回空回复 (假200)', 'empty')) {
       return;
+    }
+    if (rec.isMainChat && !rec.isMock && !rec.soundPlayed) {
+      rec.soundPlayed = true;
+      playChatSound('error', { reason: 'empty' });
     }
     reportRequestWarning(
       rec,
@@ -869,6 +886,10 @@ function finishRequest(rec, wasAbort = false) {
   if (!effectiveAbort && !rec.stoppedForRetry) checkCompletionSignals(rec);
   if (rec.isMainChat && !effectiveAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300 && !isAutoRetryPending()) {
     cancelAutoRetry(true);
+  }
+  if (rec.isMainChat && !effectiveAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && rec.status >= 200 && rec.status < 300 && !rec.isMock && !rec.soundPlayed) {
+    rec.soundPlayed = true;
+    playChatSound('success', { reason: 'ok' });
   }
   if (!rec.outcome) {
     rec.outcome = rec.errorAlerted ? 'error' : ((rec.slowWarned || rec.stallWarned || rec.contentWarned) ? 'warn' : 'ok');
@@ -1348,6 +1369,7 @@ export function triggerTestApiBubble(kind = 'error') {
 }
 
 export function initApiMonitor() {
+  initSoundNotify();
   if (fetchInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') return;
   fetchInstalled = true;
   origFetch = window.fetch.bind(window);
