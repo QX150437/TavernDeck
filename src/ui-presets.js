@@ -470,7 +470,7 @@ export const presetsUiModule = {
           topBarHtml = `
             <div class='td-diff-ctl-row'>
               <span class='td-bar-label' style='width:auto;'>基准(A)</span>
-              <select class='td-select' id='td-pm-diff-base-sel' style='height:30px;font-size:12px;'>${opts}</select>
+              <select class='td-select' id='td-pm-diff-base-sel' style='flex:1 1 0;width:auto;'>${opts}</select>
               <button type='button' class='td-btn sm' data-action='pm-diff-swap-ab'>${ICONS.swap} 互换 A/B</button>
             </div>`;
         } else if (compareMode === 'pair') {
@@ -481,8 +481,8 @@ export const presetsUiModule = {
           const optsB = selectedItems.map((it) => `<option value='${escapeHtml(it.key)}' ${it.key === itemB.key ? 'selected' : ''}>${escapeHtml(it.label)}</option>`).join('');
           topBarHtml = `
             <div class='td-form-grid' style='gap:6px;'>
-              <div class='td-field' style='gap:3px;'><span class='td-label' style='font-size:11px;'>基准条目 (A · -)</span><select class='td-select' id='td-pm-diff-pair-a' style='height:30px;font-size:12px;'>${optsA}</select></div>
-              <div class='td-field' style='gap:3px;'><span class='td-label' style='font-size:11px;'>对比条目 (B · +)</span><select class='td-select' id='td-pm-diff-pair-b' style='height:30px;font-size:12px;'>${optsB}</select></div>
+              <div class='td-field' style='gap:3px;'><span class='td-label' style='font-size:11px;'>基准条目 (A · -)</span><select class='td-select' id='td-pm-diff-pair-a'>${optsA}</select></div>
+              <div class='td-field' style='gap:3px;'><span class='td-label' style='font-size:11px;'>对比条目 (B · +)</span><select class='td-select' id='td-pm-diff-pair-b'>${optsB}</select></div>
             </div>`;
         } else {
           const baseItem = entryByKey.get(dc.baseKey) || selectedItems[0];
@@ -491,7 +491,7 @@ export const presetsUiModule = {
           topBarHtml = `
             <div class='td-diff-ctl-row'>
               <span class='td-bar-label' style='width:auto;'>基准(-)</span>
-              <select class='td-select' id='td-pm-diff-base-sel' style='height:30px;font-size:12px;'>${opts}</select>
+              <select class='td-select' id='td-pm-diff-base-sel' style='flex:1 1 0;width:auto;'>${opts}</select>
             </div>`;
         }
 

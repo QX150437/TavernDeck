@@ -608,10 +608,10 @@ function renderTagRepairPreview(ctx, previewLayerEl) {
               <button type='button' class='td-chip sm' data-action='tr-select-visible'>全选可见</button>
               <button type='button' class='td-chip sm' data-action='tr-clear-selected' ${selectedSet.size > 0 ? '' : 'disabled'}>清空</button>
             </div>
-            <div class='td-search-input-wrap' style='flex:1;max-width:155px;'>
-              <input class='td-input' id='td-tr-rule-search' type='text' placeholder='筛选规则...' value='${escapeHtml(ctx.search || '')}' style='height:28px;font-size:12px;padding:0 ${ctx.search ? '24px' : '8px'} 0 8px;border-radius:8px;' />
-              ${ctx.search ? `<button type='button' class='td-search-clear' data-action='tr-clear-search' title='清空' style='width:22px;height:22px;right:3px;'>${ICONS.close}</button>` : ''}
-            </div>
+          </div>
+          <div class='td-search-input-wrap' style='width:100%;flex-shrink:0;'>
+            <input class='td-input' id='td-tr-rule-search' type='text' placeholder='筛选规则...' value='${escapeHtml(ctx.search || '')}' style='height:30px;font-size:12px;padding:0 ${ctx.search ? '26px' : '9px'} 0 9px;border-radius:8px;' />
+            ${ctx.search ? `<button type='button' class='td-search-clear' data-action='tr-clear-search' title='清空' style='width:22px;height:22px;right:4px;'>${ICONS.close}</button>` : ''}
           </div>
           <div class='td-filter-bar'>
             <button type='button' class='td-chip sm ${sFilter === 'all' ? 'active' : ''}' data-action='tr-set-filter' data-filter='all'>全部 (${allCands.length})</button>

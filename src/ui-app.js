@@ -8,7 +8,11 @@ import {
   state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, getSchemeSources, findGroupNode,
   setActiveSchemeId, getEntryAlias, normalizeToolsLayout, flushBackendLogQueue, flushBackendHostLogQueue,
 } from './store.js';
-import { refreshAllCatalogs, resolveGroupItemStatus, toggleEntryInGroup, toggleMultiGroupAll } from './catalog.js';
+import {
+  refreshAllCatalogs, resolveGroupItemStatus, getGroupEffectiveRefs, getGroupSubtreeStats,
+  getComboStatus, getSceneMatchStatus, getToggleUndoInfo, isItemLockedInGroup,
+  toggleEntryInGroup, toggleMultiGroupAll, toggleComboInGroup,
+} from './catalog.js';
 import { syncTopBarButton, cleanupNativeUiHooks } from './native-ui.js';
 import { isInActiveChat } from './worldbook-manager.js';
 import { stopAiGenerationRequest } from './ai-preset-edit.js';
@@ -39,7 +43,8 @@ import {
 import {
   renderConfirmModal, renderModal, syncPreviewStatusUi, renderPreviewModal,
 } from './ui-views.js';
-import { groupsUiModule, renderGroupHtml, renderGroupItemsListHtml, updatePickerList } from './ui-groups.js';
+import { groupsUiModule, renderGroupHtml, renderGroupItemsListHtml, getGroupItemsLayoutClass, updatePickerList } from './ui-groups.js';
+import { groupToolsUiModule, renderQuickBarHtml, renderScenesBarHtml } from './ui-group-tools.js';
 import { snapshotsUiModule, updateSnapshotList } from './ui-snapshots.js';
 import { mergeDialogsUiModule } from './ui-merge-dialogs.js';
 import { mergePanelUiModule, updateDualMergeBody } from './ui-merge-panel.js';
@@ -73,6 +78,7 @@ const UI_MODULES = [
   mergeDialogsUiModule,
   mergePanelUiModule,
   groupsUiModule,
+  groupToolsUiModule,
   snapshotsUiModule,
   presetsUiModule,
   regexTestUiModule,
@@ -253,7 +259,7 @@ export function renderOrb() {
   const innerHtml = orbImg
     ? `<img class='td-orb-img ${orbFit === 'contain' ? 'fit-contain' : 'fit-cover'}' src='${escapeHtml(orbImg)}' alt='orb' />`
     : ICONS.deck;
-  orbEl.innerHTML = `<div class='td-orb-core'>${innerHtml}</div><span class='td-orb-badge-dot' aria-hidden='true'></span>`;
+  orbEl.innerHTML = `<div class='td-orb-core'>${innerHtml}</div><span class='td-orb-status-ring' aria-hidden='true'></span><span class='td-orb-badge-dot' aria-hidden='true'></span>`;
   repositionUI();
   scheduleOrbIdle();
 }
@@ -262,48 +268,71 @@ export function syncEntryStatesUI() {
   if (!panelMainEl || !state.panelOpen) return;
   const activeScheme = getActiveScheme();
 
-  panelMainEl.querySelectorAll('.td-item[data-item-key]').forEach((itemEl) => {
-    const k = itemEl.getAttribute('data-item-key');
-    const gid = itemEl.getAttribute('data-group-id');
+  panelMainEl.querySelectorAll("[data-action='toggle-entry'][data-item-key]").forEach((ctrlEl) => {
+    const k = ctrlEl.getAttribute('data-item-key');
+    const gid = ctrlEl.getAttribute('data-group-id');
     const found = gid ? findGroupNode(activeScheme.groups, gid) : null;
-    const refInGroup = found ? (found.group.items || []).find((it) => (it.key || makeItemKey(it)) === k) : null;
-    const entry = refInGroup
-      ? resolveGroupItemStatus(refInGroup, activeScheme).entry
-      : state.catalog.byKey.get(k);
+    const refInGroup = found ? getGroupEffectiveRefs(found.group).find((it) => it.key === k)?.ref : null;
+    const entry = refInGroup ? resolveGroupItemStatus(refInGroup, activeScheme).entry : state.catalog.byKey.get(k);
     const enabled = entry ? !!entry.enabled : false;
-    const sw = itemEl.querySelector('.td-switch');
-    if (sw) sw.classList.toggle('on', enabled);
-    const dot = itemEl.querySelector('.td-radio-dot');
+    if (ctrlEl.classList.contains('td-switch') || ctrlEl.classList.contains('td-chip-toggle') || ctrlEl.classList.contains('td-seg-opt')) {
+      ctrlEl.classList.toggle('on', enabled);
+    }
+    const dot = ctrlEl.querySelector('.td-radio-dot');
     if (dot) dot.classList.toggle('on', enabled);
   });
 
+  panelMainEl.querySelectorAll("[data-action='toggle-combo'][data-combo-id]").forEach((cbEl) => {
+    const gid = cbEl.getAttribute('data-group-id');
+    const cid = cbEl.getAttribute('data-combo-id');
+    const combo = (findGroupNode(activeScheme.groups, gid)?.group?.meta?.combos || []).find((c) => c.id === cid);
+    if (!combo) return;
+    const cst = getComboStatus(combo, activeScheme);
+    cbEl.classList.toggle('on', cst.state === 'on');
+    cbEl.classList.toggle('is-partial', cst.state === 'partial');
+    const metaEl = cbEl.querySelector('.td-chip-toggle-meta') || cbEl.closest('.td-item')?.querySelector('.td-count-tag');
+    if (metaEl) metaEl.textContent = `${cst.active}/${cst.valid}`;
+  });
+
+  panelMainEl.querySelectorAll('.td-scene-pill[data-scene-id]').forEach((pillEl) => {
+    const sid = pillEl.getAttribute('data-scene-id');
+    const gid = pillEl.getAttribute('data-group-id');
+    const list = gid ? (findGroupNode(activeScheme.groups, gid)?.group?.meta?.scenes || []) : (activeScheme.scenes || []);
+    const sc = list.find((s) => s.id === sid);
+    if (!sc) return;
+    const m = getSceneMatchStatus(sc, activeScheme);
+    pillEl.classList.toggle('is-exact', m === 'exact');
+    pillEl.classList.toggle('is-partial', m === 'partial');
+  });
+
   panelMainEl.querySelectorAll('.td-group[data-group-id]').forEach((groupEl) => {
-    const gid = groupEl.getAttribute('data-group-id');
-    const found = findGroupNode(activeScheme.groups, gid);
-    if (!found) return;
+    const found = findGroupNode(activeScheme.groups, groupEl.getAttribute('data-group-id'));
+    if (!found || found.group.meta?.kind === 'divider') return;
     const g = found.group;
-    const items = g.items || [];
-    let validCount = 0;
-    let activeCount = 0;
-    items.forEach((ref) => {
-      const entry = resolveGroupItemStatus(ref, activeScheme).entry;
-      if (entry) { validCount++; if (entry.enabled) activeCount++; }
-    });
+    const stats = getGroupSubtreeStats(g, activeScheme);
     const stickyTop = Array.from(groupEl.children).find((el) => el.classList.contains('td-group-sticky-top'));
     const headEl = stickyTop ? Array.from(stickyTop.children).find((el) => el.classList.contains('td-group-head')) : null;
-    if (headEl) {
-      const countEl = headEl.querySelector('.td-count-tag');
-      if (countEl) countEl.textContent = `${activeCount}/${items.length}`;
-      if (g.mode === 'multi') {
-        const groupSw = headEl.querySelector("[data-action='toggle-multi-group']");
-        const isSwitchOn = g.meta?.memoryToggle
-          ? (validCount > 0 && activeCount > 0)
-          : (validCount > 0 && activeCount === validCount);
-        if (groupSw) groupSw.classList.toggle('on', isSwitchOn);
-      }
+    if (!headEl) return;
+    const countEl = headEl.querySelector('.td-count-tag');
+    if (countEl) {
+      countEl.textContent = stats.hasChildren
+        ? (stats.directTotal > 0 ? `${stats.directActive}/${stats.directTotal} · 全${stats.active}/${stats.total}` : `全${stats.active}/${stats.total}`)
+        : `${stats.directActive}/${stats.directTotal}`;
+    }
+    if (g.mode === 'multi') {
+      const groupSw = headEl.querySelector("[data-action='toggle-multi-group']");
+      const cValid = g.meta?.cascadeChildren ? stats.valid : stats.directValid;
+      const cActive = g.meta?.cascadeChildren ? stats.active : stats.directActive;
+      if (groupSw) groupSw.classList.toggle('on', g.meta?.memoryToggle ? (cValid > 0 && cActive > 0) : (cValid > 0 && cActive === cValid));
     }
   });
 
+  const undoBtn = panelMainEl.querySelector("[data-role='gt-undo-btn']");
+  if (undoBtn) {
+    const info = getToggleUndoInfo();
+    undoBtn.style.display = info ? '' : 'none';
+    if (info) undoBtn.title = `撤销：${info.label}`;
+  }
   const statStrong = panelMainEl.querySelector('.td-stat-pill strong');
   if (statStrong) {
     statStrong.textContent = String(state.catalog.preset.filter((p) => !!p.enabled).length);
@@ -313,29 +342,85 @@ export function syncEntryStatesUI() {
   if (state.liteOpen) syncLiteEntryStatesUI();
 }
 
+function liteGroupMatchesFilter(group, q, enabledOnly, activeScheme) {
+  if (group.meta?.kind === 'divider') return !enabledOnly && (!q || String(group.name || '').toLowerCase().includes(q));
+  const effRefs = getGroupEffectiveRefs(group);
+  const combos = group.meta?.combos || [];
+  const nameHit = !q || String(group.name || '').toLowerCase().includes(q);
+  const anyItem = effRefs.some(({ ref, key }) => {
+    const st = resolveGroupItemStatus(ref, activeScheme);
+    if (enabledOnly && !st.entry?.enabled) return false;
+    const full = `${st.entry ? st.entry.name : (ref.name || ref.id || key)} ${getEntryAlias(key)}`.toLowerCase();
+    return !q || full.includes(q);
+  });
+  const anyCombo = combos.some((cb) => {
+    const cst = getComboStatus(cb, activeScheme);
+    if (enabledOnly && cst.state === 'off') return false;
+    return !q || `${cb.name} ${cb.alias || ''}`.toLowerCase().includes(q);
+  });
+  const anyChild = (group.children || []).some((cg) => liteGroupMatchesFilter(cg, q, enabledOnly, activeScheme));
+  if (q) return enabledOnly ? (anyItem || anyCombo || anyChild) : (nameHit || anyItem || anyCombo || anyChild);
+  return enabledOnly ? (anyItem || anyCombo || anyChild) : true;
+}
+
 function renderLiteGroupHtml(group, depth = 0) {
   const activeScheme = getActiveScheme();
-  const items = group.items || [];
+  const lq = (state.liteSearch || '').trim().toLowerCase();
+  const enabledOnly = !!state.liteEnabledOnly;
+  if ((lq || enabledOnly) && !liteGroupMatchesFilter(group, lq, enabledOnly, activeScheme)) return '';
+  if (group.meta?.kind === 'divider') {
+    const dStyle = group.meta?.color ? `style='color:${escapeHtml(group.meta.color)};'` : '';
+    return `<div class='td-lite-divider' ${dStyle}>${escapeHtml(group.name)}</div>`;
+  }
+  const effRefs = getGroupEffectiveRefs(group);
+  const combos = group.meta?.combos || [];
   const children = group.children || [];
   const isMulti = group.mode === 'multi';
   const isMemory = isMulti && !!group.meta?.memoryToggle;
-  let validCount = 0;
-  let activeCount = 0;
-  items.forEach((ref) => {
-    const entry = resolveGroupItemStatus(ref, activeScheme).entry;
-    if (entry) { validCount++; if (entry.enabled) activeCount++; }
-  });
-  const isAllActive = validCount > 0 && activeCount === validCount;
-  const isSwitchOn = isMemory ? (validCount > 0 && activeCount > 0) : isAllActive;
+  const layout = group.meta?.layout || 'list';
+  const isCompact = layout === 'chips' || layout === 'segmented';
+  const stats = getGroupSubtreeStats(group, activeScheme);
+  const cValid = group.meta?.cascadeChildren ? stats.valid : stats.directValid;
+  const cActive = group.meta?.cascadeChildren ? stats.active : stats.directActive;
+  const isSwitchOn = isMemory ? (cValid > 0 && cActive > 0) : (cValid > 0 && cActive === cValid);
+  const groupNameHit = !!lq && String(group.name || '').toLowerCase().includes(lq);
 
-  const itemsHtml = items.map((ref) => {
+  const visibleCombos = combos.filter((cb) => {
+    const cst = getComboStatus(cb, activeScheme);
+    if (enabledOnly && cst.state === 'off') return false;
+    return !lq || groupNameHit || `${cb.name} ${cb.alias || ''}`.toLowerCase().includes(lq);
+  });
+  const visibleRefs = effRefs.filter(({ ref, key }) => {
+    const st = resolveGroupItemStatus(ref, activeScheme);
+    if (enabledOnly && !st.entry?.enabled) return false;
+    return !lq || groupNameHit || `${st.entry ? st.entry.name : (ref.name || ref.id || key)} ${getEntryAlias(key)}`.toLowerCase().includes(lq);
+  });
+
+  const combosHtml = visibleCombos.map((cb) => {
+    const cst = getComboStatus(cb, activeScheme);
+    const label = cb.alias || cb.name;
+    const cls = cst.state === 'on' ? 'on' : (cst.state === 'partial' ? 'is-partial' : '');
+    if (isCompact) {
+      return `<button type='button' class='${layout === 'segmented' ? 'td-seg-opt' : 'td-chip-toggle'} is-combo td-lite-chip ${cls}' data-action='lite-toggle-combo' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}' title='${escapeHtml(cb.name)} (${cst.active}/${cst.valid})'><span class='td-chip-toggle-dot'></span><span class='td-chip-toggle-name'>${escapeHtml(label)}</span></button>`;
+    }
+    return `
+      <div class='td-lite-item is-combo' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}'>
+        <span class='td-lite-item-name' title='${escapeHtml(cb.name)}'>⚡ ${escapeHtml(label)}</span>
+        <button type='button' class='td-switch sm ${cls}' data-action='lite-toggle-combo' data-group-id='${escapeHtml(group.id)}' data-combo-id='${escapeHtml(cb.id)}'></button>
+      </div>`;
+  }).join('');
+
+  const itemsHtml = visibleRefs.map(({ ref, key: k }) => {
     const st = resolveGroupItemStatus(ref, activeScheme);
     const entry = st.entry;
-    const k = st.key;
     const enabled = entry ? !!entry.enabled : false;
     const name = entry ? entry.name : (ref.name || ref.id || ref.uid || k);
     const displayName = getEntryAlias(k) || name;
     const unavailable = !entry;
+    const locked = isItemLockedInGroup(group, k);
+    if (isCompact) {
+      return `<button type='button' class='${layout === 'segmented' ? 'td-seg-opt' : 'td-chip-toggle'} td-lite-chip ${enabled ? 'on' : ''} ${!isMulti ? 'is-single' : ''} ${locked ? 'is-locked' : ''}' data-action='lite-toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''} title='${escapeHtml(name)}${locked ? '（已锁定）' : ''}'>${layout === 'chips' ? "<span class='td-chip-toggle-dot'></span>" : ''}<span class='td-chip-toggle-name'>${escapeHtml(displayName)}</span>${locked ? "<span class='td-lock-glyph'>🔒</span>" : ''}</button>`;
+    }
     const previewBtn = !unavailable
       ? `<button type='button' class='td-icon-btn td-lite-preview-btn' data-action='lite-preview-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' title='预览条目'>${ICONS.eye}</button>`
       : '';
@@ -343,8 +428,8 @@ function renderLiteGroupHtml(group, depth = 0) {
       ? `<button type='button' class='td-switch sm ${enabled ? 'on' : ''}' data-action='lite-toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''}></button>`
       : `<button type='button' class='td-radio-btn' data-action='lite-toggle-entry' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}' ${unavailable ? 'disabled' : ''}><span class='td-radio-dot ${enabled ? 'on' : ''}'></span></button>`;
     return `
-      <div class='td-lite-item ${unavailable ? 'is-disabled' : ''}' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>
-        <span class='td-lite-item-name' title='${escapeHtml(name)}'>${escapeHtml(displayName)}</span>
+      <div class='td-lite-item ${unavailable ? 'is-disabled' : ''} ${locked ? 'is-locked' : ''}' data-group-id='${escapeHtml(group.id)}' data-item-key='${escapeHtml(k)}'>
+        <span class='td-lite-item-name' title='${escapeHtml(name)}'>${locked ? '🔒 ' : ''}${escapeHtml(displayName)}</span>
         ${previewBtn}
         ${ctrl}
       </div>`;
@@ -353,20 +438,33 @@ function renderLiteGroupHtml(group, depth = 0) {
   const childrenHtml = children.length > 0
     ? `<div class='td-lite-children'>${children.map((cg) => renderLiteGroupHtml(cg, depth + 1)).join('')}</div>`
     : '';
+  const bodyItems = combosHtml || itemsHtml
+    ? (isCompact ? `<div class='td-lite-items ${layout === 'segmented' ? 'is-segmented' : 'is-chips'}'>${combosHtml}${itemsHtml}</div>` : `${combosHtml}${itemsHtml}`)
+    : (children.length === 0 ? `<div class='td-lite-empty'>暂无条目</div>` : '');
+  const cntText = stats.hasChildren && stats.directTotal === 0 ? `全${stats.active}/${stats.total}` : `${stats.directActive}/${stats.directTotal}`;
+  const gColor = group.meta?.color || '';
+  const gStyle = gColor ? `style='border-left:3px solid ${escapeHtml(gColor)};'` : '';
+  const isCollapsed = !!group.collapsed && !lq && !enabledOnly;
 
   return `
-    <div class='td-lite-group ${depth > 0 ? 'is-nested' : ''} ${group.collapsed ? 'collapsed' : ''}' data-group-id='${escapeHtml(group.id)}'>
+    <div class='td-lite-group ${depth > 0 ? 'is-nested' : ''} ${isCollapsed ? 'collapsed' : ''}' data-group-id='${escapeHtml(group.id)}' ${gStyle}>
       <div class='td-lite-group-head' style='--td-lite-sticky-z:${10 + Math.min(depth, 6) * 2};' data-action='lite-toggle-collapse' data-group-id='${escapeHtml(group.id)}'>
         <span class='td-chevron'>${ICONS.chevron}</span>
         <span class='td-lite-group-name' title='${escapeHtml(group.name)}'>${escapeHtml(group.name)}</span>
-        <span class='td-lite-count'>${activeCount}/${items.length}</span>
+        <span class='td-lite-count'>${cntText}</span>
         ${isMulti ? `<button type='button' class='td-switch sm ${isSwitchOn ? 'on' : ''}' data-action='lite-toggle-multi-group' data-group-id='${escapeHtml(group.id)}' data-stop-collapse='1'></button>` : ''}
       </div>
-      <div class='td-lite-group-body'>
-        ${itemsHtml || (children.length === 0 ? `<div class='td-lite-empty'>暂无条目</div>` : '')}
-        ${childrenHtml}
-      </div>
+      <div class='td-lite-group-body'>${bodyItems}${childrenHtml}</div>
     </div>`;
+}
+
+function buildLiteBodyHtml() {
+  const activeScheme = getActiveScheme();
+  if (activeScheme.groups.length === 0) {
+    return `<div class='td-lite-empty' style='padding:18px 8px;'>当前方案暂无分组，点右上角展开完整版添加</div>`;
+  }
+  const html = activeScheme.groups.map((g) => renderLiteGroupHtml(g, 0)).join('');
+  return html.trim() ? html : `<div class='td-lite-empty' style='padding:14px 8px;'>当前搜索或筛选下无匹配项</div>`;
 }
 
 export function renderLitePanel() {
@@ -376,60 +474,87 @@ export function renderLitePanel() {
     liteEl.innerHTML = '';
     return;
   }
+  const vis = getVisibleSchemes(state.presetName);
   const activeScheme = getActiveScheme();
-  const groupsHtml = activeScheme.groups.length > 0
-    ? activeScheme.groups.map((g) => renderLiteGroupHtml(g, 0)).join('')
-    : `<div class='td-lite-empty' style='padding:18px 8px;'>当前方案暂无分组，可点击右上角展开完整版添加</div>`;
+  const undoInfo = getToggleUndoInfo();
+  const schemeHtml = vis.schemes.length > 1
+    ? `<select class='td-select td-lite-scheme-sel' id='td-lite-scheme-select' title='切换方案'>${vis.schemes.map((s) => `<option value='${escapeHtml(s.id)}' ${s.id === activeScheme.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}</select>`
+    : `<span class='td-lite-title'>${escapeHtml(activeScheme.name)}</span>`;
+  const scenesHtml = renderScenesBarHtml(activeScheme.scenes || [], null, activeScheme);
+  const searchBarHtml = state.liteSearchOpen
+    ? `<div class='td-lite-search-row'><div class='td-search-input-wrap'><input type='text' class='td-search-input td-lite-search-inp' id='td-lite-search-input' placeholder='搜索组名/条目/别名...' value='${escapeHtml(state.liteSearch || '')}' />${state.liteSearch ? `<button type='button' class='td-search-clear' data-action='lite-clear-search'>${ICONS.close}</button>` : ''}</div></div>`
+    : '';
 
   liteEl.innerHTML = `
     <div class='td-lite-head'>
-      <button type='button' class='td-icon-btn' data-action='lite-open-aliases' style='margin-right:auto;' title='条目短别名管理（含 AI 一键精简）'>${ICONS.sparkles}</button>
+      ${schemeHtml}
+      <button type='button' class='td-icon-btn ${undoInfo ? '' : 'is-hidden-btn'}' data-action='gt-undo-toggle' data-role='lite-undo-btn' style='${undoInfo ? '' : 'display:none;'}' title='${undoInfo ? `撤销：${escapeHtml(undoInfo.label)}` : '撤销上次开关'}'>${ICONS.undo}</button>
+      <button type='button' class='td-icon-btn ${state.liteSearchOpen || state.liteSearch ? 'is-active' : ''}' data-action='lite-toggle-search' title='搜索条目'>${ICONS.code}</button>
+      <button type='button' class='td-icon-btn ${state.liteEnabledOnly ? 'is-active' : ''}' data-action='lite-toggle-enabled-only' title='仅看已启用'>${ICONS.check}</button>
+      <button type='button' class='td-icon-btn' data-action='open-alias-manager' title='条目短别名管理（含 AI 一键精简）'>${ICONS.edit}</button>
       <button type='button' class='td-icon-btn' data-action='lite-open-full' title='展开完整控制台'>${ICONS.maximize}</button>
       <button type='button' class='td-icon-btn' data-action='lite-close' title='收起'>${ICONS.close}</button>
     </div>
-    <div class='td-lite-body td-scroll'>${groupsHtml}</div>`;
+    ${searchBarHtml}
+    ${scenesHtml}
+    <div class='td-lite-body td-scroll'>${buildLiteBodyHtml()}</div>`;
   liteEl.classList.add('is-open');
   bindLiteStickyScroll();
   updateLiteStickyHeaders();
-  requestAnimationFrame(() => {
-    positionLitePanel();
-    updateLiteStickyHeaders();
-  });
+  requestAnimationFrame(() => { positionLitePanel(); updateLiteStickyHeaders(); });
 }
 
 export function syncLiteEntryStatesUI() {
   if (!liteEl || !state.liteOpen) return;
   const activeScheme = getActiveScheme();
-  liteEl.querySelectorAll('.td-lite-item[data-item-key]').forEach((el) => {
-    const k = el.getAttribute('data-item-key');
-    const gid = el.getAttribute('data-group-id');
+  const undoBtn = liteEl.querySelector("[data-role='lite-undo-btn']");
+  if (undoBtn) {
+    const info = getToggleUndoInfo();
+    undoBtn.style.display = info ? '' : 'none';
+    if (info) undoBtn.title = `撤销：${info.label}`;
+  }
+  liteEl.querySelectorAll("[data-action='lite-toggle-entry'][data-item-key]").forEach((ctrlEl) => {
+    const k = ctrlEl.getAttribute('data-item-key');
+    const gid = ctrlEl.getAttribute('data-group-id');
     const found = gid ? findGroupNode(activeScheme.groups, gid) : null;
-    const refInGroup = found ? (found.group.items || []).find((it) => (it.key || makeItemKey(it)) === k) : null;
+    const refInGroup = found ? getGroupEffectiveRefs(found.group).find((it) => it.key === k)?.ref : null;
     const entry = refInGroup ? resolveGroupItemStatus(refInGroup, activeScheme).entry : state.catalog.byKey.get(k);
     const enabled = entry ? !!entry.enabled : false;
-    el.querySelector('.td-switch')?.classList.toggle('on', enabled);
-    el.querySelector('.td-radio-dot')?.classList.toggle('on', enabled);
+    if (ctrlEl.classList.contains('td-switch') || ctrlEl.classList.contains('td-chip-toggle') || ctrlEl.classList.contains('td-seg-opt')) {
+      ctrlEl.classList.toggle('on', enabled);
+    }
+    ctrlEl.querySelector('.td-radio-dot')?.classList.toggle('on', enabled);
+  });
+  liteEl.querySelectorAll("[data-action='lite-toggle-combo'][data-combo-id]").forEach((cbEl) => {
+    const gid = cbEl.getAttribute('data-group-id');
+    const cid = cbEl.getAttribute('data-combo-id');
+    const combo = (findGroupNode(activeScheme.groups, gid)?.group?.meta?.combos || []).find((c) => c.id === cid);
+    if (!combo) return;
+    const cst = getComboStatus(combo, activeScheme);
+    cbEl.classList.toggle('on', cst.state === 'on');
+    cbEl.classList.toggle('is-partial', cst.state === 'partial');
+  });
+  liteEl.querySelectorAll('.td-scene-pill[data-scene-id]').forEach((pillEl) => {
+    const sc = (activeScheme.scenes || []).find((s) => s.id === pillEl.getAttribute('data-scene-id'));
+    if (!sc) return;
+    const m = getSceneMatchStatus(sc, activeScheme);
+    pillEl.classList.toggle('is-exact', m === 'exact');
+    pillEl.classList.toggle('is-partial', m === 'partial');
   });
   liteEl.querySelectorAll('.td-lite-group[data-group-id]').forEach((grpEl) => {
-    const gid = grpEl.getAttribute('data-group-id');
-    const found = findGroupNode(activeScheme.groups, gid);
-    if (!found) return;
+    const found = findGroupNode(activeScheme.groups, grpEl.getAttribute('data-group-id'));
+    if (!found || found.group.meta?.kind === 'divider') return;
     const g = found.group;
-    const items = g.items || [];
-    let validCount = 0;
-    let activeCount = 0;
-    items.forEach((ref) => {
-      const entry = resolveGroupItemStatus(ref, activeScheme).entry;
-      if (entry) { validCount++; if (entry.enabled) activeCount++; }
-    });
+    const stats = getGroupSubtreeStats(g, activeScheme);
     const headEl = Array.from(grpEl.children).find((el) => el.classList.contains('td-lite-group-head'));
     if (!headEl) return;
     const cntEl = headEl.querySelector('.td-lite-count');
-    if (cntEl) cntEl.textContent = `${activeCount}/${items.length}`;
+    if (cntEl) cntEl.textContent = stats.hasChildren && stats.directTotal === 0 ? `全${stats.active}/${stats.total}` : `${stats.directActive}/${stats.directTotal}`;
     if (g.mode === 'multi') {
       const sw = headEl.querySelector("[data-action='lite-toggle-multi-group']");
-      const on = g.meta?.memoryToggle ? (validCount > 0 && activeCount > 0) : (validCount > 0 && activeCount === validCount);
-      sw?.classList.toggle('on', on);
+      const cValid = g.meta?.cascadeChildren ? stats.valid : stats.directValid;
+      const cActive = g.meta?.cascadeChildren ? stats.active : stats.directActive;
+      sw?.classList.toggle('on', g.meta?.memoryToggle ? (cValid > 0 && cActive > 0) : (cValid > 0 && cActive === cValid));
     }
   });
 }
@@ -461,15 +586,18 @@ function updateGroupItemsDom(groupId) {
   const bodyEl = Array.from(groupEl.children).find((el) => el.classList.contains('td-group-body'));
   if (!bodyEl) return;
   let itemsBox = Array.from(bodyEl.children).find((el) => el.classList.contains('td-group-items'));
+  const layoutCls = getGroupItemsLayoutClass(found.group);
   const html = renderGroupItemsListHtml(found.group);
   if (itemsBox) {
+    itemsBox.className = `td-group-items ${layoutCls}`.trim();
     itemsBox.innerHTML = html;
   } else if (html) {
     itemsBox = document.createElement('div');
-    itemsBox.className = 'td-group-items';
+    itemsBox.className = `td-group-items ${layoutCls}`.trim();
     itemsBox.setAttribute('data-group-id', groupId);
     itemsBox.innerHTML = html;
-    bodyEl.insertBefore(itemsBox, bodyEl.firstChild);
+    const childrenEl = Array.from(bodyEl.children).find((el) => el.classList.contains('td-group-children'));
+    bodyEl.insertBefore(itemsBox, childrenEl || null);
   }
   const q = (state.groupSearch[groupId] || '').trim();
   if (q) groupEl.classList.remove('collapsed');
@@ -547,13 +675,25 @@ function buildGroupListHtml() {
       <div class='td-empty'>
         <div class='td-empty-icon'>${ICONS.layers}</div>
         <div class='td-empty-title'>方案「${escapeHtml(activeScheme.name)}」暂无分组</div>
-        <div class='td-empty-desc'>点击右上角管理栏或工具箱图标，即可新建分组、管理预设与世界书、对比缝合或查看快照日志。</div>
-        <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建第一个分组</button>
+        <div class='td-empty-desc'>可手动新建分组，或使用「一键智能建组」直接从预设/脚本文件夹/世界书/正则生成。</div>
+        <div style='display:flex;gap:8px;flex-wrap:wrap;justify-content:center;'>
+          <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建分组</button>
+          <button class='td-btn' data-action='gt-open-smart-build'>${ICONS.layers} 智能建组</button>
+        </div>
+      </div>`;
+  }
+  const rendered = activeScheme.groups.map((g) => renderGroupHtml(g, 0)).join('');
+  if (!rendered.trim()) {
+    return `
+      <div class='td-empty'>
+        <div class='td-empty-title'>未找到匹配的分组或条目</div>
+        <div class='td-empty-desc'>当前搜索或筛选条件下没有命中项。</div>
+        <button class='td-btn' data-action='gt-reset-global-filter'>清空搜索与筛选</button>
       </div>`;
   }
   return `
     <div class='td-root-dropzone' data-root-pos='top'>拖至此处放到顶部（设为顶级分组）</div>
-    ${activeScheme.groups.map((g) => renderGroupHtml(g, 0)).join('')}
+    ${rendered}
     <div class='td-root-dropzone' data-root-pos='bottom'>拖至此处放到底部（设为顶级分组）</div>`;
 }
 
@@ -642,6 +782,16 @@ export function renderMain() {
           <button class='td-btn primary' data-action='new-group'>${ICONS.plus} 新建分组</button>
         </div>
       </div>
+      <div class='td-gp-prefs-row'>
+        <button type='button' class='td-chip sm ${state.store.settings.groupPanel?.showQuickBar !== false ? 'active' : ''}' data-action='gt-toggle-quickbar'>快捷条</button>
+        <button type='button' class='td-chip sm ${state.store.settings.groupPanel?.useAliasInMain ? 'active' : ''}' data-action='gt-toggle-use-alias'>主面板短别名</button>
+        <button type='button' class='td-chip sm' data-action='gt-cycle-chip-cols'>矩阵列:${{ auto: '自动', 2: '2列', 3: '3列' }[String(state.store.settings.groupPanel?.chipCols || 'auto')]}</button>
+        <button type='button' class='td-chip sm' data-action='open-alias-manager'>短别名</button>
+        <button type='button' class='td-chip sm' data-action='gt-open-scenes'>场景</button>
+        <button type='button' class='td-chip sm' data-action='gt-open-smart-build'>智能建组</button>
+        <button type='button' class='td-chip sm' data-action='gt-open-issues'>诊断</button>
+        <button type='button' class='td-chip sm' data-action='gt-open-io' data-kind='scheme'>导入导出</button>
+      </div>
       ${activeSources.length > 0 ? `
         <div class='td-scheme-sources-row'>
           <span class='td-scheme-sources-label'>来源</span>
@@ -654,6 +804,8 @@ export function renderMain() {
           </div>
         </div>` : ''}
     </div>
+    ${renderQuickBarHtml()}
+    ${renderScenesBarHtml(activeScheme.scenes || [], null, activeScheme)}
     <div class='td-body'>${buildGroupListHtml()}</div>`;
 
   const nextBody = panelMainEl.querySelector('.td-body');
@@ -1050,9 +1202,30 @@ function handleRootClick(e) {
 
   if (action === 'lite-close') { setLiteOpen(false); return; }
   if (action === 'lite-open-full') { setLiteOpen(false); setPanelOpen(true); return; }
-  if (action === 'lite-open-aliases') {
+  if (action === 'lite-open-aliases' || action === 'open-alias-manager') {
     state.selectPopup = { type: 'entryAliasManager', drafts: null, aiLoading: false };
     renderSelectPopup();
+    return;
+  }
+  if (action === 'lite-toggle-search') {
+    state.liteSearchOpen = !state.liteSearchOpen;
+    if (!state.liteSearchOpen) state.liteSearch = '';
+    renderLitePanel();
+    if (state.liteSearchOpen) liteEl?.querySelector('#td-lite-search-input')?.focus();
+    return;
+  }
+  if (action === 'lite-clear-search') {
+    state.liteSearch = '';
+    const inp = liteEl?.querySelector('#td-lite-search-input');
+    if (inp) { inp.value = ''; inp.focus(); }
+    actionEl.remove();
+    const b = liteEl?.querySelector('.td-lite-body');
+    if (b) { b.innerHTML = buildLiteBodyHtml(); updateLiteStickyHeaders(); }
+    return;
+  }
+  if (action === 'lite-toggle-enabled-only') {
+    state.liteEnabledOnly = !state.liteEnabledOnly;
+    renderLitePanel();
     return;
   }
   if (action === 'lite-preview-entry') {
@@ -1100,6 +1273,15 @@ function handleRootClick(e) {
     e.stopPropagation();
     const gid = actionEl.getAttribute('data-group-id');
     const task = toggleMultiGroupAll(gid);
+    syncLiteEntryStatesUI();
+    task.then(() => syncLiteEntryStatesUI());
+    return;
+  }
+  if (action === 'lite-toggle-combo') {
+    e.stopPropagation();
+    const gid = actionEl.getAttribute('data-group-id');
+    const cid = actionEl.getAttribute('data-combo-id');
+    const task = toggleComboInGroup(gid, cid);
     syncLiteEntryStatesUI();
     task.then(() => syncLiteEntryStatesUI());
     return;
@@ -1264,6 +1446,26 @@ function handleRootClick(e) {
 
 function handleRootInput(e) {
   if (!e.target) return;
+  if (e.target.id === 'td-lite-search-input') {
+    state.liteSearch = e.target.value;
+    const wrap = e.target.parentElement;
+    if (wrap) {
+      let clr = wrap.querySelector('.td-search-clear');
+      if (e.target.value && !clr) {
+        clr = document.createElement('button');
+        clr.type = 'button'; clr.className = 'td-search-clear';
+        clr.setAttribute('data-action', 'lite-clear-search');
+        clr.innerHTML = ICONS.close;
+        wrap.appendChild(clr);
+      } else if (!e.target.value && clr) clr.remove();
+    }
+    clearTimeout(e.target._tdLiteSTimer);
+    e.target._tdLiteSTimer = setTimeout(() => {
+      const b = liteEl?.querySelector('.td-lite-body');
+      if (b) { b.innerHTML = buildLiteBodyHtml(); updateLiteStickyHeaders(); requestAnimationFrame(() => positionLitePanel()); }
+    }, 120);
+    return;
+  }
   if ((previewLayerEl && previewLayerEl.contains(e.target)) || (selectLayerEl && selectLayerEl.contains(e.target))) {
     const esContainer = e.target.closest('.td-modal') || previewLayerEl;
     if (handleEditorSearchInput(e, esContainer)) return;
@@ -1482,6 +1684,9 @@ function handleRootKeydown(e) {
     else if (e.target.id === 'td-comp-fact-input') {
       selectLayerEl.querySelector("[data-action='comp-fact-add']")?.click();
     }
+    else if (e.target.id === 'td-gt-scene-name') {
+      selectLayerEl.querySelector("[data-action='gt-scene-save']")?.click();
+    }
   }
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && e.target?.id === 'td-note-quick-input') {
     e.preventDefault();
@@ -1641,6 +1846,15 @@ export function cleanupDOM() {
     try { job.abortController?.abort(); } catch (e) {}
     if (job.generationId) stopAiGenerationRequest(job.generationId);
     state.aliasAiJob = null;
+  }
+  if (state.groupAiJob) {
+    const job = state.groupAiJob;
+    job.cancelled = true;
+    job.loading = false;
+    if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
+    try { job.abortController?.abort(); } catch (e) {}
+    if (job.generationId) stopAiGenerationRequest(job.generationId);
+    state.groupAiJob = null;
   }
   if (state.tagRepairJob) {
     const job = state.tagRepairJob;

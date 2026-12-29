@@ -15,7 +15,7 @@ import {
 } from './api-monitor-utils.js';
 import {
   initAutoRetryHooks, getAutoRetryConfig, getAutoRetryCount, getLastManualStopAt,
-  markManualStop, cancelAutoRetry, classifyRetryKind, formatAutoRetryReason,
+  isAutoRetryPending, markManualStop, cancelAutoRetry, classifyRetryKind, formatAutoRetryReason,
   stopMainChatForTimeoutRetry, retryMainChatRequest, executeAutoRetryNow,
   scheduleAutoRetry, onAutoRetryGenStarted,
 } from './api-auto-retry.js';
@@ -115,6 +115,9 @@ initAutoRetryHooks({
   showBubble: (payload, autoHideMs) => showOrbBubble(payload, autoHideMs),
   updateBubbleText: (reqId, msg, title) => updateActiveBubbleText(reqId, msg, title),
   hideBubble: () => hideOrbBubble(),
+  hideRetryBubble: () => {
+    if (currentBubble?.canCancelRetry) hideOrbBubble();
+  },
   snapshotRecord: (rec) => snapshotRecord(rec),
 });
 
@@ -699,14 +702,15 @@ function runWatchdogTick() {
       if (elapsedSec >= effectiveSlowSec) {
         const retryCfg = getAutoRetryConfig();
         if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && getAutoRetryCount() < retryCfg.maxRetries && Date.now() - getLastManualStopAt() >= 3000) {
-          rec.slowWarned = true;
-          rec.outcome = 'warn';
-          rec.errorText = `首响超时 (${elapsedSec}s)，已触发自动重试`;
-          rec.stoppedForRetry = true;
-          stopMainChatForTimeoutRetry();
-          finishRequest(rec, false);
-          scheduleAutoRetry(rec, `首响超时 (${elapsedSec}s)`, 'timeout');
-          return;
+          if (scheduleAutoRetry(rec, `首响超时 (${elapsedSec}s)`, 'timeout')) {
+            rec.slowWarned = true;
+            rec.outcome = 'warn';
+            rec.errorText = `首响超时 (${elapsedSec}s)，已触发自动重试`;
+            rec.stoppedForRetry = true;
+            stopMainChatForTimeoutRetry();
+            finishRequest(rec, false);
+            return;
+          }
         }
         const modeTip = rec.expectStream === false ? '（非流式，阈值已放宽2倍）' : '';
         const msg = `等了 ${elapsedSec}s 还没回音${modeTip}，渠道可能卡住了，要及时止损吗？`;
@@ -736,14 +740,15 @@ function runWatchdogTick() {
       if (idleSec >= stallSec) {
         const retryCfg = getAutoRetryConfig();
         if (rec.isMainChat && !rec.isMock && retryCfg.enabled && retryCfg.onTimeout && getAutoRetryCount() < retryCfg.maxRetries && Date.now() - getLastManualStopAt() >= 3000) {
-          rec.stallWarned = true;
-          rec.outcome = 'warn';
-          rec.errorText = `流式停滞 (${idleSec}s)，已触发自动重试`;
-          rec.stoppedForRetry = true;
-          stopMainChatForTimeoutRetry();
-          finishRequest(rec, false);
-          scheduleAutoRetry(rec, `流式停滞 (${idleSec}s)`, 'timeout');
-          return;
+          if (scheduleAutoRetry(rec, `流式停滞 (${idleSec}s)`, 'timeout')) {
+            rec.stallWarned = true;
+            rec.outcome = 'warn';
+            rec.errorText = `流式停滞 (${idleSec}s)，已触发自动重试`;
+            rec.stoppedForRetry = true;
+            stopMainChatForTimeoutRetry();
+            finishRequest(rec, false);
+            return;
+          }
         }
         const metricsSub = formatLiveMetricsText(rec, now);
         const msg = (rec.reasoningLen > 0 && rec.textLen === 0)
@@ -853,15 +858,16 @@ function finishRequest(rec, wasAbort = false) {
   if (!rec || rec.finished) return;
   rec.finished = true;
   rec.endedAt = Date.now();
-  if (wasAbort) {
+  const effectiveAbort = wasAbort && !rec.stoppedForRetry;
+  if (effectiveAbort) {
     rec.aborted = true;
     rec.outcome = 'abort';
   }
   activeRequests.delete(rec.id);
   stopWatchdogIfIdle();
 
-  if (!wasAbort && !rec.stoppedForRetry) checkCompletionSignals(rec);
-  if (rec.isMainChat && !wasAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300) {
+  if (!effectiveAbort && !rec.stoppedForRetry) checkCompletionSignals(rec);
+  if (rec.isMainChat && !effectiveAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300 && !isAutoRetryPending()) {
     cancelAutoRetry(true);
   }
   if (!rec.outcome) {
@@ -874,7 +880,7 @@ function finishRequest(rec, wasAbort = false) {
       channelKey: rec.channelKey,
       label: rec.channelLabel,
       originKind: rec.isMainChat ? 'host' : 'ext',
-      status: wasAbort ? 'abort' : (rec.errorAlerted ? 'error' : 'ok'),
+      status: effectiveAbort ? 'abort' : (rec.errorAlerted ? 'error' : 'ok'),
       totalTokens: (rec.estPromptTokens || 0) + compTok,
       ts: rec.startedAt,
     });
@@ -890,7 +896,7 @@ function finishRequest(rec, wasAbort = false) {
       currentBubble.canRetry = !!rec.isMainChat;
       currentBubble.record = snapshotRecord(rec);
       renderOrbBubble();
-    } else if (!wasAbort) {
+    } else if (!effectiveAbort && !rec.stoppedForRetry) {
       hideOrbBubble();
     }
   }
@@ -1262,8 +1268,8 @@ function stopAllActiveGenerations() {
   }, 2600);
 }
 
-export function onApiMonitorGenStarted(type = '') {
-  onAutoRetryGenStarted(type);
+export function onApiMonitorGenStarted(type = '', options = null, dryRun = false) {
+  onAutoRetryGenStarted(type, options, dryRun);
   syncOrbStatusRing();
 }
 
@@ -1579,7 +1585,12 @@ export const apiMonitorUiModule = {
 
   handleClick(e, actionEl, action) {
     if (action === 'apimon-close') {
-      hideOrbBubble();
+      if (currentBubble?.canCancelRetry && isAutoRetryPending()) {
+        cancelAutoRetry(true);
+        notify('info', '已取消自动重试', { skipLog: true });
+      } else {
+        hideOrbBubble();
+      }
       return true;
     }
     if (action === 'apimon-stop') {
@@ -1609,6 +1620,7 @@ export const apiMonitorUiModule = {
       return true;
     }
     if (action === 'apimon-retry') {
+      cancelAutoRetry(true);
       retryMainChatRequest();
       return true;
     }

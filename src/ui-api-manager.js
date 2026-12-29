@@ -397,7 +397,7 @@ function renderApiEditPopup(sp, selectLayerEl) {
   const models = Array.isArray(sp.fetchedModels) ? sp.fetchedModels : [];
   const lockedBackend = sp.keyStorage !== 'session' && isApiSecretsLocked();
   const modelPickerHtml = models.length > 0
-    ? `<select class='td-select' id='td-api-model-pick' style='width:100%;height:32px;font-size:12px;margin-top:4px;'>
+    ? `<select class='td-select' id='td-api-model-pick' style='margin-top:4px;'>
          <option value=''>— 从已拉取的 ${models.length} 个模型中选择 —</option>
          ${models.map((m) => `<option value='${escapeHtml(m)}' ${m === sp.model ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
        </select>`

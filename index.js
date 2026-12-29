@@ -3,7 +3,7 @@ import {
   state, loadStore, enqueueBackendLogPersist, flushBackendLogQueue,
   enqueueBackendHostLogPersist, flushBackendHostLogQueue,
 } from './src/store.js';
-import { refreshAllCatalogs } from './src/catalog.js';
+import { refreshAllCatalogs, applyAutoBoundSceneOnChatChange } from './src/catalog.js';
 import {
   syncNativePresetCollapse, syncNativeToastHook, scheduleChatScrollToBottom,
   onTavernChatChanged, onTavernGenerationStarted, onTavernMessageReceived,
@@ -25,6 +25,7 @@ let booted = false;
 let initialSynced = false;
 let syncing = false;
 let syncQueued = false;
+let pendingChatSceneAuto = true;
 
 async function syncAndRefresh() {
   if (syncing) {
@@ -54,6 +55,10 @@ async function syncAndRefresh() {
       if (st?.getCurrentChatId?.() || st?.chatId) {
         scheduleChatScrollToBottom();
       }
+    }
+    if (pendingChatSceneAuto) {
+      pendingChatSceneAuto = false;
+      await applyAutoBoundSceneOnChatChange(false);
     }
     if (state.modal?.type === 'presetManager') state.modal._summaryCache = null;
     if (state.modal?.type === 'characterManager') state.modal._charsCache = null;
@@ -112,8 +117,16 @@ function bindTavernEvents() {
     et.CHAT_CHANGED,
   ].filter(Boolean).forEach((evt) => es.on(evt, debouncedSync));
 
-  if (et.CHAT_CHANGED) es.on(et.CHAT_CHANGED, () => onTavernChatChanged());
-  if (et.GENERATION_STARTED) es.on(et.GENERATION_STARTED, (type) => { onTavernGenerationStarted(); onApiMonitorGenStarted(type); });
+  if (et.CHAT_CHANGED) es.on(et.CHAT_CHANGED, () => {
+    pendingChatSceneAuto = true;
+    onTavernChatChanged();
+  });
+  if (et.GENERATION_STARTED) {
+    es.on(et.GENERATION_STARTED, (type, options, dryRun) => {
+      if (!dryRun) onTavernGenerationStarted();
+      onApiMonitorGenStarted(type, options, dryRun);
+    });
+  }
   if (et.MESSAGE_RECEIVED) es.on(et.MESSAGE_RECEIVED, (msgId, type) => onTavernMessageReceived(msgId, type));
   if (et.CHARACTER_MESSAGE_RENDERED) {
     es.on(et.CHARACTER_MESSAGE_RENDERED, (msgId) => onTavernCharacterMessageRendered(msgId));

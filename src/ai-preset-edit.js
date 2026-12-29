@@ -1770,3 +1770,184 @@ export async function runAiTagRepair({
   });
   return { rawReply: replyText, repairedText };
 }
+
+export async function runAiGenerateGroups({
+  items = [],
+  instruction = '',
+  includeSummary = false,
+  generateAliases = false,
+  apiCfg,
+  generationId,
+  signal,
+}) {
+  const validItems = (Array.isArray(items) ? items : [])
+    .filter((it) => it && it.key && it.ref)
+    .map((it, idx) => ({
+      idx,
+      key: it.key,
+      ref: it.ref,
+      type: it.type || it.ref.type || 'preset',
+      name: String(it.name || it.key).trim(),
+      enabled: !!it.enabled,
+      folder: String(it.folder || '').trim(),
+      brief: includeSummary ? String(it.brief || '').trim().slice(0, 80) : '',
+    }));
+  if (validItems.length === 0) throw new Error('所选来源下没有可用于规划分组的条目');
+
+  const compactInput = validItems.map((it) => {
+    const row = { idx: it.idx, name: it.name, type: it.type, on: it.enabled ? 1 : 0 };
+    if (it.folder) row.folder = it.folder;
+    if (includeSummary && it.brief) row.brief = it.brief;
+    return row;
+  });
+
+  const cleanInst = String(instruction || '').trim();
+  const systemPrompt = [
+    '你是一个专业的 SillyTavern (酒馆) 控制台分组架构规划助手。',
+    '你会收到一份条目清单（仅含 idx、name、type、on 及可选 folder/brief），请结合用户偏好将其科学地归类为易用的控制分组。',
+    '输出要求（必须严格遵守）：',
+    '1. 仅输出合法 JSON 对象（推荐置于 ```json ... ``` 代码块中），格式严格为：',
+    generateAliases
+      ? '   {"summary": "整体分组思路（1~2句）", "groups": [{"name": "分组名", "mode": "multi"|"single", "layout": "list"|"chips"|"segmented", "color": "#6366f1"|"#10b981"|"#f59e0b"|"#ef4444"|"#ec4899"|"#06b6d4"|"#8b5cf6"|"", "note": "简短说明(可选)", "items": [idx1, idx2]}], "aliases": [{"idx": 0, "alias": "2~8字短别名"}]}'
+      : '   {"summary": "整体分组思路（1~2句）", "groups": [{"name": "分组名", "mode": "multi"|"single", "layout": "list"|"chips"|"segmented", "color": "#6366f1"|"#10b981"|"#f59e0b"|"#ef4444"|"#ec4899"|"#06b6d4"|"#8b5cf6"|"", "note": "简短说明(可选)", "items": [idx1, idx2]}]}',
+    '2. mode 建议：互斥切换（如文风/字数/视角/难度）用 "single"，可叠加开关用 "multi"。',
+    '3. layout 建议：2~4 个互斥项用 "segmented"，高频短名开关用 "chips"，条目较多或名称较长用 "list"。',
+    '4. items 数组只能填写输入清单中真实存在的整数 idx，严禁编造或修改索引；尽量过滤掉纯装饰分隔行，把功能条目合理归组；每组条目不要为空。',
+    ...(generateAliases ? ['5. aliases 要求：为归入分组的条目同步生成 2~8 字精简中文短别名，去除序号、版本与装饰符号；保持 JSON 语法绝对合法，不得出现尾逗号。'] : ['5. 保持 JSON 语法绝对合法，不得出现尾逗号。']),
+  ].join('\n');
+
+  const userPrompt = [
+    cleanInst ? `【用户分组偏好】\n${cleanInst}` : '【用户分组偏好】\n按功能语义自动合理归类，兼顾手机端快捷操作体验。',
+    `【条目清单 (${compactInput.length} 项)】\n${JSON.stringify(compactInput)}`,
+  ].join('\n\n');
+
+  const apiMeta = resolveApiMetaForLog(apiCfg);
+  const quotaWarn = getChannelQuotaWarningText(apiMeta.channelKey, apiMeta.apiName, { consume: true });
+  if (quotaWarn) notify('warning', `${quotaWarn}（本次仍继续执行，可在 API 管理调整）`);
+  recordOpStep('发送 AI 智能分组请求', `条目 ${compactInput.length} 个`);
+  const jbPrompts = extractJailbreakPrompts(apiCfg?.jailbreakPreset);
+  const startedAt = Date.now();
+  const promptTokens = estimateTokens(`${systemPrompt}\n${userPrompt}`);
+  const targetName = `AI 智能分组 (${compactInput.length})`;
+  let replyText = '';
+  try {
+    replyText = await runConfiguredAiRequest({
+      jbPrompts,
+      systemPrompt,
+      userPrompt,
+      apiCfg,
+      generationId,
+      signal,
+    });
+  } catch (err) {
+    if (err?.isAiAborted || err?.name === 'AbortError') {
+      recordChannelUsage({ channelKey: apiMeta.channelKey, label: apiMeta.apiName, originKind: 'plugin', status: 'abort', totalTokens: promptTokens });
+    } else {
+      recordAiCall({
+        source: 'groupPlan', targetName, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
+        durationMs: Date.now() - startedAt, status: 'error', promptTokens,
+        errorText: err?.message || String(err), rawReply: err?.rawReply || '',
+      });
+    }
+    throw err;
+  }
+
+  try {
+    const stripped = String(replyText || '').replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/ig, '').trim();
+    let parsed = tryParseFlexibleJson(stripped);
+    if (!parsed) {
+      const fence = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      if (fence) parsed = tryParseFlexibleJson(fence[1]);
+    }
+    if (!parsed) {
+      const spans = scanBalancedJsonSpans(stripped);
+      for (let i = 0; i < spans.length; i++) {
+        const cand = tryParseFlexibleJson(spans[i].text);
+        if (cand && (Array.isArray(cand.groups) || Array.isArray(cand))) {
+          parsed = cand;
+          break;
+        }
+      }
+    }
+    const rawGroups = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.groups) ? parsed.groups : null);
+    if (!rawGroups || rawGroups.length === 0) throw new Error('AI 未返回有效的 groups 分组 JSON');
+
+    const allowedColors = new Set(['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4', '#8b5cf6']);
+    const assigned = new Set();
+    const groups = [];
+    rawGroups.forEach((rg, gi) => {
+      if (!rg || typeof rg !== 'object') return;
+      const seenInGroup = new Set();
+      const refs = [];
+      (Array.isArray(rg.items) ? rg.items : []).forEach((rawIdx) => {
+        const idx = Number(rawIdx);
+        const hit = !Number.isNaN(idx) ? validItems[idx] : null;
+        if (!hit || seenInGroup.has(hit.key)) return;
+        seenInGroup.add(hit.key);
+        assigned.add(hit.key);
+        refs.push(JSON.parse(JSON.stringify(hit.ref)));
+      });
+      if (refs.length === 0) return;
+      const mode = rg.mode === 'single' ? 'single' : 'multi';
+      const layout = ['list', 'chips', 'segmented'].includes(rg.layout) ? rg.layout : 'list';
+      const rawColor = String(rg.color || '').trim().toLowerCase();
+      const color = allowedColors.has(rawColor) ? rawColor : '';
+      const note = typeof rg.note === 'string' ? rg.note.trim().slice(0, 80) : '';
+      groups.push({
+        id: `aig_${Date.now().toString(36)}_${gi}`,
+        name: String(rg.name || `智能分组 ${gi + 1}`).trim().slice(0, 32),
+        mode,
+        collapsed: false,
+        items: refs,
+        children: [],
+        meta: {
+          memoryToggle: mode === 'multi' ? false : false,
+          exclusiveChildren: false,
+          ...(layout !== 'list' ? { layout } : {}),
+          ...(color ? { color } : {}),
+          ...(note ? { note } : {}),
+        },
+      });
+    });
+
+    if (groups.length === 0) throw new Error('AI 返回的分组中未匹配到任何有效条目');
+    const aliasMap = {};
+    if (generateAliases && !Array.isArray(parsed)) {
+      if (Array.isArray(parsed?.aliases)) {
+        parsed.aliases.forEach((a) => {
+          if (!a || typeof a !== 'object') return;
+          const idx = Number(a.idx);
+          const alias = String(a.alias || '').trim().slice(0, 18);
+          if (!Number.isNaN(idx) && validItems[idx]?.key && alias) aliasMap[validItems[idx].key] = alias;
+        });
+      } else if (parsed?.aliases && typeof parsed.aliases === 'object') {
+        Object.keys(parsed.aliases).forEach((k) => {
+          const idx = Number(k);
+          const alias = String(parsed.aliases[k] || '').trim().slice(0, 18);
+          if (!Number.isNaN(idx) && validItems[idx]?.key && alias) aliasMap[validItems[idx].key] = alias;
+        });
+      }
+    }
+    const summary = typeof parsed?.summary === 'string' ? parsed.summary.trim() : '';
+    const unassignedCount = Math.max(0, validItems.length - assigned.size);
+
+    recordAiCall({
+      source: 'groupPlan', targetName, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'ok',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      resultCount: groups.length, summary, rawReply: replyText,
+      recoverable: true,
+      recoveryPayload: { type: 'aiGroupPlan', summary, rawReply: replyText, groups, aliasMap },
+    });
+    return { rawReply: replyText, summary, groups, unassignedCount, aliasMap };
+  } catch (err) {
+    if (err && typeof err === 'object' && !err.rawReply) err.rawReply = replyText;
+    recordAiCall({
+      source: 'groupPlan', targetName, channelKey: apiMeta.channelKey, apiName: apiMeta.apiName, model: apiMeta.model,
+      durationMs: Date.now() - startedAt, status: 'error',
+      promptTokens, completionTokens: estimateTokens(replyText),
+      errorText: err?.message || String(err), rawReply: replyText,
+    });
+    throw err;
+  }
+}

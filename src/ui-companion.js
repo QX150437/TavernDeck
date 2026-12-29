@@ -1206,7 +1206,7 @@ function renderCompanionCenterModal(m, modalLayerEl) {
         </div>
         <div class='td-field'>
           <label class='td-label'>内置人格</label>
-          <select class='td-select' id='td-comp-cfg-persona' style='height:34px;font-size:13px;'>
+          <select class='td-select' id='td-comp-cfg-persona'>
             ${COMPANION_PERSONAS.map((p) => `<option value='${escapeHtml(p.id)}' ${p.id === cfg.personaId ? 'selected' : ''}>${escapeHtml(p.name)}（${escapeHtml(p.desc)}）</option>`).join('')}
           </select>
         </div>
@@ -1297,7 +1297,7 @@ function renderCompanionCenterModal(m, modalLayerEl) {
     tabBodyHtml = `
       <div class='td-field'>
         <label class='td-label'>独立轻量 API（可选）</label>
-        <select class='td-select' id='td-comp-cfg-api-target' style='height:36px;font-size:13px;'>
+        <select class='td-select' id='td-comp-cfg-api-target'>
           <option value='' ${!cfg.apiTarget ? 'selected' : ''}>跟随 AI 编辑共享配置</option>
           <option value='host' ${cfg.apiTarget === 'host' ? 'selected' : ''}>跟随酒馆当前连接</option>
           ${getCustomApiList().map((api) => {

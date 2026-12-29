@@ -8,6 +8,8 @@ let autoRetryStartFallbackTimer = null;
 let autoRetryDeadline = 0;
 let autoRetryReason = '';
 let autoRetryInProgress = false;
+let autoRetryToken = 0;
+let autoRetryScheduledAt = 0;
 let lastManualStopAt = 0;
 let lastMainGenType = '';
 
@@ -15,8 +17,11 @@ let hooks = {
   showBubble: null,
   updateBubbleText: null,
   hideBubble: null,
+  hideRetryBubble: null,
   snapshotRecord: null,
 };
+
+const NON_MAIN_GEN_TYPES = new Set(['quiet', 'impersonate', 'dryrun', 'dry_run']);
 
 export function initAutoRetryHooks(nextHooks = {}) {
   hooks = Object.assign({}, hooks, nextHooks);
@@ -42,6 +47,10 @@ export function getAutoRetryConfig() {
 
 export function getAutoRetryCount() {
   return autoRetryCount;
+}
+
+export function isAutoRetryPending() {
+  return !!(autoRetryTimer || autoRetryTickTimer || autoRetryDeadline > 0);
 }
 
 export function getLastManualStopAt() {
@@ -71,11 +80,17 @@ export function clearAutoRetryTimers() {
   }
   clearAutoRetryStartFallbackTimer();
   autoRetryDeadline = 0;
+  autoRetryScheduledAt = 0;
 }
 
 export function cancelAutoRetry(resetCounter = true) {
+  const hadPending = isAutoRetryPending();
+  autoRetryToken++;
   clearAutoRetryTimers();
   autoRetryReason = '';
+  if (hadPending) {
+    hooks.hideRetryBubble?.();
+  }
   if (resetCounter) {
     autoRetryCount = 0;
     autoRetryInProgress = false;
@@ -125,7 +140,7 @@ export function retryMainChatRequest() {
     const chat = Array.isArray(st?.chat) ? st.chat : [];
     const lastMsg = chat.length > 0 ? chat[chat.length - 1] : null;
     const isLastAi = !!lastMsg && !lastMsg.is_user && !lastMsg.is_system;
-    const genType = lastMainGenType;
+    const genType = NON_MAIN_GEN_TYPES.has(lastMainGenType) ? '' : lastMainGenType;
     const targetMode = (isLastAi && genType === 'continue')
       ? 'continue'
       : ((isLastAi && genType === 'swipe') ? 'swipe' : 'regenerate');
@@ -156,6 +171,10 @@ export function retryMainChatRequest() {
 }
 
 export function executeAutoRetryNow() {
+  if (!getAutoRetryConfig().enabled) {
+    cancelAutoRetry(true);
+    return;
+  }
   if (!autoRetryTimer && !autoRetryTickTimer && !autoRetryDeadline && autoRetryInProgress) {
     return;
   }
@@ -188,6 +207,7 @@ export function scheduleAutoRetry(rec, reason, kind) {
   if (autoRetryCount >= cfg.maxRetries) return false;
 
   clearAutoRetryTimers();
+  const token = ++autoRetryToken;
   autoRetryCount++;
   const baseWait = Math.min(60, Math.round(cfg.baseDelaySec * Math.pow(2, autoRetryCount - 1)));
   let delaySec = baseWait;
@@ -196,45 +216,68 @@ export function scheduleAutoRetry(rec, reason, kind) {
     const serverWait = Number(rec.retryAfterSec) || 0;
     delaySec = Math.min(60, Math.max(serverWait, Math.max(10, baseWait)) + jitter);
   }
+  const reqId = rec.id;
   autoRetryReason = reason || '请求异常';
-  autoRetryDeadline = Date.now() + delaySec * 1000;
+  autoRetryScheduledAt = Date.now();
+  autoRetryDeadline = autoRetryScheduledAt + delaySec * 1000;
 
   const msg = `${autoRetryReason}，将在 ${delaySec}s 后自动重试…`;
-  hooks.showBubble?.({
-    reqId: rec.id,
-    level: 'warn',
-    title: `主对话 · 自动重试 (${autoRetryCount}/${cfg.maxRetries})`,
-    message: msg,
-    sub: rec.urlDisplay,
-    canCancelRetry: true,
-    canRetryNow: true,
-    record: hooks.snapshotRecord?.(rec) || null,
-    forceShow: true,
-  }, 0);
+  try {
+    hooks.showBubble?.({
+      reqId,
+      level: 'warn',
+      title: `主对话 · 自动重试 (${autoRetryCount}/${cfg.maxRetries})`,
+      message: msg,
+      sub: rec.urlDisplay,
+      canCancelRetry: true,
+      canRetryNow: true,
+      record: hooks.snapshotRecord?.(rec) || null,
+      forceShow: true,
+    }, 0);
+  } catch (err) {
+    logWarn('显示自动重试倒计时气泡失败', err);
+  }
 
   autoRetryTickTimer = setInterval(() => {
+    if (token !== autoRetryToken) return;
     const remain = Math.max(0, Math.ceil((autoRetryDeadline - Date.now()) / 1000));
     if (remain <= 0) {
       executeAutoRetryNow();
       return;
     }
-    hooks.updateBubbleText?.(rec.id, `${autoRetryReason}，将在 ${remain}s 后自动重试…`);
+    hooks.updateBubbleText?.(reqId, `${autoRetryReason}，将在 ${remain}s 后自动重试…`);
   }, 500);
 
   autoRetryTimer = setTimeout(() => {
+    if (token !== autoRetryToken) return;
     executeAutoRetryNow();
   }, delaySec * 1000);
   return true;
 }
 
-export function onAutoRetryGenStarted(type = '') {
-  if (typeof type === 'string' && type.trim()) {
-    lastMainGenType = type.trim().toLowerCase();
+export function onAutoRetryGenStarted(type = '', options = null, dryRun = false) {
+  const normType = typeof type === 'string' ? type.trim().toLowerCase() : '';
+  const opts = options && typeof options === 'object' ? options : null;
+  const isDryRun = dryRun === true || opts?.dryRun === true || opts?.isDryRun === true;
+  const hasQuietOpt = !!(opts && (opts.quiet_prompt || opts.quiet || opts.quietToLoud));
+  if (isDryRun || hasQuietOpt || NON_MAIN_GEN_TYPES.has(normType)) {
+    return;
+  }
+  if (opts?.automatic_trigger && isAutoRetryPending() && !autoRetryInProgress) {
+    return;
+  }
+  if (normType) {
+    lastMainGenType = normType;
   }
   clearAutoRetryStartFallbackTimer();
   if (autoRetryInProgress) {
     autoRetryInProgress = false;
-  } else if (autoRetryTimer) {
+  } else if (isAutoRetryPending()) {
+    const elapsedMs = autoRetryScheduledAt > 0 ? Math.max(0, Date.now() - autoRetryScheduledAt) : -1;
+    const optsKeys = opts ? Object.keys(opts).filter((k) => opts[k] !== undefined && opts[k] !== false && opts[k] !== '').join(',') : '';
+    logWarn(`检测到新主对话生成 (${normType || 'unknown'}, dryRun=${isDryRun}, quiet=${hasQuietOpt}, auto=${!!opts?.automatic_trigger}, elapsed=${elapsedMs}ms${optsKeys ? `, opts=[${optsKeys}]` : ''})，已取消待执行的自动重试倒计时`);
     cancelAutoRetry(true);
+  } else if (autoRetryCount > 0) {
+    autoRetryCount = 0;
   }
 }
