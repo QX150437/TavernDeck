@@ -347,6 +347,7 @@ function normalizeRecord(raw) {
         || raw.recoveryPayload.type === 'tagRepair'
         || raw.recoveryPayload.type === 'mvuAiUpdate'
         || raw.recoveryPayload.type === 'personaAiEdit'
+        || (raw.recoveryPayload.type === 'aiGroupPlan' && Array.isArray(raw.recoveryPayload.groups) && raw.recoveryPayload.groups.length > 0)
       )
     ),
     recoveryPayload: raw.recoveryPayload && typeof raw.recoveryPayload === 'object' ? raw.recoveryPayload : null,

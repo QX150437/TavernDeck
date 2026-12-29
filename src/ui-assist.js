@@ -13,8 +13,15 @@ import {
   renderAssistSoundSectionHtml, registerSoundAssistRenderer,
   handleSoundAssistClick, handleSoundAssistInput, handleSoundAssistChange,
 } from './sound-notify.js';
+import {
+  initQrHelper, destroyQrHelper, renderAssistQrSectionHtml, registerQrAssistRenderer,
+  handleQrAssistClick, handleQrAssistInput,
+} from './ui-qr-helper.js';
 
 registerSoundAssistRenderer(() => {
+  if (state.modal?.type === 'assistCenter') uiCtx.renderModal();
+});
+registerQrAssistRenderer(() => {
   if (state.modal?.type === 'assistCenter') uiCtx.renderModal();
 });
 
@@ -245,6 +252,7 @@ function onOrientationChanged() {
 }
 
 export function initBrowserFullscreenGuard() {
+  initQrHelper();
   if (fsGuardBound || typeof document === 'undefined') return;
   fsGuardBound = true;
   document.addEventListener('fullscreenchange', onBrowserFsChange);
@@ -262,6 +270,7 @@ export function initBrowserFullscreenGuard() {
 }
 
 export function destroyBrowserFullscreenGuard() {
+  destroyQrHelper();
   if (!fsGuardBound || typeof document === 'undefined') return;
   fsGuardBound = false;
   document.removeEventListener('fullscreenchange', onBrowserFsChange);
@@ -776,6 +785,8 @@ export const assistUiModule = {
 
           ${renderAssistSoundSectionHtml(m)}
 
+          ${renderAssistQrSectionHtml(m)}
+
           <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
             <div>
               <div class='td-setting-title'>插件深度健康自检 / 诊断</div>
@@ -803,6 +814,7 @@ export const assistUiModule = {
     const modalLayerEl = uiCtx.getModalLayer();
 
     if (handleSoundAssistClick(e, actionEl, action, modalLayerEl)) return true;
+    if (handleQrAssistClick(e, actionEl, action, modalLayerEl)) return true;
 
     if (action === 'open-assist-center') {
       state.modal = { type: 'assistCenter' };
@@ -1167,7 +1179,8 @@ export const assistUiModule = {
   },
 
   handleInput(e) {
-    return handleSoundAssistInput(e, uiCtx.getModalLayer());
+    const ml = uiCtx.getModalLayer();
+    return handleSoundAssistInput(e, ml) || handleQrAssistInput(e, ml);
   },
 
   handleChange(e) {

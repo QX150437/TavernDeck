@@ -27,7 +27,7 @@ import {
   deleteAiHistoryItem, deleteAiHistoryItemsBatch, clearAiHistoryErrors, clearAllAiHistory,
 } from './ai-usage-store.js';
 import { getPresetDetail, savePresetDetail, savePresetRegexes } from './preset-manager.js';
-import { cloneWorldbookEntry, getST } from './utils.js';
+import { cloneWorldbookEntry, getST, computeLineDiff } from './utils.js';
 import { ICONS, uiCtx, confirmBySetting, withBtnLoading } from './ui-common.js';
 
 const AI_SOURCE_LABELS = {
@@ -37,9 +37,20 @@ const AI_SOURCE_LABELS = {
   persona: 'User人设',
   mvu: 'MVU更新',
   tagRepair: '标签修复',
+  groupPlan: '智能分组',
   alias: '短别名',
   companion: '陪伴助手',
 };
+
+function canRestoreToReview(rec) {
+  const rp = rec?.recoveryPayload;
+  if (!rec?.recoverable || !rp || typeof rp !== 'object') return false;
+  if (Array.isArray(rp.results) && rp.results.length > 0) return true;
+  if (rp.type === 'mvuAiUpdate' && typeof rp.rawReply === 'string' && rp.rawReply.trim()) return true;
+  if (rp.type === 'tagRepair' && typeof rp.repairedText === 'string' && rp.repairedText.trim()) return true;
+  if (rp.type === 'aiGroupPlan' && Array.isArray(rp.groups) && rp.groups.length > 0) return true;
+  return false;
+}
 
 async function revertRecordOriginalData(rec) {
   const rp = rec?.recoveryPayload;
@@ -225,8 +236,8 @@ function renderApiRecordsTabHtml(m) {
             ${r.errorText ? `<div style='font-size:11px;color:var(--td-danger);word-break:break-word;'>${escapeHtml(r.errorText)}</div>` : ''}
             ${batchMode ? '' : `
               <div class='td-mgr-row-actions'>
-                ${r.recoverable ? `<button type='button' class='td-btn xs warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
-                ${r.recoverable && Array.isArray(r.recoveryPayload?.results) ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复检视</button>` : ''}
+                ${r.recoverable && r.recoveryPayload?.type !== 'aiGroupPlan' ? `<button type='button' class='td-btn xs warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
+                ${canRestoreToReview(r) ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复检视</button>` : ''}
                 <button type='button' class='td-btn xs' data-action='api-rec-view' data-id='${escapeHtml(r.id)}'>${ICONS.eye} 详情</button>
                 <button type='button' class='td-btn xs danger icon-only' data-action='api-rec-del' data-id='${escapeHtml(r.id)}' title='删除记录'>${ICONS.trash}</button>
               </div>`}
@@ -290,7 +301,7 @@ function renderApiRecordsTabHtml(m) {
         </div>
       </div>` : ''}
     <div class='td-filter-bar' style='flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;'>
-      ${[['all', '全部'], ['recoverable', '可恢复'], ['preset', '预设'], ['worldbook', '世界书'], ['regex', '正则'], ['persona', '人设'], ['mvu', '变量'], ['tagRepair', '标签'], ['companion', '陪伴']].map(([v, label]) => {
+      ${[['all', '全部'], ['recoverable', '可恢复'], ['preset', '预设'], ['worldbook', '世界书'], ['regex', '正则'], ['persona', '人设'], ['mvu', '变量'], ['tagRepair', '标签'], ['groupPlan', '分组'], ['companion', '陪伴']].map(([v, label]) => {
         const isStatus = v === 'recoverable';
         const active = isStatus ? statusFilter === v : (srcFilter === v && statusFilter === 'all');
         return `<button type='button' class='td-chip sm ${active ? 'active' : ''}' data-action='api-rec-filter' data-kind='${isStatus ? 'status' : 'source'}' data-val='${v}'>${label}</button>`;
@@ -668,8 +679,8 @@ export const apiManagerUiModule = {
             </div>
           </div>
           <div class='td-modal-foot'>
-            ${r.recoverable ? `<button type='button' class='td-btn warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
-            ${r.recoverable && Array.isArray(r.recoveryPayload?.results) ? `<button type='button' class='td-btn primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复到检视弹窗</button>` : ''}
+            ${r.recoverable && r.recoveryPayload?.type !== 'aiGroupPlan' ? `<button type='button' class='td-btn warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
+            ${canRestoreToReview(r) ? `<button type='button' class='td-btn primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复到检视弹窗</button>` : ''}
             <button type='button' class='td-btn' data-action='close-select-popup'>关闭</button>
           </div>
         </div>`;
@@ -891,13 +902,14 @@ export const apiManagerUiModule = {
       const id = actionEl.getAttribute('data-id');
       const rec = getAiHistoryListSync().find((x) => x.id === id);
       const rp = rec?.recoveryPayload;
-      if (!rec || !rp || !Array.isArray(rp.results) || rp.results.length === 0) {
+      if (!canRestoreToReview(rec)) {
         notify('warning', '该记录没有可恢复的检视结果');
         return true;
       }
-      const clonedResults = JSON.parse(JSON.stringify(rp.results));
       withBtnLoading(actionEl, async () => {
+        let toastMsg = '已恢复到检视弹窗';
         if (rp.type === 'pmAiEdit') {
+          const clonedResults = JSON.parse(JSON.stringify(rp.results));
           const targetName = rp.presetName || state.presetName || 'in_use';
           const detailData = getPresetDetail(targetName);
           state.selectPopup = null;
@@ -910,7 +922,9 @@ export const apiManagerUiModule = {
             selectedKeys: new Set(), refSelectedKeys: new Set(), refSelectedData: new Map(),
             results: clonedResults, summary: rp.summary || '', rawReply: rp.rawReply || '', loading: false,
           };
+          toastMsg = `已恢复 ${clonedResults.length} 条预设结果到检视弹窗`;
         } else if (rp.type === 'wbAiEdit') {
+          const clonedResults = JSON.parse(JSON.stringify(rp.results));
           const bookName = rp.bookName;
           const entries = (await callTH('getWorldbook', bookName) || []).map(cloneWorldbookEntry);
           state.selectPopup = null;
@@ -923,7 +937,9 @@ export const apiManagerUiModule = {
             selectedKeys: new Set(), refSelectedKeys: new Set(), refSelectedData: new Map(),
             results: clonedResults, summary: rp.summary || '', rawReply: rp.rawReply || '', loading: false,
           };
+          toastMsg = `已恢复 ${clonedResults.length} 条世界书结果到检视弹窗`;
         } else if (rp.type === 'regexAiEdit') {
+          const clonedResults = JSON.parse(JSON.stringify(rp.results));
           const scopeType = rp.scopeType || 'global';
           const presetName = rp.presetName || state.presetName || 'in_use';
           const target = scopeType === 'global'
@@ -937,11 +953,74 @@ export const apiManagerUiModule = {
             selectedKeys: new Set(), refSelectedKeys: new Set(), refSelectedData: new Map(),
             results: clonedResults, summary: rp.summary || '', rawReply: rp.rawReply || '', loading: false,
           };
+          toastMsg = `已恢复 ${clonedResults.length} 条正则结果到检视弹窗`;
+        } else if (rp.type === 'mvuAiUpdate') {
+          const floorId = typeof rp.targetFloor === 'number' ? rp.targetFloor : 0;
+          const baseData = rp.oldMvuData ? JSON.parse(JSON.stringify(rp.oldMvuData)) : { initialized_lorebooks: {}, stat_data: {} };
+          let previewData = null;
+          let diffLines = null;
+          let parseError = '';
+          try {
+            if (typeof window !== 'undefined' && window.Mvu?.parseMessage) {
+              const oldCopy = JSON.parse(JSON.stringify(baseData));
+              previewData = await window.Mvu.parseMessage(String(rp.rawReply || ''), oldCopy);
+              if (previewData) {
+                diffLines = computeLineDiff(
+                  JSON.stringify(oldCopy.stat_data ?? oldCopy, null, 2),
+                  JSON.stringify(previewData.stat_data ?? previewData, null, 2),
+                );
+              } else {
+                parseError = '未解析出有效的变量更新';
+              }
+            } else {
+              parseError = '未检测到 window.Mvu.parseMessage 接口';
+            }
+          } catch (err) {
+            parseError = err?.message || String(err);
+          }
+          state.selectPopup = null;
+          state.modal = {
+            type: 'mvuViewer', floor: floorId, onlyStatData: true, viewMode: 'all', query: '', collapsed: new Set(),
+          };
+          state.previewCtx = {
+            type: 'mvuAiUpdate', step: 'review', targetFloor: floorId, lastMsgId: floorId, msgCount: 2,
+            allRuleCandidates: [], ruleMode: 'auto', selectedRuleKeys: new Set(), rulesExpanded: false, ruleSearch: '',
+            includeRules: false, truncatedSnippet: '', includeTruncated: false, instruction: '',
+            loading: false, _baseData: baseData, replyText: String(rp.rawReply || ''),
+            replyHistory: [String(rp.rawReply || '')], replyHistoryIdx: 0, replyTimer: null,
+            previewData, diffLines, parseError,
+          };
+          toastMsg = `已恢复楼层 #${floorId} 的 MVU 更新到检视弹窗`;
+        } else if (rp.type === 'tagRepair') {
+          const floorId = typeof rp.floorId === 'number' ? rp.floorId : null;
+          const repaired = String(rp.repairedText || '');
+          state.selectPopup = null;
+          state.previewCtx = {
+            type: 'tagRepair', step: 'review', sourceFilter: 'all', search: '', candidates: [],
+            selectedKeys: new Set(), extraInstruction: '', includePrevAiReply: false,
+            floorId, speaker: rp.speaker || 'AI', originalText: String(rp.originalText || ''),
+            prevFloorId: null, prevAiText: '', repairedText: repaired,
+            replyHistory: [repaired], replyHistoryIdx: 0, loading: false, lastError: null,
+          };
+          toastMsg = `已恢复楼层 #${floorId ?? '-'} 的标签修复到检视弹窗`;
+        } else if (rp.type === 'aiGroupPlan') {
+          const clonedGroups = JSON.parse(JSON.stringify(rp.groups));
+          const clonedAliases = rp.aliasMap ? JSON.parse(JSON.stringify(rp.aliasMap)) : null;
+          state.selectPopup = {
+            type: 'groupSmartBuild', mode: 'ai', drafts: [],
+            selectedIds: new Set(clonedGroups.map((g) => g.id)),
+            aiSources: new Set(['preset']), aiIncludeSummary: false, aiGenAliases: !!clonedAliases,
+            aiApplyAliases: !!clonedAliases, aiAliasMap: clonedAliases, aiInstruction: '',
+            aiDrafts: clonedGroups, aiSummary: rp.summary || '', aiUnassigned: 0, aiError: '', aiLoading: false,
+          };
+          uiCtx.renderSelectPopup();
+          notify('success', `已恢复 ${clonedGroups.length} 个 AI 规划分组到预览弹窗`);
+          return;
         }
         uiCtx.renderSelectPopup();
         uiCtx.renderModal();
         uiCtx.renderPreviewModal();
-        notify('success', `已恢复 ${clonedResults.length} 条结果到检视弹窗`);
+        notify('success', toastMsg);
       }, '恢复中...').catch((err) => { logError('恢复 AI 结果失败', err); notify('error', err?.message || String(err)); });
       return true;
     }
