@@ -934,17 +934,271 @@
   opacity: 1 !important;
   max-height: none !important;
 }
-#td-qr-more-btn {
+/* 发送按钮左侧「更多」QR 图标按钮 */
+#td-qr-more-btn.td-qr-sendbar-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  margin: 0 4px 0 0;
+  border-radius: 9px;
+  border: 1px solid var(--SmartThemeBorderColor, rgba(148, 163, 184, 0.32));
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--SmartThemeBodyColor, #e2e8f0);
   cursor: pointer;
-  white-space: nowrap;
   flex-shrink: 0;
-  border: 1px dashed rgba(99, 102, 241, 0.65) !important;
+  align-self: center;
+  transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+#td-qr-more-btn.td-qr-sendbar-btn svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+  pointer-events: none;
+}
+#td-qr-more-btn.td-qr-sendbar-btn:hover {
+  background: rgba(99, 102, 241, 0.28);
+  border-color: rgba(129, 140, 248, 0.72);
+  color: #fff;
+  transform: translateY(-1px);
+}
+#td-qr-more-btn.td-qr-sendbar-btn:active {
+  transform: scale(0.94);
+}
+#td-qr-more-btn.td-qr-sendbar-btn.is-open {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  border-color: rgba(165, 180, 252, 0.85);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.38);
+}
+#td-qr-more-btn.td-qr-sendbar-btn[data-td-qr-theme='parchment'] {
+  background: rgba(180, 130, 75, 0.18);
+  border-color: rgba(139, 90, 43, 0.4);
+  color: #f3e4c9;
+}
+#td-qr-more-btn.td-qr-sendbar-btn[data-td-qr-theme='neon'] {
+  background: rgba(236, 72, 153, 0.16);
+  border-color: rgba(6, 182, 212, 0.55);
+  color: #f8fafc;
+}
+#td-qr-more-btn .td-qr-more-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #6366f1;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+}
+#td-qr-more-btn[data-td-qr-theme='neon'] .td-qr-more-badge { background: #ec4899; }
+#td-qr-more-btn[data-td-qr-theme='parchment'] .td-qr-more-badge { background: #9a5b25; }
+
+/* QR 栏多套美化主题 */
+#qr--bar.td-qr-styled {
+  gap: 6px !important;
+  padding: 6px 8px !important;
+  margin-bottom: 4px !important;
+  border-radius: 13px !important;
+  transition: all 0.18s ease;
+}
+#qr--bar.td-qr-styled .qr--buttons {
+  gap: 6px !important;
+  align-items: center !important;
+}
+#qr--bar.td-qr-styled.td-qr-compact-row .qr--buttons {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  padding-bottom: 2px !important;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+#qr--bar.td-qr-styled.td-qr-compact-row .qr--button {
+  flex: 0 0 auto !important;
+}
+#qr--bar.td-qr-styled .qr--button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  margin: 0 !important;
+  min-height: 28px !important;
+  padding: 4px 11px !important;
+  max-width: 185px;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  line-height: 1.25 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  transition: transform 0.14s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease !important;
+}
+#qr--bar.td-qr-styled .qr--button .qr--button-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#qr--bar.td-qr-styled .qr--button:hover {
+  transform: translateY(-1px);
+}
+#qr--bar.td-qr-styled .qr--button:active {
+  transform: scale(0.96);
+}
+
+/* 主题 1：磨砂胶囊 glass */
+#qr--bar.td-qr-styled[data-td-qr-theme='glass'] {
+  background: rgba(18, 22, 34, 0.52) !important;
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24) !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='glass'] .qr--button {
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: var(--SmartThemeBodyColor, #f1f5f9) !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='glass'] .qr--button:hover {
+  background: rgba(99, 102, 241, 0.28) !important;
+  border-color: rgba(165, 180, 252, 0.55) !important;
+  color: #fff !important;
+}
+
+/* 主题 2：极简描边 outline */
+#qr--bar.td-qr-styled[data-td-qr-theme='outline'] {
+  background: transparent !important;
+  border: none !important;
+  padding: 2px 2px 4px !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='outline'] .qr--button {
+  border-radius: 8px !important;
+  background: rgba(15, 23, 42, 0.18) !important;
+  border: 1px solid rgba(148, 163, 184, 0.36) !important;
+  color: var(--SmartThemeBodyColor, #e2e8f0) !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='outline'] .qr--button:hover {
+  border-color: rgba(129, 140, 248, 0.85) !important;
   background: rgba(99, 102, 241, 0.16) !important;
+  color: #fff !important;
 }
-#td-qr-more-btn.is-open {
-  background: rgba(99, 102, 241, 0.38) !important;
-  border-style: solid !important;
+
+/* 主题 3：柔和卡片 soft */
+#qr--bar.td-qr-styled[data-td-qr-theme='soft'] {
+  background: rgba(20, 24, 34, 0.72) !important;
+  border: 1px solid rgba(148, 163, 184, 0.16) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.22) !important;
 }
+#qr--bar.td-qr-styled[data-td-qr-theme='soft'] .qr--button {
+  border-radius: 9px !important;
+  background: rgba(51, 65, 85, 0.56) !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  color: #f1f5f9 !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='soft'] .qr--button:hover {
+  background: rgba(71, 85, 105, 0.82) !important;
+  border-color: rgba(203, 213, 225, 0.36) !important;
+}
+
+/* 主题 4：靛紫微光 indigo */
+#qr--bar.td-qr-styled[data-td-qr-theme='indigo'] {
+  background: linear-gradient(135deg, rgba(24, 24, 52, 0.76), rgba(38, 28, 66, 0.72)) !important;
+  border: 1px solid rgba(129, 140, 248, 0.3) !important;
+  box-shadow: 0 6px 22px rgba(79, 70, 229, 0.18) !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='indigo'] .qr--button {
+  border-radius: 10px !important;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.28), rgba(139, 92, 246, 0.26)) !important;
+  border: 1px solid rgba(165, 180, 252, 0.35) !important;
+  color: #eef2ff !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='indigo'] .qr--button:hover {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.65), rgba(139, 92, 246, 0.65)) !important;
+  border-color: rgba(199, 210, 254, 0.72) !important;
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35) !important;
+  color: #fff !important;
+}
+
+/* 主题 5：暖纸雅致 parchment */
+#qr--bar.td-qr-styled[data-td-qr-theme='parchment'] {
+  background: rgba(244, 234, 210, 0.88) !important;
+  border: 1px solid rgba(139, 90, 43, 0.32) !important;
+  box-shadow: 0 5px 16px rgba(64, 42, 16, 0.2) !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='parchment'] .qr--button {
+  border-radius: 8px !important;
+  background: rgba(255, 250, 238, 0.92) !important;
+  border: 1px solid rgba(139, 90, 43, 0.28) !important;
+  color: #3b2814 !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='parchment'] .qr--button:hover {
+  background: rgba(154, 91, 37, 0.16) !important;
+  border-color: rgba(154, 91, 37, 0.58) !important;
+  color: #291a0a !important;
+}
+
+/* 主题 6：霓虹赛博 neon */
+#qr--bar.td-qr-styled[data-td-qr-theme='neon'] {
+  background: rgba(9, 8, 24, 0.82) !important;
+  border: 1px solid rgba(236, 72, 153, 0.38) !important;
+  box-shadow: 0 0 18px rgba(236, 72, 153, 0.14), 0 6px 20px rgba(0, 0, 0, 0.45) !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='neon'] .qr--button {
+  border-radius: 9px !important;
+  background: rgba(25, 20, 56, 0.86) !important;
+  border: 1px solid rgba(6, 182, 212, 0.42) !important;
+  color: #e0f2fe !important;
+}
+#qr--bar.td-qr-styled[data-td-qr-theme='neon'] .qr--button:hover {
+  border-color: rgba(236, 72, 153, 0.82) !important;
+  background: rgba(236, 72, 153, 0.24) !important;
+  box-shadow: 0 0 10px rgba(236, 72, 153, 0.28) !important;
+  color: #fff !important;
+}
+
+/* 辅助中心：QR 图标与美化主题选择卡片 */
+.td-qr-icon-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
+}
+.td-qr-icon-card {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  padding: 6px 4px; border-radius: 9px; border: 1px solid var(--td-border-strong);
+  background: var(--td-bg-solid); color: var(--td-text-muted); cursor: pointer;
+}
+.td-qr-icon-card:hover { background: var(--td-surface-hover); color: var(--td-text); }
+.td-qr-icon-card.active { border-color: var(--td-accent); background: var(--td-accent-soft); color: var(--td-accent); }
+.td-qr-icon-preview { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
+#tavern-deck-root .td-qr-icon-preview svg { width: 16px; height: 16px; }
+.td-qr-icon-name { font-size: 10px; font-weight: 600; white-space: nowrap; }
+
+.td-qr-theme-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px;
+}
+.td-qr-theme-card {
+  display: flex; align-items: center; gap: 7px; padding: 6px 8px; min-width: 0;
+  border-radius: 9px; border: 1px solid var(--td-border-strong);
+  background: var(--td-bg-solid); color: var(--td-text); text-align: left; cursor: pointer;
+}
+.td-qr-theme-card:hover { background: var(--td-surface-hover); }
+.td-qr-theme-card.active { border-color: var(--td-accent); background: var(--td-accent-soft); }
+.td-qr-theme-swatch { width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.28); flex-shrink: 0; }
+.td-qr-theme-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.td-qr-theme-name { font-size: 11.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-qr-theme-desc { font-size: 10px; color: var(--td-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td-qr-pop {
   position: fixed;
   z-index: 99994;
