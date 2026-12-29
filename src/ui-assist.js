@@ -9,6 +9,21 @@ import {
   ICONS, TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS, uiCtx,
 } from './ui-common.js';
 import { renderAssistTagRepairSectionHtml } from './ui-tag-repair.js';
+import {
+  renderAssistSoundSectionHtml, registerSoundAssistRenderer,
+  handleSoundAssistClick, handleSoundAssistInput, handleSoundAssistChange,
+} from './sound-notify.js';
+import {
+  initQrHelper, destroyQrHelper, renderAssistQrSectionHtml, registerQrAssistRenderer,
+  handleQrAssistClick, handleQrAssistInput,
+} from './ui-qr-helper.js';
+
+registerSoundAssistRenderer(() => {
+  if (state.modal?.type === 'assistCenter') uiCtx.renderModal();
+});
+registerQrAssistRenderer(() => {
+  if (state.modal?.type === 'assistCenter') uiCtx.renderModal();
+});
 
 let fsGuardBound = false;
 let origViewportContent = null;
@@ -237,6 +252,7 @@ function onOrientationChanged() {
 }
 
 export function initBrowserFullscreenGuard() {
+  initQrHelper();
   if (fsGuardBound || typeof document === 'undefined') return;
   fsGuardBound = true;
   document.addEventListener('fullscreenchange', onBrowserFsChange);
@@ -254,6 +270,7 @@ export function initBrowserFullscreenGuard() {
 }
 
 export function destroyBrowserFullscreenGuard() {
+  destroyQrHelper();
   if (!fsGuardBound || typeof document === 'undefined') return;
   fsGuardBound = false;
   document.removeEventListener('fullscreenchange', onBrowserFsChange);
@@ -766,6 +783,10 @@ export const assistUiModule = {
 
           ${renderAssistTagRepairSectionHtml(m)}
 
+          ${renderAssistSoundSectionHtml(m)}
+
+          ${renderAssistQrSectionHtml(m)}
+
           <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
             <div>
               <div class='td-setting-title'>插件深度健康自检 / 诊断</div>
@@ -791,6 +812,9 @@ export const assistUiModule = {
   handleClick(e, actionEl, action) {
     const panelMainEl = uiCtx.getPanelMainEl();
     const modalLayerEl = uiCtx.getModalLayer();
+
+    if (handleSoundAssistClick(e, actionEl, action, modalLayerEl)) return true;
+    if (handleQrAssistClick(e, actionEl, action, modalLayerEl)) return true;
 
     if (action === 'open-assist-center') {
       state.modal = { type: 'assistCenter' };
@@ -1154,11 +1178,13 @@ export const assistUiModule = {
     return false;
   },
 
-  handleInput() {
-    return false;
+  handleInput(e) {
+    const ml = uiCtx.getModalLayer();
+    return handleSoundAssistInput(e, ml) || handleQrAssistInput(e, ml);
   },
 
   handleChange(e) {
+    if (handleSoundAssistChange(e, uiCtx.getModalLayer())) return true;
     const el = e?.target?.closest?.("[data-action='change-toast-dedupe']");
     if (el) {
       const p = el.getAttribute('data-channel') === 'native' ? 'native' : 'td';

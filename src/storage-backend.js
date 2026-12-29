@@ -812,3 +812,93 @@ export async function deleteBackendJsonFile(defaultName, metaFileName = '') {
     await deleteBackendFileByName(target, { silent: true });
   }
 }
+
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(bin);
+}
+
+export async function writeBackendBinaryBlob(key, blob, opts = {}) {
+  if (!key || !blob) throw new Error('无效的音频文件数据');
+  const bytes = Number(blob.size) || 0;
+  const mime = String(opts.mime || blob.type || 'audio/mpeg').trim();
+  const extRaw = String(opts.ext || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  const ext = extRaw || (mime.includes('wav') ? 'wav' : (mime.includes('ogg') ? 'ogg' : (mime.includes('webm') ? 'webm' : (mime.includes('mp4') || mime.includes('m4a') ? 'm4a' : 'mp3'))));
+  const prevNorm = normalizeBackendFileName(opts.prevFileName || '');
+
+  const ttStore = getTTStore();
+  if (ttStore) {
+    await ttStore.setBlob({ namespace: STORAGE_KEY, table: 'audio', key, data: blob });
+    const fileName = makeTTStoreRef('audio', key);
+    if (prevNorm && prevNorm !== fileName) {
+      await deleteBackendFileByName(prevNorm, { silent: true });
+    }
+    return { fileName, bytes, mime, storage: 'ttstore' };
+  }
+
+  if (hasTH('uploadTavernFile')) {
+    const ab = await blob.arrayBuffer();
+    const b64 = arrayBufferToBase64(ab);
+    const desiredName = `taverndeck_audio_${key}_${Date.now().toString(36)}.${ext}`;
+    const actualName = await callTH('uploadTavernFile', desiredName, b64);
+    const fileName = normalizeBackendFileName(actualName) || desiredName;
+    if (prevNorm && prevNorm !== fileName) {
+      await deleteBackendFileByName(prevNorm, { silent: true });
+    }
+    return { fileName, bytes, mime, storage: 'file' };
+  }
+
+  throw new Error('当前环境不支持酒馆后端文件或 TauriTavern 扩展存储接口');
+}
+
+export async function readBackendBinaryBlob(rawFileName, mimeHint = '') {
+  const s = String(rawFileName || '').trim();
+  if (!s) return null;
+
+  const ttRef = parseTTStoreRef(s);
+  if (ttRef) {
+    const ttStore = getTTStore();
+    if (ttStore) {
+      try {
+        const blob = await ttStore.getBlob({ namespace: STORAGE_KEY, table: ttRef.table, key: ttRef.key });
+        if (blob) return (mimeHint && !blob.type) ? new Blob([blob], { type: mimeHint }) : blob;
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  const base = normalizeBackendFileName(s);
+  if (hasTH('getTavernFile')) {
+    for (const cand of [base, s].filter((v, i, a) => v && a.indexOf(v) === i)) {
+      try {
+        const res = await callTH('getTavernFile', cand);
+        if (res && res.ok) {
+          const blob = await res.blob();
+          if (blob && blob.size > 0) return (mimeHint && !blob.type) ? new Blob([blob], { type: mimeHint }) : blob;
+        }
+      } catch (e) {}
+    }
+  }
+  if (base && typeof fetch === 'function') {
+    for (const url of [`/user/files/${encodeURIComponent(base)}`, `user/files/${encodeURIComponent(base)}`]) {
+      try {
+        const res = await fetch(url, { cache: 'no-store' });
+        if (res && res.ok) {
+          const blob = await res.blob();
+          if (blob && blob.size > 0) return (mimeHint && !blob.type) ? new Blob([blob], { type: mimeHint }) : blob;
+        }
+      } catch (e) {}
+    }
+  }
+  return null;
+}
+
+export async function deleteBackendBinaryBlob(rawFileName) {
+  if (!rawFileName) return;
+  await deleteBackendFileByName(rawFileName, { silent: true });
+}

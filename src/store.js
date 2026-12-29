@@ -53,6 +53,12 @@ import {
   cleanSafeLocalStorageKeys,
 } from './storage-diag.js';
 
+import {
+  readBackendBinaryBlob,
+  writeBackendBinaryBlob,
+  deleteBackendBinaryBlob,
+} from './storage-backend.js';
+
 export {
   serializeRegExpDeep,
   reviveRegExpDeep,
@@ -76,6 +82,9 @@ export {
   readBackendJsonFile,
   writeBackendJsonFile,
   deleteBackendJsonFile,
+  readBackendBinaryBlob,
+  writeBackendBinaryBlob,
+  deleteBackendBinaryBlob,
   getLocalStorageEntriesDiagnostics,
   getLocalStorageItemPreview,
   loadLsTrashFromBackendIfNeeded,
@@ -587,13 +596,19 @@ function normalizeRuleObj(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const source = ['preset', 'worldbook', 'script', 'regex'].includes(raw.source) ? raw.source : '';
   if (!source) return null;
+  const excludeKeys = Array.isArray(raw.excludeKeys)
+    ? Array.from(new Set(raw.excludeKeys.filter(Boolean).map(String)))
+    : [];
   return {
     source,
     book: typeof raw.book === 'string' ? raw.book.trim() : '',
     scope: typeof raw.scope === 'string' ? raw.scope.trim() : '',
     strategy: typeof raw.strategy === 'string' ? raw.strategy.trim() : '',
     keyword: typeof raw.keyword === 'string' ? raw.keyword.trim() : '',
+    kwMode: raw.kwMode === 'all' ? 'all' : 'any',
+    matchField: ['name', 'meta', 'full'].includes(raw.matchField) ? raw.matchField : 'name',
     regex: typeof raw.regex === 'string' ? raw.regex.trim() : '',
+    ...(excludeKeys.length > 0 ? { excludeKeys } : {}),
   };
 }
 

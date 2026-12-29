@@ -19,6 +19,7 @@ import {
   stopMainChatForTimeoutRetry, retryMainChatRequest, executeAutoRetryNow,
   scheduleAutoRetry, onAutoRetryGenStarted,
 } from './api-auto-retry.js';
+import { playChatSound, unlockAudioContextOnce } from './sound-notify.js';
 
 const DEFAULT_SLOW_SEC = 45;
 const DEFAULT_STALL_SEC = 30;
@@ -643,6 +644,10 @@ function reportRequestError(rec, title, message, sub) {
   if (consecFails >= 3) {
     finalSub = `${finalSub ? `${finalSub} · ` : ''}该渠道已连续失败 ${consecFails} 次，建议稍等或切换备用渠道`;
   }
+  if (rec.isMainChat && !rec.soundPlayed) {
+    rec.soundPlayed = true;
+    playChatSound('error');
+  }
   maybeSetBackgroundTitle('报错');
   try { notifyCompanionEvent('apiError', { status: effCode, label: rec.label }); } catch (e) {}
   showOrbBubble({
@@ -788,6 +793,10 @@ function checkCompletionSignals(rec) {
   if (rec.aborted || rec.errorAlerted) return;
   const kind = classifyFinishReason(rec.finishReason);
   if (kind === 'filter') {
+    if (rec.isMainChat && !rec.soundPlayed) {
+      rec.soundPlayed = true;
+      playChatSound('error');
+    }
     reportRequestWarning(
       rec,
       `${rec.label} · 风控拦截`,
@@ -820,6 +829,10 @@ function checkCompletionSignals(rec) {
     upsertHistoryRecord(rec);
     if (scheduleAutoRetry(rec, '接口返回空回复 (假200)', 'empty')) {
       return;
+    }
+    if (rec.isMainChat && !rec.soundPlayed) {
+      rec.soundPlayed = true;
+      playChatSound('error');
     }
     reportRequestWarning(
       rec,
@@ -867,8 +880,12 @@ function finishRequest(rec, wasAbort = false) {
   stopWatchdogIfIdle();
 
   if (!effectiveAbort && !rec.stoppedForRetry) checkCompletionSignals(rec);
-  if (rec.isMainChat && !effectiveAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && !rec.slowWarned && !rec.stallWarned && rec.status >= 200 && rec.status < 300 && !isAutoRetryPending()) {
-    cancelAutoRetry(true);
+  if (rec.isMainChat && !effectiveAbort && !rec.stoppedForRetry && !rec.errorAlerted && !rec.contentWarned && rec.status >= 200 && rec.status < 300 && !isAutoRetryPending()) {
+    if (!rec.slowWarned && !rec.stallWarned) cancelAutoRetry(true);
+    if (!rec.soundPlayed && !rec.isMock) {
+      rec.soundPlayed = true;
+      playChatSound('success');
+    }
   }
   if (!rec.outcome) {
     rec.outcome = rec.errorAlerted ? 'error' : ((rec.slowWarned || rec.stallWarned || rec.contentWarned) ? 'warn' : 'ok');
@@ -1348,6 +1365,7 @@ export function triggerTestApiBubble(kind = 'error') {
 }
 
 export function initApiMonitor() {
+  unlockAudioContextOnce();
   if (fetchInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') return;
   fetchInstalled = true;
   origFetch = window.fetch.bind(window);

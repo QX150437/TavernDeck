@@ -224,6 +224,190 @@ function extractMvuSnippetFromMessage(text) {
   return lines.join('\n').trim();
 }
 
+function getMvuBodySyncPref() {
+  const raw = state.store?.extensions?.mvuBodySyncPref;
+  if (!raw || typeof raw !== 'object') return { enabled: true, posMode: 'auto' };
+  return {
+    enabled: raw.enabled !== false,
+    posMode: ['auto', 'end', 'start'].includes(raw.posMode) ? raw.posMode : 'auto',
+  };
+}
+
+function saveMvuBodySyncPref(patch) {
+  const cur = getMvuBodySyncPref();
+  state.store.extensions = state.store.extensions || {};
+  state.store.extensions.mvuBodySyncPref = {
+    enabled: patch.enabled !== undefined ? !!patch.enabled : cur.enabled,
+    posMode: ['auto', 'end', 'start'].includes(patch.posMode) ? patch.posMode : cur.posMode,
+  };
+  saveStore(state.store);
+}
+
+function extractUpdateVariableBlock(rawReply) {
+  const s = String(rawReply || '').trim();
+  if (!s) return '';
+  const closed = s.match(/<UpdateVariable[^>]*>[\s\S]*?<\/UpdateVariable>/i);
+  if (closed) return closed[0].trim();
+  const unclosed = s.match(/<UpdateVariable[^>]*>([\s\S]*)$/i);
+  if (unclosed) {
+    const inner = String(unclosed[1] || '').trim();
+    return `<UpdateVariable>\n${inner}\n</UpdateVariable>`;
+  }
+  return `<UpdateVariable>\n${s}\n</UpdateVariable>`;
+}
+
+function readFloorMessageTextSafe(floorId) {
+  if (typeof floorId !== 'number' || Number.isNaN(floorId) || floorId < 0) return '';
+  try {
+    if (hasTH('getChatMessages')) {
+      const m = callTH('getChatMessages', floorId)?.[0];
+      if (m && typeof m.message === 'string') return m.message;
+    }
+  } catch (e) {}
+  const st = getST();
+  const obj = st?.chat?.[floorId];
+  return typeof obj?.mes === 'string' ? obj.mes : '';
+}
+
+function detectUpdateVariableAnchorFromHistory(targetFloorId) {
+  const counts = new Map();
+  let startVotes = 0;
+  let endVotes = 0;
+  if (typeof targetFloorId !== 'number' || targetFloorId <= 0) return { type: 'end', tag: '' };
+
+  let msgs = [];
+  try {
+    const startId = Math.max(0, targetFloorId - 8);
+    if (hasTH('getChatMessages')) {
+      msgs = callTH('getChatMessages', `${startId}-${targetFloorId - 1}`) || [];
+    } else {
+      const st = getST();
+      if (Array.isArray(st?.chat)) {
+        for (let i = startId; i < targetFloorId; i++) {
+          const item = st.chat[i];
+          if (item && !item.is_user && !item.is_system) msgs.push({ role: 'assistant', message: item.mes || '' });
+        }
+      }
+    }
+  } catch (e) {}
+
+  let checked = 0;
+  for (let i = msgs.length - 1; i >= 0 && checked < 5; i--) {
+    const msg = msgs[i];
+    if (!msg || msg.role !== 'assistant' || typeof msg.message !== 'string') continue;
+    const text = msg.message;
+    const m = text.match(/<UpdateVariable[^>]*>[\s\S]*?<\/UpdateVariable>/i);
+    if (!m) continue;
+    checked++;
+    const before = text.slice(0, m.index).trim();
+    const after = text.slice(m.index + m[0].length).trim();
+    if (!before) { startVotes++; continue; }
+    const tagMatch = before.match(/<\/([a-zA-Z0-9_:-]+)>\s*(?:<!--[\s\S]*?-->\s*)*$/);
+    if (tagMatch && tagMatch[1]) {
+      const tag = tagMatch[1].toLowerCase();
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    } else if (!after) {
+      endVotes++;
+    }
+  }
+
+  let bestTag = '';
+  let bestCnt = 0;
+  counts.forEach((cnt, tag) => {
+    if (cnt > bestCnt) { bestCnt = cnt; bestTag = tag; }
+  });
+  if (bestTag && bestCnt >= startVotes) return { type: 'afterTag', tag: bestTag };
+  if (startVotes > endVotes && startVotes > 0) return { type: 'start', tag: '' };
+  return { type: 'end', tag: '' };
+}
+
+function buildUpdatedFloorMessageText(origText, block, targetFloorId, posMode = 'auto') {
+  const src = String(origText ?? '');
+  if (!block) return { nextText: src, actionDesc: '无可用命令块' };
+
+  const closedRe = /<UpdateVariable[^>]*>[\s\S]*?<\/UpdateVariable>/i;
+  if (closedRe.test(src)) {
+    return {
+      nextText: src.replace(closedRe, block),
+      actionDesc: '原地替换已有 <UpdateVariable>',
+    };
+  }
+  const unclosedRe = /<UpdateVariable[^>]*>[\s\S]*$/i;
+  if (unclosedRe.test(src)) {
+    return {
+      nextText: src.replace(unclosedRe, block),
+      actionDesc: '原地补全未闭合的 <UpdateVariable>',
+    };
+  }
+
+  if (posMode === 'start') {
+    return {
+      nextText: src.trim() ? `${block}\n\n${src.trimStart()}` : block,
+      actionDesc: '插入到正文开头',
+    };
+  }
+  if (posMode === 'end') {
+    return {
+      nextText: src.trim() ? `${src.trimEnd()}\n\n${block}` : block,
+      actionDesc: '追加到正文末尾',
+    };
+  }
+
+  const anchor = detectUpdateVariableAnchorFromHistory(targetFloorId);
+  if (anchor.type === 'afterTag' && anchor.tag) {
+    const closeRe = new RegExp(`</${anchor.tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>`, 'gi');
+    let lastEnd = -1;
+    let m;
+    while ((m = closeRe.exec(src)) !== null) {
+      lastEnd = m.index + m[0].length;
+    }
+    if (lastEnd >= 0) {
+      const head = src.slice(0, lastEnd);
+      const tail = src.slice(lastEnd).replace(/^\n+/, '');
+      return {
+        nextText: tail ? `${head}\n\n${block}\n\n${tail}` : `${head}\n\n${block}`,
+        actionDesc: `参考前文，插入到 </${anchor.tag}> 之后`,
+      };
+    }
+  }
+  if (anchor.type === 'start') {
+    return {
+      nextText: src.trim() ? `${block}\n\n${src.trimStart()}` : block,
+      actionDesc: '参考前文，插入到正文开头',
+    };
+  }
+  return {
+    nextText: src.trim() ? `${src.trimEnd()}\n\n${block}` : block,
+    actionDesc: '追加到正文末尾',
+  };
+}
+
+async function writeFloorMessageTextSafe(floorId, nextText) {
+  const cleanText = String(nextText ?? '');
+  let updated = false;
+  if (hasTH('setChatMessages')) {
+    try {
+      await callTH('setChatMessages', [{ message_id: floorId, message: cleanText }], { refresh: 'affected' });
+      updated = true;
+    } catch (e) {
+      logWarn('写回楼层正文失败，尝试降级写入', e);
+    }
+  }
+  if (!updated) {
+    const st = getST();
+    const msgObj = st?.chat?.[floorId];
+    if (!msgObj) throw new Error(`未找到楼层 #${floorId} 的消息对象`);
+    msgObj.mes = cleanText;
+    if (Array.isArray(msgObj.swipes) && typeof msgObj.swipe_id === 'number' && msgObj.swipes[msgObj.swipe_id] !== undefined) {
+      msgObj.swipes[msgObj.swipe_id] = cleanText;
+    }
+    if (typeof st.saveChat === 'function') await st.saveChat();
+  }
+  if (hasTH('refreshOneMessage')) {
+    try { await callTH('refreshOneMessage', floorId); } catch (e) {}
+  }
+}
+
 function collectWorldbookMvuRuleCandidates() {
   const out = [];
   (state.catalog.worldbook?.groups || []).forEach((grp) => {
@@ -823,6 +1007,12 @@ export const mvuUiModule = {
     if (state.previewCtx.type === 'mvuAiUpdate') {
       const ai = state.previewCtx;
       if (ai.step === 'review') {
+        const bodyPref = getMvuBodySyncPref();
+        if (ai.writeToBody === undefined) ai.writeToBody = bodyPref.enabled;
+        if (!ai.bodyPosMode) ai.bodyPosMode = bodyPref.posMode;
+        const origMsgText = readFloorMessageTextSafe(ai.targetFloor);
+        const previewBlock = extractUpdateVariableBlock(ai.replyText || '');
+        const bodyPlan = buildUpdatedFloorMessageText(origMsgText, previewBlock, ai.targetFloor, ai.bodyPosMode);
         const diffHtml = ai.parseError
           ? `<div class='td-attr-warn-banner'>解析提示：${escapeHtml(ai.parseError)}（可直接在上方编辑命令后点「重新解析」）</div>`
           : (ai.diffLines
@@ -832,7 +1022,7 @@ export const mvuUiModule = {
         previewLayerEl.innerHTML = `
           <div class='td-modal td-modal-tall'>
             <div class='td-modal-head'><div class='td-modal-title'>检视 AI 变量更新 · 目标楼层 #${ai.targetFloor}</div><div class='td-modal-head-actions'><button class='td-icon-btn' data-action='open-help' data-help-key='mvuAiUpdate' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
-            <div class='td-modal-body'>
+            <div class='td-modal-body' style='gap:8px;'>
               <div class='td-field'>
                 <div style='display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;'>
                   <label class='td-label'>AI 生成的命令（可直接微调）</label>
@@ -842,7 +1032,21 @@ export const mvuUiModule = {
                     <button type='button' class='td-chip' data-action='mvu-ai-reparse'>重新解析</button>
                   </div>
                 </div>
-                <textarea class='td-textarea td-scroll' id='td-mvu-ai-reply' style='min-height:130px;'>${escapeHtml(ai.replyText || '')}</textarea>
+                <textarea class='td-textarea td-scroll' id='td-mvu-ai-reply' style='min-height:125px;'>${escapeHtml(ai.replyText || '')}</textarea>
+              </div>
+              <div class='td-size-box' style='gap:5px;padding:7px 9px;flex-shrink:0;'>
+                <div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>
+                  <label class='td-regex-chk' style='font-size:12px;'>
+                    <input type='checkbox' class='td-checkbox sm' data-action='mvu-ai-toggle-write-body' ${ai.writeToBody ? 'checked' : ''} />
+                    <span>同时将 &lt;UpdateVariable&gt; 写入楼层正文</span>
+                  </label>
+                  <select class='td-select' id='td-mvu-ai-body-pos' style='width:auto;flex:0 0 auto;min-width:155px;' ${ai.writeToBody ? '' : 'disabled'}>
+                    <option value='auto' ${ai.bodyPosMode === 'auto' ? 'selected' : ''}>自动（原地/前文/末尾）</option>
+                    <option value='end' ${ai.bodyPosMode === 'end' ? 'selected' : ''}>正文末尾</option>
+                    <option value='start' ${ai.bodyPosMode === 'start' ? 'selected' : ''}>正文开头</option>
+                  </select>
+                </div>
+                <div style='font-size:11px;color:var(--td-text-muted);' data-role='mvu-body-pos-hint'>${ai.writeToBody ? `写入方式：${escapeHtml(bodyPlan.actionDesc)}` : '仅写回变量数据，不修改楼层正文'}</div>
               </div>
               <div class='td-field' style='flex:1;min-height:120px;'>
                 <label class='td-label'>预演变更对比（stat_data）</label>
@@ -1384,18 +1588,49 @@ export const mvuUiModule = {
       }
       return true;
     }
+    if (action === 'mvu-ai-toggle-write-body' && state.previewCtx?.type === 'mvuAiUpdate') {
+      const ai = state.previewCtx;
+      ai.writeToBody = !!actionEl.checked;
+      saveMvuBodySyncPref({ enabled: ai.writeToBody });
+      const sel = previewLayerEl?.querySelector('#td-mvu-ai-body-pos');
+      if (sel) sel.disabled = !ai.writeToBody;
+      const hint = previewLayerEl?.querySelector("[data-role='mvu-body-pos-hint']");
+      if (hint) {
+        if (!ai.writeToBody) hint.textContent = '仅写回变量数据，不修改楼层正文';
+        else {
+          const origMsgText = readFloorMessageTextSafe(ai.targetFloor);
+          const block = extractUpdateVariableBlock(previewLayerEl?.querySelector('#td-mvu-ai-reply')?.value ?? ai.replyText);
+          hint.textContent = `写入方式：${buildUpdatedFloorMessageText(origMsgText, block, ai.targetFloor, ai.bodyPosMode || 'auto').actionDesc}`;
+        }
+      }
+      return true;
+    }
     if (action === 'mvu-ai-apply' && state.previewCtx?.type === 'mvuAiUpdate' && state.modal?.type === 'mvuViewer') {
       const ai = state.previewCtx;
       const latestReply = previewLayerEl?.querySelector('#td-mvu-ai-reply')?.value ?? ai.replyText;
+      const writeToBody = ai.writeToBody !== false;
+      const posMode = ai.bodyPosMode || getMvuBodySyncPref().posMode;
       const ensureParsed = (ai.previewData && latestReply === ai.replyText)
         ? Promise.resolve(ai.previewData)
         : parseMvuCommandsPreview(latestReply, ai._baseData).then((r) => r.nextData);
-      withBtnLoading(actionEl, () => ensureParsed.then((nextData) => saveFloorMvuData(ai.targetFloor, nextData)).then(() => {
+      withBtnLoading(actionEl, async () => {
+        const nextData = await ensureParsed;
+        await saveFloorMvuData(ai.targetFloor, nextData);
+        let bodyDesc = '';
+        if (writeToBody && ai.targetFloor >= 0) {
+          const origText = readFloorMessageTextSafe(ai.targetFloor);
+          const block = extractUpdateVariableBlock(latestReply);
+          const plan = buildUpdatedFloorMessageText(origText, block, ai.targetFloor, posMode);
+          if (plan.nextText !== origText) {
+            await writeFloorMessageTextSafe(ai.targetFloor, plan.nextText);
+            bodyDesc = `，正文已${plan.actionDesc}`;
+          }
+        }
         if (state.mvuAiJob?.aiCtx === ai) state.mvuAiJob = null;
         state.modal.floor = ai.targetFloor;
         state.previewCtx = null; uiCtx.renderPreviewModal(); uiCtx.renderModal();
-        notify('success', `已将 AI 变量更新写回楼层 #${ai.targetFloor}`);
-      }).catch((err) => { logError('写回 AI MVU 更新失败', err); notify('error', err.message || String(err)); }), '写回中...');
+        notify('success', `已将 AI 变量更新写回楼层 #${ai.targetFloor}${bodyDesc}`);
+      }, '写回中...').catch((err) => { logError('写回 AI MVU 更新失败', err); notify('error', err.message || String(err)); });
       return true;
     }
 
@@ -1443,6 +1678,18 @@ export const mvuUiModule = {
     if (id === 'td-mvu-floor-input' && state.modal?.type === 'mvuViewer') {
       const v = Number(target.value);
       if (!Number.isNaN(v)) { state.modal.floor = Math.max(0, Math.floor(v)); uiCtx.renderModal(); }
+      return true;
+    }
+    if (id === 'td-mvu-ai-body-pos' && state.previewCtx?.type === 'mvuAiUpdate') {
+      const ai = state.previewCtx;
+      ai.bodyPosMode = ['auto', 'end', 'start'].includes(target.value) ? target.value : 'auto';
+      saveMvuBodySyncPref({ posMode: ai.bodyPosMode });
+      const hint = uiCtx.getPreviewLayer()?.querySelector("[data-role='mvu-body-pos-hint']");
+      if (hint && ai.writeToBody) {
+        const origText = readFloorMessageTextSafe(ai.targetFloor);
+        const block = extractUpdateVariableBlock(uiCtx.getPreviewLayer()?.querySelector('#td-mvu-ai-reply')?.value ?? ai.replyText);
+        hint.textContent = `写入方式：${buildUpdatedFloorMessageText(origText, block, ai.targetFloor, ai.bodyPosMode).actionDesc}`;
+      }
       return true;
     }
     if (id === 'td-mvu-val-type' && state.previewCtx?.type === 'mvuValEdit') {
