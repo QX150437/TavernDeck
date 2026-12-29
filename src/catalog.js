@@ -618,8 +618,26 @@ export function isItemLockedInGroup(group, itemKey) {
   return !!(group?.meta?.lockedKeys && Array.isArray(group.meta.lockedKeys) && group.meta.lockedKeys.includes(itemKey));
 }
 
-export function resolveDynamicRuleItems(rule) {
-  if (!rule || typeof rule !== 'object' || !rule.source) return [];
+function buildRuleMatchText(it, matchField) {
+  const base = `${it.name || ''} ${it.folder || ''}`;
+  if (matchField === 'meta') {
+    const wbKeys = Array.isArray(it.raw?.strategy?.keys) ? it.raw.strategy.keys.join(' ') : '';
+    return `${base} ${it.key || ''} ${wbKeys}`;
+  }
+  if (matchField === 'full') {
+    const wbKeys = Array.isArray(it.raw?.strategy?.keys) ? it.raw.strategy.keys.join(' ') : '';
+    const body = typeof it.raw?.content === 'string'
+      ? it.raw.content
+      : (typeof it.raw?.find_regex === 'string' ? it.raw.find_regex : '');
+    return `${base} ${it.key || ''} ${wbKeys} ${body}`;
+  }
+  return base;
+}
+
+export function resolveDynamicRuleDetails(rule) {
+  if (!rule || typeof rule !== 'object' || !rule.source) {
+    return { items: [], excludedCount: 0, regexError: '', keywords: [] };
+  }
   let candidates = [];
   if (rule.source === 'preset') {
     candidates = state.catalog.preset || [];
@@ -650,22 +668,43 @@ export function resolveDynamicRuleItems(rule) {
     });
   }
 
-  const kw = (rule.keyword || '').trim().toLowerCase();
-  if (kw) {
+  const matchField = ['name', 'meta', 'full'].includes(rule.matchField) ? rule.matchField : 'name';
+  const kwMode = rule.kwMode === 'all' ? 'all' : 'any';
+  const keywords = String(rule.keyword || '')
+    .split(/[\s,，]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (keywords.length > 0) {
     candidates = candidates.filter((it) => {
-      const hay = `${it.name || ''} ${it.key || ''} ${it.folder || ''}`.toLowerCase();
-      return hay.includes(kw);
+      const hay = buildRuleMatchText(it, matchField).toLowerCase();
+      return kwMode === 'all'
+        ? keywords.every((kw) => hay.includes(kw))
+        : keywords.some((kw) => hay.includes(kw));
     });
   }
 
-  const rxStr = (rule.regex || '').trim();
+  let regexError = '';
+  const rxStr = String(rule.regex || '').trim();
   if (rxStr) {
     let re = null;
-    try { re = new RegExp(rxStr, 'i'); } catch (e) { return []; }
-    candidates = candidates.filter((it) => re.test(`${it.name || ''} ${it.folder || ''}`));
+    try { re = new RegExp(rxStr, 'i'); } catch (e) {
+      regexError = e?.message || '正则表达式语法错误';
+      return { items: [], excludedCount: 0, regexError, keywords };
+    }
+    candidates = candidates.filter((it) => re.test(buildRuleMatchText(it, matchField)));
   }
 
-  return candidates;
+  const excludeSet = new Set(Array.isArray(rule.excludeKeys) ? rule.excludeKeys : []);
+  const excludedCount = candidates.filter((it) => excludeSet.has(it.key)).length;
+  return { items: candidates, excludedCount, regexError, keywords };
+}
+
+export function resolveDynamicRuleItems(rule) {
+  const { items } = resolveDynamicRuleDetails(rule);
+  const excludeSet = new Set(Array.isArray(rule?.excludeKeys) ? rule.excludeKeys : []);
+  if (excludeSet.size === 0) return items;
+  return items.filter((it) => !excludeSet.has(it.key));
 }
 
 export function getGroupEffectiveRefs(group) {

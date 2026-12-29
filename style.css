@@ -893,6 +893,36 @@
 .td-item.is-locked { background: rgba(245, 158, 11, 0.05); }
 .td-icon-btn.is-lock-on { font-size: 12px; width: 24px; height: 24px; }
 .td-src-badge.is-rule { border-color: rgba(16, 185, 129, 0.45); color: var(--td-success); background: var(--td-success-soft); }
+.td-rule-prev-wrap {
+  display: flex; flex-direction: column; gap: 5px; padding: 7px 8px;
+  border-radius: 9px; border: 1px solid var(--td-border-strong); background: var(--td-bg-solid);
+}
+.td-rule-prev-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 11.5px; color: var(--td-text-muted);
+}
+.td-rule-prev-head b { color: var(--td-accent); font-weight: 700; }
+.td-rule-prev-list {
+  display: flex; flex-direction: column; gap: 3px; max-height: 170px; overflow-y: auto;
+}
+.td-rule-prev-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px;
+  background: var(--td-surface); font-size: 12px; min-width: 0;
+}
+.td-rule-prev-row.is-excluded { opacity: 0.52; text-decoration: line-through; }
+.td-rule-prev-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--td-text);
+}
+.td-rule-hl {
+  background: rgba(250, 204, 21, 0.36); color: inherit; border-radius: 2px; padding: 0 1px;
+}
+.td-rule-err {
+  padding: 6px 9px; border-radius: 8px; background: var(--td-danger-soft);
+  color: var(--td-danger); font-size: 11.5px; font-weight: 600;
+}
+.td-rule-empty, .td-rule-more {
+  padding: 6px; text-align: center; font-size: 11.5px; color: var(--td-text-dim);
+}
 
 .td-color-dot {
   width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--td-border-strong);

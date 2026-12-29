@@ -9,6 +9,14 @@ import {
   ICONS, TOAST_THEME_OPTIONS, NATIVE_TOAST_THEME_OPTIONS, NATIVE_TOAST_POS_OPTIONS, uiCtx,
 } from './ui-common.js';
 import { renderAssistTagRepairSectionHtml } from './ui-tag-repair.js';
+import {
+  renderAssistSoundSectionHtml, registerSoundAssistRenderer,
+  handleSoundAssistClick, handleSoundAssistInput, handleSoundAssistChange,
+} from './sound-notify.js';
+
+registerSoundAssistRenderer(() => {
+  if (state.modal?.type === 'assistCenter') uiCtx.renderModal();
+});
 
 let fsGuardBound = false;
 let origViewportContent = null;
@@ -766,6 +774,8 @@ export const assistUiModule = {
 
           ${renderAssistTagRepairSectionHtml(m)}
 
+          ${renderAssistSoundSectionHtml(m)}
+
           <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
             <div>
               <div class='td-setting-title'>插件深度健康自检 / 诊断</div>
@@ -791,6 +801,8 @@ export const assistUiModule = {
   handleClick(e, actionEl, action) {
     const panelMainEl = uiCtx.getPanelMainEl();
     const modalLayerEl = uiCtx.getModalLayer();
+
+    if (handleSoundAssistClick(e, actionEl, action, modalLayerEl)) return true;
 
     if (action === 'open-assist-center') {
       state.modal = { type: 'assistCenter' };
@@ -1154,11 +1166,12 @@ export const assistUiModule = {
     return false;
   },
 
-  handleInput() {
-    return false;
+  handleInput(e) {
+    return handleSoundAssistInput(e, uiCtx.getModalLayer());
   },
 
   handleChange(e) {
+    if (handleSoundAssistChange(e, uiCtx.getModalLayer())) return true;
     const el = e?.target?.closest?.("[data-action='change-toast-dedupe']");
     if (el) {
       const p = el.getAttribute('data-channel') === 'native' ? 'native' : 'td';
