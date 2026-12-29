@@ -46,10 +46,19 @@ function canRestoreToReview(rec) {
   const rp = rec?.recoveryPayload;
   if (!rec?.recoverable || !rp || typeof rp !== 'object') return false;
   if (Array.isArray(rp.results) && rp.results.length > 0) return true;
+  if (rp.type === 'personaAiEdit' && rp.result && typeof rp.result === 'object') return true;
   if (rp.type === 'mvuAiUpdate' && typeof rp.rawReply === 'string' && rp.rawReply.trim()) return true;
   if (rp.type === 'tagRepair' && typeof rp.repairedText === 'string' && rp.repairedText.trim()) return true;
   if (rp.type === 'aiGroupPlan' && Array.isArray(rp.groups) && rp.groups.length > 0) return true;
   return false;
+}
+
+function canRevertOriginal(rec) {
+  const rp = rec?.recoveryPayload;
+  if (!rec?.recoverable || !rp || typeof rp !== 'object') return false;
+  if (rp.type === 'aiGroupPlan') return false;
+  if (rp.type === 'personaAiEdit' && (!rp.avatarId || !rp.oldPersona)) return false;
+  return true;
 }
 
 async function revertRecordOriginalData(rec) {
@@ -236,7 +245,7 @@ function renderApiRecordsTabHtml(m) {
             ${r.errorText ? `<div style='font-size:11px;color:var(--td-danger);word-break:break-word;'>${escapeHtml(r.errorText)}</div>` : ''}
             ${batchMode ? '' : `
               <div class='td-mgr-row-actions'>
-                ${r.recoverable && r.recoveryPayload?.type !== 'aiGroupPlan' ? `<button type='button' class='td-btn xs warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
+                ${canRevertOriginal(r) ? `<button type='button' class='td-btn xs warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
                 ${canRestoreToReview(r) ? `<button type='button' class='td-btn xs primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复检视</button>` : ''}
                 <button type='button' class='td-btn xs' data-action='api-rec-view' data-id='${escapeHtml(r.id)}'>${ICONS.eye} 详情</button>
                 <button type='button' class='td-btn xs danger icon-only' data-action='api-rec-del' data-id='${escapeHtml(r.id)}' title='删除记录'>${ICONS.trash}</button>
@@ -679,7 +688,7 @@ export const apiManagerUiModule = {
             </div>
           </div>
           <div class='td-modal-foot'>
-            ${r.recoverable && r.recoveryPayload?.type !== 'aiGroupPlan' ? `<button type='button' class='td-btn warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
+            ${canRevertOriginal(r) ? `<button type='button' class='td-btn warn' data-action='api-rec-revert' data-id='${escapeHtml(r.id)}'>${ICONS.undo} 还原原数据</button>` : ''}
             ${canRestoreToReview(r) ? `<button type='button' class='td-btn primary' data-action='api-rec-restore' data-id='${escapeHtml(r.id)}'>恢复到检视弹窗</button>` : ''}
             <button type='button' class='td-btn' data-action='close-select-popup'>关闭</button>
           </div>
@@ -1016,6 +1025,50 @@ export const apiManagerUiModule = {
           uiCtx.renderSelectPopup();
           notify('success', `已恢复 ${clonedGroups.length} 个 AI 规划分组到预览弹窗`);
           return;
+        } else if (rp.type === 'personaAiEdit') {
+          let targetPersona = null;
+          if (rp.avatarId) {
+            try {
+              if (hasTH('getPersona')) {
+                const live = callTH('getPersona', rp.avatarId);
+                if (live) targetPersona = JSON.parse(JSON.stringify(live));
+              }
+            } catch (e) {}
+            if (!targetPersona && rp.oldPersona) {
+              targetPersona = { avatar_id: rp.avatarId, ...JSON.parse(JSON.stringify(rp.oldPersona)) };
+            }
+          }
+          const clonedResult = JSON.parse(JSON.stringify(rp.result));
+          state.selectPopup = null;
+          state.modal = { type: 'personaManager', query: '' };
+          state.previewCtx = {
+            type: 'personaAiEdit',
+            draftKey: targetPersona?.avatar_id ? `persona::${targetPersona.avatar_id}` : 'persona::__new__',
+            step: 'review',
+            persona: targetPersona,
+            result: clonedResult,
+            summary: rp.summary || '',
+            rawReply: rp.rawReply || '',
+            tplExpanded: false,
+            tplAddOpen: false,
+            selectedTemplateId: '',
+            templateText: '',
+            refSelectedKeys: new Set(),
+            refSelectedData: new Map(),
+            refCache: { presets: {}, worldbooks: {}, personas: null },
+            refLoadingBooks: {},
+            refSourceType: 'worldbook',
+            refSourceName: '',
+            refOnlySelected: false,
+            refExpanded: false,
+            refSearch: '',
+            refExternalText: '',
+            includeCurrentPersona: !!targetPersona,
+            includeCharContext: false,
+            instruction: '',
+            loading: false,
+          };
+          toastMsg = `已恢复 User 人设「${clonedResult.name || rp.personaName || ''}」到检视弹窗`;
         }
         uiCtx.renderSelectPopup();
         uiCtx.renderModal();
