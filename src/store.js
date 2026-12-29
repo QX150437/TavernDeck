@@ -389,7 +389,6 @@ export function createDefaultStore() {
       apiAutoRetryMinChars: 50,
       apiAutoRetryOn429: false,
       apiAutoRetryOnTimeout: false,
-      chatSound: Object.assign({}, DEFAULT_CHAT_SOUND_CONFIG),
       apiChannelQuotas: {},
       companionConfig: {
         enabled: true,
@@ -584,45 +583,10 @@ function normalizeComboList(raw) {
     });
 }
 
-export const DEFAULT_CHAT_SOUND_CONFIG = {
-  enableSuccess: false,
-  enableError: false,
-  successPreset: 'dingdong',
-  errorPreset: 'alert',
-  successVolume: 0.65,
-  errorVolume: 0.72,
-  onlyWhenHidden: false,
-  muteOnAutoRetry: true,
-};
-
-function normalizeChatSoundConfig(raw) {
-  const c = raw && typeof raw === 'object' ? raw : {};
-  const clampVol = (v, fb) => {
-    const n = Number(v);
-    if (Number.isNaN(n)) return fb;
-    return Math.max(0, Math.min(1, Number(n.toFixed(2))));
-  };
-  return {
-    enableSuccess: !!c.enableSuccess,
-    enableError: !!c.enableError,
-    successPreset: typeof c.successPreset === 'string' && c.successPreset.trim() ? c.successPreset.trim() : DEFAULT_CHAT_SOUND_CONFIG.successPreset,
-    errorPreset: typeof c.errorPreset === 'string' && c.errorPreset.trim() ? c.errorPreset.trim() : DEFAULT_CHAT_SOUND_CONFIG.errorPreset,
-    successVolume: clampVol(c.successVolume, DEFAULT_CHAT_SOUND_CONFIG.successVolume),
-    errorVolume: clampVol(c.errorVolume, DEFAULT_CHAT_SOUND_CONFIG.errorVolume),
-    onlyWhenHidden: !!c.onlyWhenHidden,
-    muteOnAutoRetry: c.muteOnAutoRetry !== false,
-  };
-}
-
 function normalizeRuleObj(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const source = ['preset', 'worldbook', 'script', 'regex'].includes(raw.source) ? raw.source : '';
   if (!source) return null;
-  const matchMode = raw.matchMode === 'all' ? 'all' : 'any';
-  const matchField = ['name', 'keys', 'content'].includes(raw.matchField) ? raw.matchField : 'name';
-  const excludeKeys = Array.isArray(raw.excludeKeys)
-    ? Array.from(new Set(raw.excludeKeys.filter(Boolean).map(String)))
-    : [];
   return {
     source,
     book: typeof raw.book === 'string' ? raw.book.trim() : '',
@@ -630,9 +594,6 @@ function normalizeRuleObj(raw) {
     strategy: typeof raw.strategy === 'string' ? raw.strategy.trim() : '',
     keyword: typeof raw.keyword === 'string' ? raw.keyword.trim() : '',
     regex: typeof raw.regex === 'string' ? raw.regex.trim() : '',
-    ...(matchMode !== 'any' ? { matchMode } : {}),
-    ...(matchField !== 'name' ? { matchField } : {}),
-    ...(excludeKeys.length > 0 ? { excludeKeys } : {}),
   };
 }
 
@@ -781,7 +742,6 @@ export function loadStore() {
     settings.apiAutoRetryMinChars = (!Number.isNaN(rawRetryMinChars) && rawRetryMinChars >= 1 && rawRetryMinChars <= 2000) ? Math.round(rawRetryMinChars) : 50;
     settings.apiAutoRetryOn429 = !!raw.settings?.apiAutoRetryOn429;
     settings.apiAutoRetryOnTimeout = !!raw.settings?.apiAutoRetryOnTimeout;
-    settings.chatSound = normalizeChatSoundConfig(raw.settings?.chatSound);
     const rawComp = (raw.settings && raw.settings.companionConfig) || {};
     const compPlayMin = Number(rawComp.careLongPlayMin);
     const compThr = Number(rawComp.autoCompressThreshold);
@@ -2077,7 +2037,7 @@ export function getStorageDiagnostics() {
     'customApis', 'apiSecretsMeta', 'apiSecurity',
     'entryAliases',
     'personaTemplates', 'ignoredLocalStorageKeys', 'lsTrashMeta', 'favBodyExtractTags',
-    'companionMeta', 'companionProactiveStats', 'aiHistoryMeta', 'chatSoundMeta',
+    'companionMeta', 'companionProactiveStats', 'aiHistoryMeta',
   ]);
   const otherExtKeys = Object.keys(extObj).filter((k) => !knownExtKeys.has(k));
   const otherExtBytes = otherExtKeys.reduce(

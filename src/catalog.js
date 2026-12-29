@@ -618,26 +618,11 @@ export function isItemLockedInGroup(group, itemKey) {
   return !!(group?.meta?.lockedKeys && Array.isArray(group.meta.lockedKeys) && group.meta.lockedKeys.includes(itemKey));
 }
 
-function buildRuleSearchHaystack(it, matchField) {
-  const parts = [it.name || '', it.folder || ''];
-  if (matchField === 'keys' || matchField === 'content') {
-    if (Array.isArray(it.raw?.strategy?.keys)) parts.push(it.raw.strategy.keys.join(' '));
-    if (Array.isArray(it.raw?.strategy?.keys_secondary?.keys)) parts.push(it.raw.strategy.keys_secondary.keys.join(' '));
-  }
-  if (matchField === 'content') {
-    if (typeof it.raw?.content === 'string') parts.push(it.raw.content);
-    if (typeof it.raw?.find_regex === 'string') parts.push(it.raw.find_regex);
-  }
-  return parts.join(' ');
-}
-
-export function analyzeDynamicRule(rule) {
-  if (!rule || typeof rule !== 'object' || !rule.source) {
-    return { items: [], allItems: [], error: '', keywords: [], matchedCount: 0, excludedCount: 0 };
-  }
+export function resolveDynamicRuleItems(rule) {
+  if (!rule || typeof rule !== 'object' || !rule.source) return [];
   let candidates = [];
   if (rule.source === 'preset') {
-    candidates = (state.catalog.preset || []).slice();
+    candidates = state.catalog.preset || [];
   } else if (rule.source === 'worldbook') {
     (state.catalog.worldbook.groups || []).forEach((g) => {
       if (rule.book && g.bookName !== rule.book) return;
@@ -665,51 +650,22 @@ export function analyzeDynamicRule(rule) {
     });
   }
 
-  const matchField = ['name', 'keys', 'content'].includes(rule.matchField) ? rule.matchField : 'name';
-  const matchMode = rule.matchMode === 'all' ? 'all' : 'any';
-  const keywords = String(rule.keyword || '')
-    .split(/[\s,，]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  if (keywords.length > 0) {
-    const kwLower = keywords.map((k) => k.toLowerCase());
+  const kw = (rule.keyword || '').trim().toLowerCase();
+  if (kw) {
     candidates = candidates.filter((it) => {
-      const hay = buildRuleSearchHaystack(it, matchField).toLowerCase();
-      return matchMode === 'all'
-        ? kwLower.every((k) => hay.includes(k))
-        : kwLower.some((k) => hay.includes(k));
+      const hay = `${it.name || ''} ${it.key || ''} ${it.folder || ''}`.toLowerCase();
+      return hay.includes(kw);
     });
   }
 
-  let error = '';
-  const rxStr = String(rule.regex || '').trim();
+  const rxStr = (rule.regex || '').trim();
   if (rxStr) {
     let re = null;
-    try { re = new RegExp(rxStr, 'i'); } catch (e) { error = `正则语法错误: ${e.message}`; }
-    if (error) {
-      return { items: [], allItems: [], error, keywords, matchedCount: 0, excludedCount: 0 };
-    }
-    candidates = candidates.filter((it) => re.test(buildRuleSearchHaystack(it, matchField)));
+    try { re = new RegExp(rxStr, 'i'); } catch (e) { return []; }
+    candidates = candidates.filter((it) => re.test(`${it.name || ''} ${it.folder || ''}`));
   }
 
-  const excludeSet = new Set(Array.isArray(rule.excludeKeys) ? rule.excludeKeys : []);
-  const items = excludeSet.size > 0
-    ? candidates.filter((it) => !excludeSet.has(it.key))
-    : candidates;
-  return {
-    items,
-    allItems: candidates,
-    error: '',
-    keywords,
-    matchedCount: items.length,
-    excludedCount: candidates.length - items.length,
-  };
-}
-
-export function resolveDynamicRuleItems(rule, opts = {}) {
-  const res = analyzeDynamicRule(rule);
-  return opts?.includeExcluded ? res.allItems : res.items;
+  return candidates;
 }
 
 export function getGroupEffectiveRefs(group) {
