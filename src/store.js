@@ -469,6 +469,75 @@ export const state = {
   orbIdle: false,
 };
 
+export const DEFAULT_DIVIDER_RULES = [
+  { id: 'def_sym', enabled: true, type: 'regex', pattern: '^[=═\\-─━*_~#◆◇●○★☆■□✦✧▶▷▸►•]{2,}', label: '重复符号开头 (=== / --- / ◆◆)', builtIn: true },
+  { id: 'def_cn_bracket', enabled: true, type: 'regex', pattern: '^【[^】]{1,24}】$', label: '中文方括号标题 【标题】', builtIn: true },
+  { id: 'def_en_bracket', enabled: true, type: 'regex', pattern: '^\\[[^\\]]{1,24}\\]$', label: '英文方括号标题 [标题]', builtIn: true },
+  { id: 'def_tail_sym', enabled: true, type: 'regex', pattern: '[=═─━]{3,}\\s*$', label: '结尾带分隔线 ===', builtIn: true },
+];
+
+function normalizeDividerRules(raw) {
+  if (!Array.isArray(raw)) return DEFAULT_DIVIDER_RULES.map((r) => ({ ...r }));
+  return raw
+    .filter((r) => r && typeof r === 'object' && String(r.pattern || '').trim())
+    .map((r) => ({
+      id: r.id || genId(),
+      enabled: r.enabled !== false,
+      type: ['prefix', 'contains', 'regex'].includes(r.type) ? r.type : 'prefix',
+      pattern: String(r.pattern).trim(),
+      label: String(r.label || r.pattern).trim().slice(0, 60),
+      ...(r.builtIn ? { builtIn: true } : {}),
+    }));
+}
+
+export function getDividerRules() {
+  const custom = state.store?.settings?.groupPanel?.dividerRules;
+  if (Array.isArray(custom)) return normalizeDividerRules(custom);
+  return DEFAULT_DIVIDER_RULES.map((r) => ({ ...r }));
+}
+
+export function saveDividerRules(rules) {
+  state.store.settings.groupPanel = state.store.settings.groupPanel || {
+    showQuickBar: true,
+    useAliasInMain: false,
+    chipCols: 'auto',
+  };
+  state.store.settings.groupPanel.dividerRules = normalizeDividerRules(rules);
+  saveStore(state.store);
+}
+
+export function resetDividerRules() {
+  if (state.store?.settings?.groupPanel) {
+    delete state.store.settings.groupPanel.dividerRules;
+    saveStore(state.store);
+  }
+}
+
+function normalizeSceneBindings(raw) {
+  const b = raw && typeof raw === 'object' ? raw : {};
+  const chars = [];
+  const seenChars = new Set();
+  (Array.isArray(b.chars) ? b.chars : []).forEach((it) => {
+    const key = typeof it === 'string' ? it.trim() : String(it?.key || it?.name || '').trim();
+    if (!key || seenChars.has(key)) return;
+    seenChars.add(key);
+    const name = typeof it === 'string' ? it.trim() : String(it?.name || key).trim();
+    chars.push({ key, name });
+  });
+  const chats = [];
+  const seenChats = new Set();
+  (Array.isArray(b.chats) ? b.chats : []).forEach((it) => {
+    const id = typeof it === 'string' ? it.trim() : String(it?.id || '').trim();
+    if (!id || seenChats.has(id)) return;
+    seenChats.add(id);
+    const charName = typeof it === 'object' ? String(it?.charName || '').trim() : '';
+    const charKey = typeof it === 'object' ? String(it?.charKey || '').trim() : '';
+    chats.push({ id, charName, charKey });
+  });
+  if (chars.length === 0 && chats.length === 0) return null;
+  return { chars, chats };
+}
+
 function normalizeSceneList(raw) {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -480,11 +549,13 @@ function normalizeSceneList(raw) {
           if (k) states[k] = !!sc.states[k];
         });
       }
+      const bindings = normalizeSceneBindings(sc.bindings);
       return {
         id: sc.id || genId(),
         name: String(sc.name).trim() || '未命名场景',
         color: typeof sc.color === 'string' ? sc.color.trim() : '',
         states,
+        ...(bindings ? { bindings } : {}),
       };
     });
 }
@@ -651,6 +722,7 @@ export function loadStore() {
       showQuickBar: rawGp.showQuickBar !== false,
       useAliasInMain: !!rawGp.useAliasInMain,
       chipCols: ['auto', '2', '3'].includes(String(rawGp.chipCols)) ? String(rawGp.chipCols) : 'auto',
+      ...(Array.isArray(rawGp.dividerRules) ? { dividerRules: normalizeDividerRules(rawGp.dividerRules) } : {}),
     };
     settings.enableApiMonitorBubble = raw.settings?.enableApiMonitorBubble !== false;
     settings.enableApiMonitorRing = raw.settings?.enableApiMonitorRing !== false;
@@ -962,7 +1034,12 @@ export function createOrUpdateScheme(data) {
   if (data.duplicateFromId) {
     const src = pool.find((item) => item.id === data.duplicateFromId);
     const scenes = src && Array.isArray(src.scenes)
-      ? src.scenes.map((sc) => ({ ...JSON.parse(JSON.stringify(sc)), id: genId() }))
+      ? src.scenes.map((sc) => {
+          const copy = JSON.parse(JSON.stringify(sc));
+          copy.id = genId();
+          delete copy.bindings;
+          return copy;
+        })
       : [];
     pool.push({
       id: newId,
@@ -976,6 +1053,14 @@ export function createOrUpdateScheme(data) {
   }
   setActiveSchemeId(newId);
   return newId;
+}
+
+export function clearActiveScheme() {
+  const active = getActiveScheme();
+  active.groups = [];
+  delete active.scenes;
+  saveStore(state.store);
+  notify('info', `已清空方案「${active.name}」的分组与场景`);
 }
 
 export function deleteActiveScheme() {
@@ -1227,6 +1312,66 @@ export function deleteGroupScene(groupId, sceneId) {
   const next = found.group.meta.scenes.filter((s) => s.id !== sceneId);
   if (next.length > 0) found.group.meta.scenes = next;
   else delete found.group.meta.scenes;
+  saveStore(state.store);
+  return true;
+}
+
+export function bindSceneTarget(scopeGroupId, sceneId, kind, targetObj) {
+  const scheme = getActiveScheme();
+  const list = scopeGroupId
+    ? (findGroupNode(scheme.groups, scopeGroupId)?.group?.meta?.scenes || [])
+    : (scheme.scenes || []);
+  const targetScene = list.find((s) => s.id === sceneId);
+  if (!targetScene || !targetObj) return { ok: false, replacedFrom: '' };
+
+  const matchKey = kind === 'chat' ? String(targetObj.id || '').trim() : String(targetObj.key || '').trim();
+  if (!matchKey) return { ok: false, replacedFrom: '' };
+
+  let replacedFrom = '';
+  list.forEach((sc) => {
+    if (!sc.bindings) return;
+    if (kind === 'chat' && Array.isArray(sc.bindings.chats)) {
+      const had = sc.bindings.chats.some((c) => c.id === matchKey);
+      if (had && sc.id !== sceneId) replacedFrom = sc.name;
+      sc.bindings.chats = sc.bindings.chats.filter((c) => c.id !== matchKey);
+    }
+    if (kind === 'char' && Array.isArray(sc.bindings.chars)) {
+      const had = sc.bindings.chars.some((c) => c.key === matchKey);
+      if (had && sc.id !== sceneId) replacedFrom = sc.name;
+      sc.bindings.chars = sc.bindings.chars.filter((c) => c.key !== matchKey);
+    }
+    if ((sc.bindings.chars?.length || 0) === 0 && (sc.bindings.chats?.length || 0) === 0) {
+      delete sc.bindings;
+    }
+  });
+
+  const b = (targetScene.bindings = targetScene.bindings || { chars: [], chats: [] });
+  if (kind === 'chat') {
+    b.chats = Array.isArray(b.chats) ? b.chats : [];
+    b.chats.push({ id: matchKey, charName: String(targetObj.charName || '').trim(), charKey: String(targetObj.charKey || '').trim() });
+  } else {
+    b.chars = Array.isArray(b.chars) ? b.chars : [];
+    b.chars.push({ key: matchKey, name: String(targetObj.name || matchKey).trim() });
+  }
+  saveStore(state.store);
+  return { ok: true, replacedFrom };
+}
+
+export function unbindSceneTarget(scopeGroupId, sceneId, kind, matchKey) {
+  const scheme = getActiveScheme();
+  const list = scopeGroupId
+    ? (findGroupNode(scheme.groups, scopeGroupId)?.group?.meta?.scenes || [])
+    : (scheme.scenes || []);
+  const sc = list.find((s) => s.id === sceneId);
+  if (!sc || !sc.bindings || !matchKey) return false;
+  if (kind === 'chat' && Array.isArray(sc.bindings.chats)) {
+    sc.bindings.chats = sc.bindings.chats.filter((c) => c.id !== matchKey);
+  } else if (kind === 'char' && Array.isArray(sc.bindings.chars)) {
+    sc.bindings.chars = sc.bindings.chars.filter((c) => c.key !== matchKey);
+  }
+  if ((sc.bindings.chars?.length || 0) === 0 && (sc.bindings.chats?.length || 0) === 0) {
+    delete sc.bindings;
+  }
   saveStore(state.store);
   return true;
 }

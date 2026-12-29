@@ -491,7 +491,7 @@ export function renderLitePanel() {
       <button type='button' class='td-icon-btn ${undoInfo ? '' : 'is-hidden-btn'}' data-action='gt-undo-toggle' data-role='lite-undo-btn' style='${undoInfo ? '' : 'display:none;'}' title='${undoInfo ? `撤销：${escapeHtml(undoInfo.label)}` : '撤销上次开关'}'>${ICONS.undo}</button>
       <button type='button' class='td-icon-btn ${state.liteSearchOpen || state.liteSearch ? 'is-active' : ''}' data-action='lite-toggle-search' title='搜索条目'>${ICONS.code}</button>
       <button type='button' class='td-icon-btn ${state.liteEnabledOnly ? 'is-active' : ''}' data-action='lite-toggle-enabled-only' title='仅看已启用'>${ICONS.check}</button>
-      <button type='button' class='td-icon-btn' data-action='open-alias-manager' title='短别名管理（含 AI 生成）'>${ICONS.sparkles}</button>
+      <button type='button' class='td-icon-btn' data-action='open-alias-manager' title='条目短别名管理（含 AI 一键精简）'>${ICONS.edit}</button>
       <button type='button' class='td-icon-btn' data-action='lite-open-full' title='展开完整控制台'>${ICONS.maximize}</button>
       <button type='button' class='td-icon-btn' data-action='lite-close' title='收起'>${ICONS.close}</button>
     </div>

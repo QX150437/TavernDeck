@@ -6,7 +6,7 @@ import {
   state, saveStore, ensureSchemesPool, getBoundSchemeIds, getVisibleSchemes,
   getActiveScheme, getSchemeSources, setPresetBindingsForPreset, removeSchemeSource,
   setActiveSchemeId, findGroupNode, getEntryAlias, setEntryAlias, setEntryAliasesBatch, clearEntryAliasesByKeys,
-  createOrUpdateScheme, deleteActiveScheme, createOrUpdateGroup, toggleGroupLockedKey,
+  createOrUpdateScheme, deleteActiveScheme, clearActiveScheme, createOrUpdateGroup, toggleGroupLockedKey,
   clearGroupContents, deleteGroup, removeEntryFromGroup, setGroupItems,
 } from './store.js';
 import {
@@ -233,19 +233,28 @@ export function renderGroupHtml(group, depth) {
   const groupStyle = gColor ? `style='--td-grp-accent:${escapeHtml(gColor)};border-left:3.5px solid ${escapeHtml(gColor)};'` : '';
 
   if (group.meta?.kind === 'divider') {
+    const divStyle = gColor ? `style='--td-grp-accent:${escapeHtml(gColor)};'` : '';
+    const divMenuOpen = state.activeGroupMenuId === group.id;
     const grip = dragEnabled
       ? `<span class='td-drag-grip' data-drag-type='group' data-group-id='${escapeHtml(group.id)}' data-drag-label='${escapeHtml(group.name)}' title='拖拽移动分隔条'>${ICONS.gripDots}</span>`
       : '';
     return `
-      <div class='td-group is-divider' data-group-id='${escapeHtml(group.id)}' ${groupStyle}>
+      <div class='td-group is-divider' data-group-id='${escapeHtml(group.id)}' ${divStyle}>
         <div class='td-divider-head'>
           ${grip}
-          <span class='td-divider-title'>${escapeHtml(group.name)}</span>
-          ${group.meta?.note ? `<span class='td-divider-note'>${escapeHtml(group.meta.note)}</span>` : ''}
           <span class='td-divider-line'></span>
-          <button type='button' class='td-icon-btn' data-action='edit-group' data-group-id='${escapeHtml(group.id)}' title='编辑分隔条'>${ICONS.edit}</button>
-          <button type='button' class='td-icon-btn danger' data-action='delete-group' data-group-id='${escapeHtml(group.id)}' title='删除分隔条'>${ICONS.trash}</button>
+          <div class='td-divider-center'>
+            <span class='td-divider-title'>${escapeHtml(group.name)}</span>
+            ${group.meta?.note ? `<span class='td-divider-note'>${escapeHtml(group.meta.note)}</span>` : ''}
+          </div>
+          <span class='td-divider-line'></span>
+          <button type='button' class='td-icon-btn td-divider-more ${divMenuOpen ? 'is-active' : ''}' data-action='toggle-group-menu' data-group-id='${escapeHtml(group.id)}' title='分隔条操作'>${ICONS.more}</button>
         </div>
+        ${divMenuOpen ? `
+          <div class='td-divider-menu' data-stop-collapse='1'>
+            <button type='button' class='td-group-menu-btn' style='flex:0 1 auto;' data-action='edit-group' data-group-id='${escapeHtml(group.id)}'>${ICONS.edit} 编辑</button>
+            <button type='button' class='td-group-menu-btn danger' style='flex:0 1 auto;' data-action='delete-group' data-group-id='${escapeHtml(group.id)}'>${ICONS.trash} 删除</button>
+          </div>` : ''}
       </div>`;
   }
 
@@ -550,7 +559,7 @@ export const groupsUiModule = {
     selectLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
         <div class='td-modal-head'>
-          <div class='td-modal-title'>${ICONS.sparkles} 条目短别名管理 · ${escapeHtml(scheme.name)} (${items.length})</div>
+          <div class='td-modal-title'>${ICONS.edit} 条目短别名管理 · ${escapeHtml(scheme.name)} (${items.length})</div>
           <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
         </div>
         <div class='td-modal-body td-picker-body' style='gap:8px;'>
@@ -1056,7 +1065,17 @@ export const groupsUiModule = {
     if (action === 'duplicate-scheme') { const s = getActiveScheme(); state.modal = { type: 'schemeForm', mode: 'duplicate', duplicateFromId: s.id, name: `${s.name} (副本)` }; uiCtx.renderModal(); return true; }
     if (action === 'delete-scheme') {
       const s = getActiveScheme();
-      confirmBySetting('deleteData', { title: '删除方案确认', message: `确定要从全局方案池中永久删除方案「${s.name}」及其包含的所有分组配置吗？`, confirmText: '确认删除', onConfirm: () => { deleteActiveScheme(); uiCtx.renderMain(); } });
+      confirmBySetting('deleteData', {
+        title: '删除方案确认',
+        message: `你可以选择仅「清空方案」（保留方案「${s.name}」及预设来源绑定，清空其内部分组和场景），或「确认删除」永久移除该方案。`,
+        confirmText: '确认删除',
+        extraButton: {
+          text: '清空方案',
+          className: 'warn',
+          onClick: () => { clearActiveScheme(); uiCtx.renderMain(); if (state.liteOpen) uiCtx.renderLitePanel(); },
+        },
+        onConfirm: () => { deleteActiveScheme(); uiCtx.renderMain(); if (state.liteOpen) uiCtx.renderLitePanel(); },
+      });
       return true;
     }
     if (action === 'submit-scheme-form' && state.modal?.type === 'schemeForm') {
@@ -1141,6 +1160,15 @@ export const groupsUiModule = {
         groupEl.classList.toggle('collapsed', found.group.collapsed);
         uiCtx.repositionUI();
       } else uiCtx.renderMainBodyOnly();
+      const cBtn = panelMainEl?.querySelector("[data-role='gt-collapse-toggle-btn']");
+      if (cBtn) {
+        const hasExp = (function walk(list) {
+          return (list || []).some((g) => (g.meta?.kind !== 'divider' && !g.collapsed) || walk(g.children));
+        })(getActiveScheme().groups);
+        cBtn.setAttribute('data-collapse', hasExp ? '1' : '0');
+        cBtn.title = hasExp ? '全部折叠' : '全部展开';
+        cBtn.innerHTML = hasExp ? ICONS.minimize : ICONS.maximize;
+      }
       return true;
     }
     if (action === 'toggle-multi-group') { e.stopPropagation(); const task = toggleMultiGroupAll(groupId); uiCtx.syncEntryStatesUI(); task.then(() => uiCtx.syncEntryStatesUI()); return true; }

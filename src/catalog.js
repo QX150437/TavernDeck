@@ -3,7 +3,7 @@ import {
   getST, hasTH, callTH, notify, genId, makeItemKey, cloneItemRef, logInfo, logWarn, logError,
 } from './utils.js';
 import { recordOpStep } from './dev-tools.js';
-import { state, saveStore, getActiveScheme, getSchemeSources, findGroupNode, findGroupPath } from './store.js';
+import { state, saveStore, getActiveScheme, getSchemeSources, getDividerRules, findGroupNode, findGroupPath } from './store.js';
 
 let mutationQueue = Promise.resolve();
 let pendingMutationOps = 0;
@@ -1039,7 +1039,7 @@ export function getSceneMatchStatus(scene, activeScheme = getActiveScheme()) {
   return matched > 0 ? 'partial' : 'none';
 }
 
-export function applySceneStates(scene, scopeGroupId = null) {
+export function applySceneStates(scene, scopeGroupId = null, opts = {}) {
   if (!scene || typeof scene.states !== 'object') return Promise.resolve(false);
   const scheme = getActiveScheme();
   const lockedSet = collectLockedKeySetInScheme(scheme.groups);
@@ -1056,17 +1056,86 @@ export function applySceneStates(scene, scopeGroupId = null) {
     muts.push({ ref: entry.ref, enabled: !!targetOn });
   });
   if (muts.length === 0) {
-    notify('warning', `场景「${scene.name}」没有可应用的有效条目`);
+    if (!opts?.silentSuccess) notify('warning', `场景「${scene.name}」没有可应用的有效条目`);
     return Promise.resolve(false);
   }
   recordUndoFromMutations(`场景「${scene.name}」`, muts);
   return applyItemMutations(muts).then((ok) => {
-    if (ok) {
+    if (ok && !opts?.silentSuccess) {
       const extras = [];
       if (skippedLocked > 0) extras.push(`跳过锁定 ${skippedLocked} 项`);
       if (missing > 0) extras.push(`未找到 ${missing} 项`);
       notify('success', `已切换${scopeGroupId ? '组内' : ''}场景「${scene.name}」${extras.length ? `（${extras.join('，')}）` : ''}`);
     }
+    return ok;
+  });
+}
+
+let lastAutoSceneContextKey = '';
+
+export function getCurrentChatSceneContext() {
+  const st = getST();
+  const chars = Array.isArray(st?.characters) ? st.characters : [];
+  const ch = (st && st.characterId !== undefined && st.characterId !== null) ? chars[st.characterId] : null;
+  const fallbackName = hasTH('getCurrentCharacterName') ? String(callTH('getCurrentCharacterName') || '').trim() : '';
+  const charName = String(ch?.name || fallbackName || '').trim();
+  const charKey = String(ch?.avatar || charName || '').trim();
+  const chatId = String(st?.getCurrentChatId?.() || st?.chatId || '').trim();
+  return {
+    charKey,
+    charName,
+    chatId,
+    contextKey: (charKey || chatId) ? `${charKey}::${chatId}` : '',
+  };
+}
+
+export function resetAutoSceneTracking() {
+  lastAutoSceneContextKey = '';
+}
+
+export function applyAutoBoundSceneOnChatChange(force = false) {
+  const ctx = getCurrentChatSceneContext();
+  if (!ctx.contextKey) return Promise.resolve(false);
+  if (!force && ctx.contextKey === lastAutoSceneContextKey) return Promise.resolve(false);
+  lastAutoSceneContextKey = ctx.contextKey;
+
+  const scheme = getActiveScheme();
+  if (!scheme) return Promise.resolve(false);
+
+  const matchKind = (sc) => {
+    const b = sc?.bindings;
+    if (!b) return '';
+    if (ctx.chatId && Array.isArray(b.chats) && b.chats.some((c) => c.id === ctx.chatId)) return 'chat';
+    if ((ctx.charKey || ctx.charName) && Array.isArray(b.chars) && b.chars.some((c) => (
+      (ctx.charKey && c.key === ctx.charKey) || (ctx.charName && (c.name === ctx.charName || c.key === ctx.charName))
+    ))) return 'char';
+    return '';
+  };
+
+  let chatHit = null;
+  let charHit = null;
+  const checkList = (list, groupId) => {
+    (list || []).forEach((sc) => {
+      const k = matchKind(sc);
+      if (k === 'chat' && !chatHit) chatHit = { sc, groupId, kind: k };
+      else if (k === 'char' && !charHit) charHit = { sc, groupId, kind: k };
+    });
+  };
+  checkList(scheme.scenes || [], null);
+  const walkGroups = (groups) => {
+    (groups || []).forEach((g) => {
+      if (Array.isArray(g.meta?.scenes) && g.meta.scenes.length > 0) checkList(g.meta.scenes, g.id);
+      if (Array.isArray(g.children) && g.children.length > 0) walkGroups(g.children);
+    });
+  };
+  walkGroups(scheme.groups || []);
+
+  const target = chatHit || charHit;
+  if (!target) return Promise.resolve(false);
+  if (getSceneMatchStatus(target.sc, scheme) === 'exact') return Promise.resolve(false);
+  const reason = target.kind === 'chat' ? '当前聊天' : `角色「${ctx.charName || ctx.charKey}」`;
+  return applySceneStates(target.sc, target.groupId, { silentSuccess: true }).then((ok) => {
+    if (ok) notify('info', `已按${reason}绑定自动切换场景「${target.sc.name}」`);
     return ok;
   });
 }
@@ -1140,13 +1209,27 @@ export function scanSchemeIssues(scheme = getActiveScheme(), includeSuggestions 
   return issues;
 }
 
-function isPresetDividerName(name) {
+export function isPresetDividerName(name, rules = getDividerRules()) {
   const s = String(name || '').trim();
   if (!s) return false;
-  if (/^[=═\-─━*_~#◆◇●○★☆■□✦✧▶▷▸►•]{2,}/.test(s)) return true;
-  if (/^【[^】]{1,24}】$/.test(s) || /^\[[^\]]{1,24}\]$/.test(s)) return true;
-  if (/[=═─━]{3,}\s*$/.test(s)) return true;
+  for (let i = 0; i < (rules || []).length; i++) {
+    const r = rules[i];
+    if (!r || !r.enabled || !r.pattern) continue;
+    if (r.type === 'prefix') {
+      if (s.startsWith(r.pattern)) return true;
+    } else if (r.type === 'contains') {
+      if (s.includes(r.pattern)) return true;
+    } else if (r.type === 'regex') {
+      try {
+        if (new RegExp(r.pattern).test(s)) return true;
+      } catch (e) {}
+    }
+  }
   return false;
+}
+
+export function countPresetDividerMatches(rules = getDividerRules()) {
+  return (state.catalog.preset || []).filter((it) => isPresetDividerName(it.name, rules)).length;
 }
 
 function cleanDividerTitle(name) {
@@ -1156,13 +1239,13 @@ function cleanDividerTitle(name) {
     .trim() || String(name || '').trim();
 }
 
-export function buildSmartGroupsFromPreset() {
+export function buildSmartGroupsFromPreset(rules = getDividerRules()) {
   const list = state.catalog.preset || [];
   if (list.length === 0) return [];
   const drafts = [];
   let cur = null;
   list.forEach((it) => {
-    if (isPresetDividerName(it.name)) {
+    if (isPresetDividerName(it.name, rules)) {
       cur = {
         id: genId(),
         name: cleanDividerTitle(it.name),

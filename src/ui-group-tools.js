@@ -4,16 +4,18 @@ import {
 import {
   state, saveStore, ensureSchemesPool, getVisibleSchemes, getActiveScheme, findGroupNode,
   setActiveSchemeId, setAllGroupsCollapsed, duplicateGroup, copyOrMoveGroupToScheme,
-  createOrUpdateScheme, setGroupLockedKeys,
+  createOrUpdateScheme, setGroupLockedKeys, setEntryAliasesBatch,
+  getDividerRules, saveDividerRules, resetDividerRules,
   addItemRefToGroup, reorderGroupItemsByKeys, saveSchemeScene, deleteSchemeScene,
-  saveGroupScene, deleteGroupScene, saveGroupCombo, deleteGroupCombo,
+  saveGroupScene, deleteGroupScene, bindSceneTarget, unbindSceneTarget, saveGroupCombo, deleteGroupCombo,
   rebindGroupItemRef, cleanIssuesInScheme, insertGroupsIntoScheme,
   buildGroupOrSchemeExport, importGroupOrSchemePayload,
 } from './store.js';
 import {
   resolveGroupItemStatus, getGroupEffectiveRefs, isItemLockedInGroup,
-  getToggleUndoInfo, undoLastToggleMutation,
+  getToggleUndoInfo, undoLastToggleMutation, getCurrentChatSceneContext,
   captureStatesForScope, getSceneMatchStatus, applySceneStates, scanSchemeIssues,
+  countPresetDividerMatches,
   buildSmartGroupsFromPreset, buildSmartGroupsFromScripts,
   buildSmartGroupsFromWorldbooks, buildSmartGroupsFromRegex,
   refreshAllCatalogs,
@@ -52,23 +54,35 @@ function ensureGroupPanelSettings() {
   return state.store.settings.groupPanel;
 }
 
+export function hasAnyExpandedGroup(groups) {
+  return (groups || []).some((g) => {
+    if (g.meta?.kind === 'divider') return false;
+    if (!g.collapsed) return true;
+    return hasAnyExpandedGroup(g.children);
+  });
+}
+
 export function renderScenesBarHtml(scenes, scopeGroupId = null, scheme = getActiveScheme()) {
   if (!Array.isArray(scenes) || scenes.length === 0) return '';
   const chips = scenes.map((sc) => {
     const match = getSceneMatchStatus(sc, scheme);
     const dotHtml = sc.color ? `<span class='td-scene-dot' style='background:${escapeHtml(sc.color)};'></span>` : '';
     const scopeAttr = scopeGroupId ? `data-group-id='${escapeHtml(scopeGroupId)}'` : '';
-    const tip = match === 'exact' ? '当前完全匹配' : (match === 'partial' ? '部分匹配' : '未激活');
+    const hasBind = (sc.bindings?.chars?.length || 0) + (sc.bindings?.chats?.length || 0) > 0;
+    const tipParts = [match === 'exact' ? '当前完全匹配' : (match === 'partial' ? '部分匹配' : '未激活')];
+    if (sc.bindings?.chars?.length) tipParts.push(`绑角色:${sc.bindings.chars.map((c) => c.name).join('、')}`);
+    if (sc.bindings?.chats?.length) tipParts.push(`绑聊天:${sc.bindings.chats.length}个`);
     return `
-      <button type='button' class='td-scene-pill ${match === 'exact' ? 'is-exact' : (match === 'partial' ? 'is-partial' : '')}' data-action='gt-apply-scene' data-scene-id='${escapeHtml(sc.id)}' ${scopeAttr} title='切换场景「${escapeHtml(sc.name)}」(${tip})'>
-        ${dotHtml}<span>${escapeHtml(sc.name)}</span>
+      <button type='button' class='td-scene-pill ${match === 'exact' ? 'is-exact' : (match === 'partial' ? 'is-partial' : '')}' data-action='gt-apply-scene' data-scene-id='${escapeHtml(sc.id)}' ${scopeAttr} title='切换场景「${escapeHtml(sc.name)}」(${escapeHtml(tipParts.join(' · '))})'>
+        ${dotHtml}<span>${escapeHtml(sc.name)}</span>${hasBind ? "<span class='td-scene-bind-mark' title='已绑定角色/聊天自动切换'>●</span>" : ''}
       </button>`;
   }).join('');
   return `
-    <div class='td-scenes-strip ${scopeGroupId ? 'is-in-group' : ''}' data-scroll-bar='${scopeGroupId ? `scenes-${scopeGroupId}` : 'scenes-scheme'}'>
-      <span class='td-scenes-label'>场景</span>
-      ${chips}
-      <button type='button' class='td-scene-manage-btn' data-action='gt-open-scenes' ${scopeGroupId ? `data-group-id='${escapeHtml(scopeGroupId)}'` : ''} title='管理快捷场景'>${ICONS.settings}</button>
+    <div class='td-scenes-bar-wrap ${scopeGroupId ? 'is-in-group' : ''}'>
+      <div class='td-scenes-strip' data-scroll-bar='${scopeGroupId ? `scenes-${scopeGroupId}` : 'scenes-scheme'}'>
+        ${chips}
+      </div>
+      <button type='button' class='td-scene-manage-btn td-scene-manage-fixed' data-action='gt-open-scenes' ${scopeGroupId ? `data-group-id='${escapeHtml(scopeGroupId)}'` : ''} title='管理快捷场景'>${ICONS.settings}</button>
     </div>`;
 }
 
@@ -81,6 +95,7 @@ export function renderQuickBarHtml() {
   const filter = state.groupPanelFilter || 'all';
   const undoInfo = getToggleUndoInfo();
   const issues = scanSchemeIssues(activeScheme, false);
+  const anyExpanded = hasAnyExpandedGroup(activeScheme.groups);
   const schemeOpts = vis.schemes.map((s) => (
     `<option value='${escapeHtml(s.id)}' ${s.id === activeScheme.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
   )).join('');
@@ -101,8 +116,7 @@ export function renderQuickBarHtml() {
         <button type='button' class='td-chip sm ${filter === 'issue' ? 'active' : ''} ${issues.length > 0 ? 'has-issue' : ''}' data-action='gt-set-filter' data-filter='issue'>异常${issues.length > 0 ? ` (${issues.length})` : ''}</button>
         <div class='td-quickbar-spacer'></div>
         <button type='button' class='td-chip sm td-undo-chip' data-action='gt-undo-toggle' data-role='gt-undo-btn' style='${undoInfo ? '' : 'display:none;'}' title='${undoInfo ? `撤销：${escapeHtml(undoInfo.label)}` : '撤销上次开关'}'>${ICONS.undo} 撤销</button>
-        <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-collapse='0' title='全部展开'>${ICONS.maximize}</button>
-        <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-collapse='1' title='全部折叠'>${ICONS.minimize}</button>
+        <button type='button' class='td-icon-btn sm-qb' data-action='gt-toggle-all-collapse' data-role='gt-collapse-toggle-btn' data-collapse='${anyExpanded ? '1' : '0'}' title='${anyExpanded ? '全部折叠' : '全部展开'}'>${anyExpanded ? ICONS.minimize : ICONS.maximize}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='open-alias-manager' title='条目短别名管理（含 AI 一键精简）'>${ICONS.edit}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-open-scenes' title='快捷场景管理'>${ICONS.sparkles}</button>
         <button type='button' class='td-icon-btn sm-qb' data-action='gt-open-smart-build' title='一键智能建组（含 AI 规划）'>${ICONS.layers}</button>
@@ -129,6 +143,7 @@ function renderSceneManagerPopup(sp, selectLayerEl) {
   const scenes = group ? (group.meta?.scenes || []) : (scheme.scenes || []);
   const title = group ? `组内快捷场景 · ${group.name}` : `方案快捷场景 · ${scheme.name}`;
   const editing = sp.editing || null;
+  const ctx = getCurrentChatSceneContext();
 
   const listHtml = scenes.length === 0
     ? "<div class='td-group-empty'>暂无场景。点击下方按钮记录当前开关状态。</div>"
@@ -136,6 +151,14 @@ function renderSceneManagerPopup(sp, selectLayerEl) {
         const match = getSceneMatchStatus(sc, scheme);
         const cnt = Object.keys(sc.states || {}).length;
         const onCnt = Object.values(sc.states || {}).filter(Boolean).length;
+        const boundChars = sc.bindings?.chars || [];
+        const boundChats = sc.bindings?.chats || [];
+        const curCharBound = !!ctx.charKey && boundChars.some((c) => c.key === ctx.charKey);
+        const curChatBound = !!ctx.chatId && boundChats.some((c) => c.id === ctx.chatId);
+        const bindChips = [
+          ...boundChars.map((c) => `<span class='td-scheme-src-chip ${c.key === ctx.charKey ? 'is-current' : ''}' title='角色卡绑定：${escapeHtml(c.name)}'><span class='td-scheme-src-name'>角:${escapeHtml(c.name)}</span><button type='button' class='td-scheme-src-del' data-action='gt-scene-unbind' data-scene-id='${escapeHtml(sc.id)}' data-kind='char' data-key='${escapeHtml(c.key)}' title='解除绑定'>×</button></span>`),
+          ...boundChats.map((c) => `<span class='td-scheme-src-chip ${c.id === ctx.chatId ? 'is-current' : ''}' title='聊天绑定：${escapeHtml(c.id)}'><span class='td-scheme-src-name'>聊:${escapeHtml(c.charName ? `${c.charName}·` : '')}${escapeHtml(c.id.slice(-8))}</span><button type='button' class='td-scheme-src-del' data-action='gt-scene-unbind' data-scene-id='${escapeHtml(sc.id)}' data-kind='chat' data-key='${escapeHtml(c.id)}' title='解除绑定'>×</button></span>`),
+        ].join('');
         return `
           <div class='td-mgr-row ${match === 'exact' ? 'is-active' : ''}'>
             <div class='td-mgr-row-head'>
@@ -150,6 +173,11 @@ function renderSceneManagerPopup(sp, selectLayerEl) {
                 <button type='button' class='td-btn sm icon-only' data-action='gt-scene-edit' data-scene-id='${escapeHtml(sc.id)}' title='编辑'>${ICONS.edit}</button>
                 <button type='button' class='td-btn sm icon-only danger' data-action='gt-scene-del' data-scene-id='${escapeHtml(sc.id)}' title='删除'>${ICONS.trash}</button>
               </div>
+            </div>
+            <div class='td-scene-bind-row'>
+              <button type='button' class='td-chip sm ${curCharBound ? 'active' : ''}' data-action='gt-scene-bind-cur' data-scene-id='${escapeHtml(sc.id)}' data-kind='char' ${ctx.charKey ? '' : 'disabled'} title='${ctx.charKey ? `将当前角色「${escapeHtml(ctx.charName)}」绑定至此场景` : '当前未打开角色卡'}'>${curCharBound ? '已绑当前角色' : '+ 绑当前角色'}</button>
+              <button type='button' class='td-chip sm ${curChatBound ? 'active' : ''}' data-action='gt-scene-bind-cur' data-scene-id='${escapeHtml(sc.id)}' data-kind='chat' ${ctx.chatId ? '' : 'disabled'} title='${ctx.chatId ? '将当前聊天绑定至此场景（优先级高于角色绑定）' : '当前未打开聊天'}'>${curChatBound ? '已绑当前聊天' : '+ 绑当前聊天'}</button>
+              ${bindChips}
             </div>
           </div>`;
       }).join('');
@@ -180,7 +208,7 @@ function renderSceneManagerPopup(sp, selectLayerEl) {
         <button type='button' class='td-icon-btn' data-action='close-select-popup'>${ICONS.close}</button>
       </div>
       <div class='td-modal-body' style='gap:9px;'>
-        <div style='font-size:12px;color:var(--td-text-muted);line-height:1.45;'>一键保存跨预设/世界书/正则/脚本的开关组合，切换时自动跳过锁定条目。</div>
+        <div style='font-size:12px;color:var(--td-text-muted);line-height:1.45;'>一键保存跨源开关组合，切换时自动跳过锁定条目。绑定角色卡/聊天后进入对话将自动切换（聊天绑定优先于角色绑定）。</div>
         ${editorHtml}
         <div style='display:flex;flex-direction:column;gap:7px;'>${listHtml}</div>
       </div>
@@ -320,6 +348,8 @@ function renderSmartBuildPopup(sp, selectLayerEl) {
       sp.aiDrafts = activeJob.drafts;
       sp.aiSummary = activeJob.summary || '';
       sp.aiUnassigned = activeJob.unassignedCount || 0;
+      sp.aiAliasMap = activeJob.aliasMap || null;
+      if (sp.aiApplyAliases === undefined) sp.aiApplyAliases = true;
       sp.selectedIds = new Set(activeJob.drafts.map((d) => d.id));
     }
     if (activeJob.error && !sp.aiError) sp.aiError = activeJob.error;
@@ -360,11 +390,13 @@ function renderSmartBuildPopup(sp, selectLayerEl) {
     const drafts = Array.isArray(sp.aiDrafts) ? sp.aiDrafts : [];
     sp.selectedIds = sp.selectedIds instanceof Set ? sp.selectedIds : new Set(drafts.map((d) => d.id));
     const layoutName = { list: '列表', chips: '矩阵', segmented: '分段' };
+    const aliasCnt = sp.aiAliasMap ? Object.keys(sp.aiAliasMap).length : 0;
 
     const draftsHtml = drafts.length === 0
       ? `<div class='td-group-empty' style='flex-direction:column;gap:4px;'><span>配置偏好后点击「AI 智能规划」，将自动在后台生成分组草稿（关闭弹窗不中断）。</span></div>`
       : `
         ${sp.aiSummary ? `<div class='td-ai-note-box'><div class='td-ai-note-text'><span class='td-ai-note-label'>规划说明：</span>${escapeHtml(sp.aiSummary)}${sp.aiUnassigned > 0 ? `（另有 ${sp.aiUnassigned} 项未归组）` : ''}</div></div>` : ''}
+        ${aliasCnt > 0 ? `<label class='td-regex-chk' style='font-size:12px;padding:4px 6px;border-radius:8px;background:var(--td-accent-soft);'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-apply-aliases' ${sp.aiApplyAliases !== false ? 'checked' : ''} />同时保存 AI 生成的 ${aliasCnt} 个条目短别名</label>` : ''}
         ${drafts.map((g) => {
           const checked = sp.selectedIds.has(g.id);
           const colorDot = g.meta?.color ? `<span class='td-scene-dot lg' style='background:${escapeHtml(g.meta.color)};'></span>` : '';
@@ -406,7 +438,8 @@ function renderSmartBuildPopup(sp, selectLayerEl) {
             ${[['preset', '预设'], ['worldbook', '世界书'], ['script', '脚本'], ['regex', '正则']].map(([sk, lb]) => (
               `<label class='td-regex-chk' style='font-size:11.5px;'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-src' data-src='${sk}' ${sp.aiSources.has(sk) ? 'checked' : ''} />${lb}</label>`
             )).join('')}
-            <label class='td-regex-chk' style='font-size:11.5px;margin-left:auto;' title='默认只发条目名称与类型，极省 Token；勾选后附带前80字摘要'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-brief' ${sp.aiIncludeSummary ? 'checked' : ''} />附摘要</label>
+            <label class='td-regex-chk' style='font-size:11.5px;margin-left:auto;' title='同时为归组条目生成 2~8 字中文短别名'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-gen-aliases' ${sp.aiGenAliases ? 'checked' : ''} />同时生成短别名</label>
+            <label class='td-regex-chk' style='font-size:11.5px;' title='默认只发条目名称与类型，极省 Token；勾选后附带前80字摘要'><input type='checkbox' class='td-checkbox sm' data-action='gt-ai-toggle-brief' ${sp.aiIncludeSummary ? 'checked' : ''} />附摘要</label>
           </div>
           <div style='display:flex;gap:5px;flex-wrap:wrap;align-items:center;flex-shrink:0;'>
             ${AI_GROUP_TPLS.map((t) => `<button type='button' class='td-chip sm' data-action='gt-ai-fill-tpl' data-tpl='${t.id}'>${t.label}</button>`).join('')}
@@ -454,13 +487,70 @@ function renderSmartBuildPopup(sp, selectLayerEl) {
       </div>
       <div class='td-modal-body td-picker-body' style='gap:8px;'>
         ${tabsHtml}
-        <div style='font-size:12px;color:var(--td-text-muted);'>${mode === 'preset' ? '自动识别 === / --- / 【标题】 等分隔条目拆分为分组。' : '按现有目录/作用域直接生成对应分组结构。'}</div>
+        <div style='display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--td-text-muted);'>
+          <span>${mode === 'preset' ? `按当前 ${getDividerRules().filter((r) => r.enabled).length} 条分隔规则拆分（命中 ${countPresetDividerMatches()} 条分隔条目）。` : '按现有目录/作用域直接生成对应分组结构。'}</span>
+          ${mode === 'preset' ? `<button type='button' class='td-btn xs' data-action='gt-open-divider-rules'>${ICONS.settings} 管理分隔规则</button>` : ''}
+        </div>
         <div class='td-picker-list td-scroll'>${rowsHtml}</div>
       </div>
       <div class='td-modal-foot'>
         <span style='margin-right:auto;font-size:12px;color:var(--td-text-muted);' data-role='sb-sel-count'>已选 ${sp.selectedIds.size} 组</span>
         <button type='button' class='td-btn' data-action='close-select-popup'>取消</button>
         <button type='button' class='td-btn primary' data-action='gt-sb-apply' ${sp.selectedIds.size === 0 ? 'disabled' : ''}>生成所选分组</button>
+      </div>
+    </div>`;
+  uiCtx.syncOverlayBounds();
+}
+
+function renderDividerRulesPopup(sp, selectLayerEl) {
+  if (!Array.isArray(sp.rules)) sp.rules = getDividerRules();
+  const typeLabels = { prefix: '开头', contains: '包含', regex: '正则' };
+  const hitCount = countPresetDividerMatches(sp.rules);
+  const rowsHtml = sp.rules.length === 0
+    ? "<div class='td-group-empty'>暂无规则，请添加规则或恢复默认。</div>"
+    : sp.rules.map((r) => `
+        <div class='td-mgr-row' style='padding:7px 9px;gap:4px;'>
+          <div class='td-mgr-row-head' style='align-items:center;'>
+            <div class='td-mgr-row-left' style='align-items:center;gap:6px;'>
+              <input type='checkbox' class='td-checkbox sm' data-action='gt-dr-toggle' data-rule-id='${escapeHtml(r.id)}' ${r.enabled ? 'checked' : ''} />
+              <span class='td-src-badge'>${typeLabels[r.type] || r.type}</span>
+              <span class='td-mgr-row-title' style='font-size:12.5px;' title='${escapeHtml(r.pattern)}'>${escapeHtml(r.label || r.pattern)}</span>
+            </div>
+            <button type='button' class='td-btn xs danger icon-only' data-action='gt-dr-del' data-rule-id='${escapeHtml(r.id)}' title='删除规则'>${ICONS.trash}</button>
+          </div>
+          <div style='font-size:11px;color:var(--td-text-dim);font-family:ui-monospace,monospace;word-break:break-all;padding-left:22px;'>${escapeHtml(r.pattern)}</div>
+        </div>`).join('');
+
+  selectLayerEl.innerHTML = `
+    <div class='td-modal td-modal-tall'>
+      <div class='td-modal-head'>
+        <div class='td-modal-title'>${ICONS.settings} 分隔条目识别规则</div>
+        <button type='button' class='td-icon-btn' data-action='gt-dr-back' title='返回'>${ICONS.close}</button>
+      </div>
+      <div class='td-modal-body td-picker-body' style='gap:8px;'>
+        <div style='display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--td-text-muted);flex-shrink:0;'>
+          <span data-role='dr-hit-count'>当前预设命中 <strong>${hitCount}</strong> 条分隔条目</span>
+          <button type='button' class='td-btn xs warn' data-action='gt-dr-reset'>恢复默认</button>
+        </div>
+        <div class='td-storage-card' style='gap:6px;padding:8px 9px;flex-shrink:0;'>
+          <div class='td-form-grid' style='gap:6px;'>
+            <select class='td-select' id='td-dr-type'>
+              <option value='prefix'>开头匹配（前缀）</option>
+              <option value='contains'>名称包含</option>
+              <option value='regex'>正则表达式</option>
+            </select>
+            <input type='text' class='td-input' id='td-dr-pattern' placeholder='规则内容，如：>> 或 ^第.+章' style='height:30px;font-size:12.5px;' />
+          </div>
+          <div style='display:flex;gap:6px;align-items:center;'>
+            <input type='text' class='td-input' id='td-dr-label' placeholder='规则备注名（可选）' style='height:30px;font-size:12px;flex:1;' />
+            <button type='button' class='td-btn sm primary' data-action='gt-dr-add'>${ICONS.plus} 添加</button>
+          </div>
+        </div>
+        <div class='td-picker-list td-scroll'>${rowsHtml}</div>
+      </div>
+      <div class='td-modal-foot'>
+        <button type='button' class='td-btn' data-action='gt-dr-back'>返回</button>
+        <button type='button' class='td-btn primary' data-action='gt-dr-save'>${ICONS.save} 保存并重扫</button>
       </div>
     </div>`;
   uiCtx.syncOverlayBounds();
@@ -677,6 +767,7 @@ export const groupToolsUiModule = {
     if (sp.type === 'groupSortMenu') { renderSortPopup(sp, selectLayerEl); return true; }
     if (sp.type === 'groupIoModal') { renderGroupIoPopup(sp, selectLayerEl); return true; }
     if (sp.type === 'groupLockManager') { renderLockManagerPopup(sp, selectLayerEl); return true; }
+    if (sp.type === 'groupDividerRules') { renderDividerRulesPopup(sp, selectLayerEl); return true; }
     return false;
   },
 
@@ -720,8 +811,15 @@ export const groupToolsUiModule = {
       return true;
     }
     if (action === 'gt-toggle-all-collapse') {
-      setAllGroupsCollapsed(actionEl.getAttribute('data-collapse') === '1');
+      const nextCollapsed = actionEl.getAttribute('data-collapse') === '1';
+      setAllGroupsCollapsed(nextCollapsed);
       uiCtx.renderMainBodyOnly();
+      const btn = uiCtx.getPanelMainEl()?.querySelector("[data-role='gt-collapse-toggle-btn']");
+      if (btn) {
+        btn.setAttribute('data-collapse', nextCollapsed ? '0' : '1');
+        btn.title = nextCollapsed ? '全部展开' : '全部折叠';
+        btn.innerHTML = nextCollapsed ? ICONS.maximize : ICONS.minimize;
+      }
       return true;
     }
     if (action === 'gt-open-scenes') {
@@ -746,6 +844,9 @@ export const groupToolsUiModule = {
           selectedIds: new Set(mode === 'ai' ? (state.groupAiJob?.drafts || []).map((d) => d.id) : drafts.map((d) => d.id)),
           aiSources: new Set(['preset']),
           aiIncludeSummary: false,
+          aiGenAliases: false,
+          aiApplyAliases: true,
+          aiAliasMap: null,
           aiInstruction: '',
           aiDrafts: null,
           aiSummary: '',
@@ -755,6 +856,61 @@ export const groupToolsUiModule = {
         };
         uiCtx.renderSelectPopup();
       }));
+      return true;
+    }
+    if (action === 'gt-open-divider-rules' && sp?.type === 'groupSmartBuild') {
+      state.selectPopup = { type: 'groupDividerRules', rules: getDividerRules(), returnPopup: sp };
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-dr-back' && sp?.type === 'groupDividerRules') {
+      state.selectPopup = sp.returnPopup || null;
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-dr-toggle' && sp?.type === 'groupDividerRules') {
+      const r = (sp.rules || []).find((x) => x.id === actionEl.getAttribute('data-rule-id'));
+      if (r) { r.enabled = !!actionEl.checked; }
+      const hitEl = selectLayerEl?.querySelector("[data-role='dr-hit-count'] strong");
+      if (hitEl) hitEl.textContent = String(countPresetDividerMatches(sp.rules));
+      return true;
+    }
+    if (action === 'gt-dr-del' && sp?.type === 'groupDividerRules') {
+      sp.rules = (sp.rules || []).filter((x) => x.id !== actionEl.getAttribute('data-rule-id'));
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-dr-add' && sp?.type === 'groupDividerRules') {
+      const type = selectLayerEl?.querySelector('#td-dr-type')?.value || 'prefix';
+      const pattern = (selectLayerEl?.querySelector('#td-dr-pattern')?.value || '').trim();
+      const label = (selectLayerEl?.querySelector('#td-dr-label')?.value || '').trim();
+      if (!pattern) { notify('warning', '请输入规则匹配内容'); return true; }
+      if (type === 'regex') {
+        try { new RegExp(pattern); } catch (err) { notify('error', `正则表达式无效: ${err.message}`); return true; }
+      }
+      sp.rules = sp.rules || [];
+      sp.rules.push({ id: genId(), enabled: true, type, pattern, label: label || pattern });
+      uiCtx.renderSelectPopup();
+      return true;
+    }
+    if (action === 'gt-dr-reset' && sp?.type === 'groupDividerRules') {
+      resetDividerRules();
+      sp.rules = getDividerRules();
+      uiCtx.renderSelectPopup();
+      notify('info', '已恢复默认分隔规则');
+      return true;
+    }
+    if (action === 'gt-dr-save' && sp?.type === 'groupDividerRules') {
+      saveDividerRules(sp.rules || []);
+      const back = sp.returnPopup;
+      if (back) {
+        back.mode = 'preset';
+        back.drafts = buildSmartGroupsFromPreset();
+        back.selectedIds = new Set(back.drafts.map((d) => d.id));
+        state.selectPopup = back;
+      } else state.selectPopup = null;
+      uiCtx.renderSelectPopup();
+      notify('success', '已保存分隔规则并重新扫描预设');
       return true;
     }
     if (action === 'gt-open-locks') {
@@ -899,6 +1055,46 @@ export const groupToolsUiModule = {
       });
       return true;
     }
+    if (action === 'gt-scene-bind-cur' && sp?.type === 'groupSceneManager') {
+      const sid = actionEl.getAttribute('data-scene-id');
+      const kind = actionEl.getAttribute('data-kind') === 'chat' ? 'chat' : 'char';
+      const ctx = getCurrentChatSceneContext();
+      const scheme = getActiveScheme();
+      const sc = (sp.groupId ? (findGroupNode(scheme.groups, sp.groupId)?.group?.meta?.scenes || []) : (scheme.scenes || [])).find((s) => s.id === sid);
+      if (!sc) return true;
+      if (kind === 'chat') {
+        if (!ctx.chatId) { notify('warning', '当前未打开聊天'); return true; }
+        const already = (sc.bindings?.chats || []).some((c) => c.id === ctx.chatId);
+        if (already) { unbindSceneTarget(sp.groupId, sid, 'chat', ctx.chatId); notify('info', '已解除当前聊天绑定'); }
+        else {
+          const res = bindSceneTarget(sp.groupId, sid, 'chat', { id: ctx.chatId, charName: ctx.charName, charKey: ctx.charKey });
+          notify('success', res.replacedFrom ? `已从「${res.replacedFrom}」改绑当前聊天至「${sc.name}」` : `已将当前聊天绑定至「${sc.name}」`);
+        }
+      } else {
+        if (!ctx.charKey) { notify('warning', '当前未打开角色卡'); return true; }
+        const already = (sc.bindings?.chars || []).some((c) => c.key === ctx.charKey);
+        if (already) { unbindSceneTarget(sp.groupId, sid, 'char', ctx.charKey); notify('info', `已解除角色「${ctx.charName}」绑定`); }
+        else {
+          const res = bindSceneTarget(sp.groupId, sid, 'char', { key: ctx.charKey, name: ctx.charName });
+          notify('success', res.replacedFrom ? `已从「${res.replacedFrom}」改绑角色「${ctx.charName}」至「${sc.name}」` : `已将角色「${ctx.charName}」绑定至「${sc.name}」`);
+        }
+      }
+      uiCtx.renderSelectPopup();
+      if (state.panelOpen) uiCtx.renderMain();
+      if (state.liteOpen) uiCtx.renderLitePanel();
+      return true;
+    }
+    if (action === 'gt-scene-unbind' && sp?.type === 'groupSceneManager') {
+      const sid = actionEl.getAttribute('data-scene-id');
+      const kind = actionEl.getAttribute('data-kind') === 'chat' ? 'chat' : 'char';
+      const key = actionEl.getAttribute('data-key');
+      if (unbindSceneTarget(sp.groupId, sid, kind, key)) {
+        uiCtx.renderSelectPopup();
+        if (state.panelOpen) uiCtx.renderMain();
+        if (state.liteOpen) uiCtx.renderLitePanel();
+      }
+      return true;
+    }
     if (action === 'gt-scene-del' && sp?.type === 'groupSceneManager') {
       const sid = actionEl.getAttribute('data-scene-id');
       confirmBySetting('deleteData', {
@@ -992,6 +1188,14 @@ export const groupToolsUiModule = {
       sp.aiIncludeSummary = !!actionEl.checked;
       return true;
     }
+    if (action === 'gt-ai-toggle-gen-aliases' && sp?.type === 'groupSmartBuild') {
+      sp.aiGenAliases = !!actionEl.checked;
+      return true;
+    }
+    if (action === 'gt-ai-toggle-apply-aliases' && sp?.type === 'groupSmartBuild') {
+      sp.aiApplyAliases = !!actionEl.checked;
+      return true;
+    }
     if (action === 'gt-ai-fill-tpl' && sp?.type === 'groupSmartBuild') {
       const tpl = AI_GROUP_TPLS.find((t) => t.id === actionEl.getAttribute('data-tpl'));
       if (tpl) {
@@ -1074,11 +1278,12 @@ export const groupToolsUiModule = {
         items,
         instruction: sp.aiInstruction || '',
         includeSummary: !!sp.aiIncludeSummary,
+        generateAliases: !!sp.aiGenAliases,
         apiCfg: state.store?.settings?.aiEditConfig || {},
         generationId: job.generationId,
         signal: job.abortController?.signal,
       })
-        .then(({ groups, summary, unassignedCount }) => {
+        .then(({ groups, summary, unassignedCount, aliasMap }) => {
           if (job.timerId) { clearInterval(job.timerId); job.timerId = null; }
           if (job.cancelled) return;
           job.loading = false;
@@ -1087,17 +1292,21 @@ export const groupToolsUiModule = {
           job.drafts = groups;
           job.summary = summary;
           job.unassignedCount = unassignedCount;
+          job.aliasMap = aliasMap || null;
+          const aliasCnt = aliasMap ? Object.keys(aliasMap).length : 0;
           const curSp = state.selectPopup;
           if (curSp?.type === 'groupSmartBuild' && curSp.mode === 'ai') {
             curSp.aiLoading = false;
             curSp.aiDrafts = groups;
             curSp.aiSummary = summary;
             curSp.aiUnassigned = unassignedCount;
+            curSp.aiAliasMap = aliasMap || null;
+            curSp.aiApplyAliases = true;
             curSp.selectedIds = new Set(groups.map((d) => d.id));
             uiCtx.renderSelectPopup();
-            notify('success', `AI 已规划 ${groups.length} 个分组，请核对勾选后应用`);
+            notify('success', `AI 已规划 ${groups.length} 个分组${aliasCnt > 0 ? `并生成 ${aliasCnt} 个短别名` : ''}，请核对勾选后应用`);
           } else {
-            notify('success', `后台 AI 已规划好 ${groups.length} 个分组，重新打开「智能建组」即可检视应用`);
+            notify('success', `后台 AI 已规划好 ${groups.length} 个分组${aliasCnt > 0 ? `（含 ${aliasCnt} 个短别名）` : ''}，重新打开「智能建组」即可检视应用`);
           }
         })
         .catch((err) => {
@@ -1146,12 +1355,17 @@ export const groupToolsUiModule = {
         createOrUpdateScheme({ name: sName });
       }
       const cnt = insertGroupsIntoScheme(picked);
+      let aliasSaved = 0;
+      if (sp.mode === 'ai' && sp.aiApplyAliases !== false && sp.aiAliasMap && Object.keys(sp.aiAliasMap).length > 0) {
+        aliasSaved = setEntryAliasesBatch(sp.aiAliasMap);
+      }
       if (sp.mode === 'ai' && state.groupAiJob && !state.groupAiJob.loading) state.groupAiJob = null;
       state.selectPopup = null;
       uiCtx.renderSelectPopup();
       uiCtx.renderMain();
       if (state.liteOpen) uiCtx.renderLitePanel();
-      notify('success', action === 'gt-sb-apply-new-scheme' ? `已新建方案并导入 ${cnt} 个分组` : `已生成 ${cnt} 个分组`);
+      const extra = aliasSaved > 0 ? `并保存 ${aliasSaved} 个短别名` : '';
+      notify('success', action === 'gt-sb-apply-new-scheme' ? `已新建方案并导入 ${cnt} 个分组${extra}` : `已生成 ${cnt} 个分组${extra}`);
       return true;
     }
 

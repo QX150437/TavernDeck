@@ -789,16 +789,19 @@
 }
 #tavern-deck-root .td-undo-chip svg { width: 12px; height: 12px; }
 
-.td-scenes-strip {
-  display: flex; align-items: center; gap: 5px; padding: 5px 10px;
+.td-scenes-bar-wrap {
+  display: flex; align-items: center; gap: 6px; padding: 5px 10px;
   border-bottom: 1px solid var(--td-border); background: var(--td-surface);
-  overflow-x: auto; scrollbar-width: none; flex-shrink: 0;
+  flex-shrink: 0; min-width: 0; width: 100%;
 }
-.td-scenes-strip::-webkit-scrollbar { display: none; }
-.td-scenes-strip.is-in-group {
+.td-scenes-bar-wrap.is-in-group {
   padding: 2px 2px 4px; border-bottom: none; background: transparent;
 }
-.td-scenes-label { font-size: 10.5px; font-weight: 700; color: var(--td-text-dim); flex-shrink: 0; }
+.td-scenes-strip {
+  display: flex; align-items: center; gap: 5px; flex: 1 1 0; min-width: 0;
+  overflow-x: auto; scrollbar-width: none;
+}
+.td-scenes-strip::-webkit-scrollbar { display: none; }
 .td-scene-pill {
   display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
   height: 24px; padding: 0 9px; border-radius: 99px;
@@ -808,23 +811,37 @@
 .td-scene-pill:hover { background: var(--td-surface-hover); color: var(--td-text); }
 .td-scene-pill.is-exact { border-color: var(--td-accent); background: var(--td-accent-soft); color: var(--td-accent); }
 .td-scene-pill.is-partial { border-color: rgba(245, 158, 11, 0.48); background: var(--td-single-soft); color: var(--td-single); }
+.td-scene-bind-mark { font-size: 7px; color: var(--td-success); line-height: 1; margin-left: -1px; }
 .td-scene-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
 .td-scene-dot.lg { width: 10px; height: 10px; }
 .td-scene-manage-btn {
-  width: 22px; height: 22px; border: 1px solid var(--td-border); border-radius: 99px;
-  background: var(--td-bg-solid); color: var(--td-text-muted); flex-shrink: 0;
-  display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; margin-left: auto;
+  width: 24px; height: 24px; border: 1px solid var(--td-border-strong); border-radius: 99px;
+  background: var(--td-bg-solid); color: var(--td-text-muted); flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;
 }
-#tavern-deck-root .td-scene-manage-btn svg { width: 12px; height: 12px; }
-.td-scene-manage-btn:hover { color: var(--td-accent); border-color: var(--td-accent); }
+#tavern-deck-root .td-scene-manage-btn svg { width: 12.5px; height: 12.5px; }
+.td-scene-manage-btn:hover { color: var(--td-accent); border-color: var(--td-accent); background: var(--td-accent-soft); }
+.td-scene-bind-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+  padding-top: 5px; border-top: 1px dashed var(--td-border);
+}
 
 .td-group.is-divider {
   border: none; background: transparent; padding: 2px 2px 0;
 }
 .td-divider-head { display: flex; align-items: center; gap: 6px; min-height: 28px; }
-.td-divider-title { font-size: 12px; font-weight: 800; color: var(--td-grp-accent, var(--td-text-muted)); white-space: nowrap; }
-.td-divider-note { font-size: 11px; color: var(--td-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-divider-center {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  max-width: 72%; min-width: 0; text-align: center;
+}
+.td-divider-title { font-size: 12px; font-weight: 800; color: var(--td-grp-accent, var(--td-text-muted)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.td-divider-note { font-size: 10.5px; color: var(--td-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .td-divider-line { flex: 1 1 auto; height: 1px; background: var(--td-border-strong); min-width: 12px; }
+.td-divider-more { width: 24px !important; height: 24px !important; border-radius: 7px !important; }
+.td-divider-menu {
+  display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+  padding: 5px 6px 2px;
+}
 .td-group-note { font-size: 11.5px; color: var(--td-text-muted); padding: 0 4px 2px; line-height: 1.4; }
 
 .td-group-items.is-chips {
