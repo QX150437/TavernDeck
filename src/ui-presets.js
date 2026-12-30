@@ -1,4 +1,4 @@
-import { escapeHtml, notify, computeLineDiff, renderDiffLinesHtml, logError } from './utils.js';
+import { escapeHtml, notify, computeLineDiff, logError } from './utils.js';
 import { state } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
 import { hasUnsavedPresetChanges, saveInUseToPreset, describePresetChanges } from './preset-merge.js';
@@ -457,7 +457,7 @@ export const presetsUiModule = {
           dc.pairKeyB = (selectedItems.find((x) => x.key !== dc.pairKeyA) || selectedItems[1]).key;
         }
         const compareMode = selectedItems.length > 2 && dc.compareMode === 'pair' ? 'pair' : 'base';
-        const onlyDiff = dc.onlyDiffLines !== false;
+        const onlyDiff = !!dc.onlyDiffLines;
         if (!(dc.collapsedKeys instanceof Set)) dc.collapsedKeys = new Set();
 
         let pairs = [];
@@ -500,6 +500,7 @@ export const presetsUiModule = {
           const allLines = isSame ? [] : computeLineDiff(base.content, target.content);
           const delCnt = allLines.filter((l) => l.type === 'del').length;
           const addCnt = allLines.filter((l) => l.type === 'add').length;
+          const showLines = onlyDiff ? allLines.filter((l) => l.type !== 'ctx') : allLines;
           const isCollapsed = pairs.length > 1 && dc.collapsedKeys.has(target.key);
           return `
             <div class='td-merge-card'>
@@ -518,7 +519,7 @@ export const presetsUiModule = {
                   <div style='font-size:11px;color:var(--td-text-muted);'>对比基准：${escapeHtml(base.label)} → ${escapeHtml(target.label)}（仅正文）</div>
                   ${isSame
                     ? "<div class='td-group-empty' style='padding:10px;'>两条目提示词正文完全一致</div>"
-                    : `<div class='td-diff-box td-scroll' style='max-height:${pairs.length === 1 ? 'none' : '240px'};flex:1;'>${renderDiffLinesHtml(allLines, { onlyChanges: onlyDiff })}</div>`}
+                    : `<div class='td-diff-box td-scroll' style='max-height:${pairs.length === 1 ? 'none' : '240px'};flex:1;'>${showLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`}
                 </div>` : ''}
             </div>`;
         }).join('');
@@ -540,7 +541,7 @@ export const presetsUiModule = {
                 ${selectedItems.length > 2 ? `
                   <button type='button' class='td-chip ${compareMode === 'base' ? 'active' : ''}' data-action='pm-diff-set-mode' data-mode='base'>基准对照全部 (${selectedItems.length - 1})</button>
                   <button type='button' class='td-chip ${compareMode === 'pair' ? 'active' : ''}' data-action='pm-diff-set-mode' data-mode='pair'>任意两条互比</button>` : ''}
-                <button type='button' class='td-chip ${onlyDiff ? 'active' : ''}' data-action='pm-diff-toggle-only-diff'>${onlyDiff ? '✓ 仅看改动' : '完整全文'}</button>
+                <button type='button' class='td-chip ${onlyDiff ? 'active' : ''}' data-action='pm-diff-toggle-only-diff'>${onlyDiff ? '✓ 仅看差异行' : '仅看差异行'}</button>
                 <button type='button' class='td-chip' data-action='pm-diff-back-select'>重选条目 (${selectedItems.length})</button>
               </div>
               <div class='td-picker-list td-scroll'>${cardsHtml}</div>
@@ -1121,7 +1122,7 @@ export const presetsUiModule = {
           compareMode: 'base',
           scopeFilter: 'all',
           search: '',
-          onlyDiffLines: true,
+          onlyDiffLines: false,
           collapsedKeys: new Set(),
         };
         uiCtx.renderPreviewModal();
@@ -1172,7 +1173,7 @@ export const presetsUiModule = {
         if (other) { dc.baseKey = other; uiCtx.renderPreviewModal(); }
         return true;
       }
-      if (action === 'pm-diff-toggle-only-diff') { dc.onlyDiffLines = dc.onlyDiffLines === false; uiCtx.renderPreviewModal(); return true; }
+      if (action === 'pm-diff-toggle-only-diff') { dc.onlyDiffLines = !dc.onlyDiffLines; uiCtx.renderPreviewModal(); return true; }
       if (action === 'pm-diff-toggle-card') {
         if (e.target.closest("[data-action='pm-diff-set-base']")) return true;
         const k = actionEl.getAttribute('data-key');

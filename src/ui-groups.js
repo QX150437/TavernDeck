@@ -122,7 +122,7 @@ export function groupMatchesGlobalFilter(group, globalQuery, globalFilter, activ
 }
 
 export function getGroupItemsLayoutClass(group) {
-  if (state.groupPanelFilter === 'issue' || state.groupTempListView?.[group.id]) return '';
+  if (state.groupTempListView?.[group.id]) return '';
   const layout = group.meta?.layout || 'list';
   if (layout === 'chips') return `is-chips cols-${String(state.store.settings.groupPanel?.chipCols || 'auto')}`;
   if (layout === 'segmented') return 'is-segmented';
@@ -140,7 +140,7 @@ export function renderGroupItemsListHtml(group) {
   const pFilter = state.groupPanelFilter || 'all';
   const useAlias = !!state.store.settings.groupPanel?.useAliasInMain;
   const isMulti = group.mode === 'multi';
-  const layout = (pFilter === 'issue' || state.groupTempListView?.[group.id]) ? 'list' : (group.meta?.layout || 'list');
+  const layout = state.groupTempListView?.[group.id] ? 'list' : (group.meta?.layout || 'list');
 
   const collapseEnabled = state.store.settings.collapseEntryActions !== false;
   const collapsedCfg = state.store.settings.collapsedEntryItems || { badge: true, preview: false, remove: true };

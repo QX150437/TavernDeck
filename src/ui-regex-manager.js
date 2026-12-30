@@ -1,6 +1,6 @@
 import {
   escapeHtml, notify, hasTH, callTH, genId,
-  computeLineDiff, renderDiffLinesHtml, logWarn, logError,
+  computeLineDiff, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
@@ -482,19 +482,17 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
             <button type='button' class='td-btn sm' data-action='rm-ai-test-regex' data-ridx='${rIdx}'>${ICONS.play} 测试预览</button>
             ${!r.isAiNew ? `<button type='button' class='td-btn sm ${isAdd ? 'warn' : ''}' data-action='rm-ai-toggle-mode' data-ridx='${rIdx}'>${isAdd ? '改为覆盖原条目' : '新增条目写入'}</button>` : ''}
           </div>
-          <div class='td-diff-box td-scroll'>${renderDiffLinesHtml(lines, { onlyChanges: ai.diffOnlyChanges !== false })}</div>
+          <div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
         </div>`;
     }).join('');
 
     const hasAiNotes = !!(ai.summary && ai.summary.trim()) || (ai.results || []).some((x) => x.note && x.note.trim());
-    const onlyChanges = ai.diffOnlyChanges !== false;
     previewLayerEl.classList.add('is-open');
     previewLayerEl.innerHTML = `
       <div class='td-modal td-modal-tall'>
         <div class='td-modal-head'>
           <div class='td-modal-title'>检视 AI 正则结果 (${acceptedList.length}/${(ai.results || []).length})</div>
           <div class='td-modal-head-actions'>
-            <button type='button' class='td-btn xs ${onlyChanges ? 'primary' : ''}' data-action='rm-ai-toggle-diff-only'>${onlyChanges ? '仅看改动' : '完整全文'}</button>
             <button type='button' class='td-icon-btn' data-action='ai-open-notes' title='查看 AI 返回的整体说明与指导信息' style='${hasAiNotes ? 'color:var(--td-single);' : ''}'>${ICONS.help}</button>
             <button type='button' class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button>
           </div>
@@ -1000,11 +998,6 @@ export const regexManagerUiModule = {
             uiCtx.renderPreviewModal();
           },
         });
-        return true;
-      }
-      if (action === 'rm-ai-toggle-diff-only') {
-        ai.diffOnlyChanges = ai.diffOnlyChanges === false;
-        uiCtx.renderPreviewModal();
         return true;
       }
       if (action === 'rm-ai-toggle-backup-before-apply') {

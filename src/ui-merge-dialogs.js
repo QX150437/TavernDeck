@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, genId, computeLineDiff, renderDiffLinesHtml, cloneWorldbookEntry,
+  escapeHtml, notify, genId, computeLineDiff, cloneWorldbookEntry,
   formatKeysInput, parseKeysInput,
 } from './utils.js';
 import { state, saveMergeDraft, clearMergeDraft } from './store.js';
@@ -257,7 +257,6 @@ export const mergeDialogsUiModule = {
       const bText = bData?.content || '';
       const lineDiffs = computeLineDiff(sText, bText);
       const hasContentDiff = sText !== bText;
-      const onlyChanges = pc.onlyChanges !== false;
 
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
@@ -265,7 +264,6 @@ export const mergeDialogsUiModule = {
           <div class='td-modal-head'>
             <div class='td-modal-title'>双向 Diff 比对（A vs B）</div>
             <div class='td-modal-head-actions'>
-              <button type='button' class='td-btn xs ${onlyChanges ? 'primary' : ''}' data-action='merge-diff-toggle-only'>${onlyChanges ? '仅看改动' : '完整全文'}</button>
               <button type='button' class='td-btn sm' data-action='merge-diff-back'>返回</button>
               <button type='button' class='td-icon-btn' data-action='open-help' data-help-key='mergeEntryDiff' title='功能说明'>${ICONS.help}</button>
               <button class='td-icon-btn' data-action='close-preview' title='关闭'>${ICONS.close}</button>
@@ -280,7 +278,7 @@ export const mergeDialogsUiModule = {
             <div class='td-field' style='flex:1;min-height:140px;display:flex;flex-direction:column;'>
               <label class='td-label'>正文差异对比（- A 侧 / + B 侧）</label>
               ${hasContentDiff
-                ? `<div class='td-diff-box td-scroll' style='flex:1;max-height:none;'>${renderDiffLinesHtml(lineDiffs, { onlyChanges })}</div>`
+                ? `<div class='td-diff-box td-scroll' style='flex:1;max-height:none;'>${lineDiffs.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`
                 : "<div class='td-group-empty' style='border:1px solid var(--td-border);border-radius:9px;'>两侧正文内容完全一致</div>"}
             </div>
           </div>
@@ -508,11 +506,6 @@ export const mergeDialogsUiModule = {
       return true;
     }
 
-    if (action === 'merge-diff-toggle-only' && state.previewCtx?.type === 'mergeEntryDiff') {
-      state.previewCtx.onlyChanges = state.previewCtx.onlyChanges === false;
-      uiCtx.renderPreviewModal();
-      return true;
-    }
     if (action === 'merge-diff-back' && state.previewCtx?.type === 'mergeEntryDiff') {
       const pc = state.previewCtx;
       if (pc.returnToGlobalDiff) {

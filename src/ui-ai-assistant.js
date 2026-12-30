@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, computeLineDiff, renderDiffLinesHtml, getDiffStats, formatKeysInput, parseKeysInput,
+  escapeHtml, notify, computeLineDiff, formatKeysInput, parseKeysInput,
   hasTH, callTH, getST, genId, copyToClipboard, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
@@ -1023,7 +1023,6 @@ export const aiAssistantUiModule = {
           const oldDiffTxt = isAdd ? '' : (r.oldPrompt?.content || '');
           const newDiffTxt = r.newContent || '';
           const lines = computeLineDiff(oldDiffTxt, newDiffTxt);
-          const stats = getDiffStats(lines);
           const tagHtml = r.isAiNew
             ? "<span class='td-mode-tag ok'>AI 新增</span>"
             : (isAdd ? "<span class='td-mode-tag single'>新增写入</span>" : "<span class='td-mode-tag multi'>覆盖修改</span>");
@@ -1046,17 +1045,16 @@ export const aiAssistantUiModule = {
                 ${!r.isAiNew ? `<button type='button' class='td-btn sm ${isAdd ? 'warn' : ''}' data-action='ai-toggle-write-mode' data-ridx='${rIdx}'>${isAdd ? '切换为覆盖原条目' : '新增条目写入'}</button>` : ''}
                 ${isAdd ? `<button type='button' class='td-btn sm' data-action='ai-toggle-target-list' data-ridx='${rIdx}'>目标: ${r.targetList === 'prompts_unused' ? '未添加池' : '主列表'}</button>` : ''}
               </div>
-              <div class='td-diff-box td-scroll'>${renderDiffLinesHtml(lines, { onlyChanges: ai.diffOnlyChanges !== false })}</div>
+              <div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
             </div>`;
         }).join('');
 
         const hasAiNotes = !!(ai.summary && ai.summary.trim()) || (ai.results || []).some((x) => x.note && x.note.trim());
         const backupBeforeApply = state.store.settings.aiBackupBeforeApply !== false;
-        const onlyChanges = ai.diffOnlyChanges !== false;
         previewLayerEl.classList.add('is-open');
         previewLayerEl.innerHTML = `
           <div class='td-modal td-modal-tall'>
-            <div class='td-modal-head'><div class='td-modal-title'>检视 AI 结果 (${acceptedList.length}/${(ai.results || []).length})</div><div class='td-modal-head-actions'><button type='button' class='td-btn xs ${onlyChanges ? 'primary' : ''}' data-action='ai-toggle-diff-only' title='切换只看改动或显示全文'>${onlyChanges ? '仅看改动' : '完整全文'}</button><button type='button' class='td-btn xs ${hasAiNotes ? 'warn' : ''}' data-action='ai-open-notes' title='查看 AI 返回的说明与指导信息'>${ICONS.help} 说明</button><button class='td-icon-btn' data-action='open-help' data-help-key='aiEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
+            <div class='td-modal-head'><div class='td-modal-title'>检视 AI 结果 (${acceptedList.length}/${(ai.results || []).length})</div><div class='td-modal-head-actions'><button type='button' class='td-btn xs ${hasAiNotes ? 'warn' : ''}' data-action='ai-open-notes' title='查看 AI 返回的说明与指导信息'>${ICONS.help} 说明</button><button class='td-icon-btn' data-action='open-help' data-help-key='aiEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
             <div class='td-modal-body td-picker-body'><div class='td-picker-list td-scroll'>${reviewRows}</div></div>
             <div class='td-modal-foot'><span style='display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--td-text-muted);margin-right:auto;'><input type='checkbox' class='td-checkbox sm' data-action='ai-toggle-backup-before-apply' ${backupBeforeApply ? 'checked' : ''} /><span>写回前自动备份</span></span><button class='td-btn' data-action='ai-back-setup'>返回修改需求</button><button class='td-btn primary' data-action='ai-apply-results'>${ICONS.check} 写回（改 ${modCnt} · 新增 ${addCnt}）</button></div>
           </div>`;
@@ -1118,17 +1116,16 @@ export const aiAssistantUiModule = {
                 <button type='button' class='td-btn sm' data-action='ai-edit-result-attrs' data-ridx='${rIdx}'>${ICONS.edit} 属性</button>
                 ${!r.isAiNew ? `<button type='button' class='td-btn sm ${isAdd ? 'warn' : ''}' data-action='ai-toggle-write-mode' data-ridx='${rIdx}'>${isAdd ? '切换为覆盖原条目' : '新增条目写入'}</button>` : ''}
               </div>
-              <div class='td-diff-box td-scroll'>${renderDiffLinesHtml(lines, { onlyChanges: ai.diffOnlyChanges !== false })}</div>
+              <div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
             </div>`;
         }).join('');
 
         const hasAiNotes = !!(ai.summary && ai.summary.trim()) || (ai.results || []).some((x) => x.note && x.note.trim());
         const backupBeforeApply = state.store.settings.aiBackupBeforeApply !== false;
-        const onlyChanges = ai.diffOnlyChanges !== false;
         previewLayerEl.classList.add('is-open');
         previewLayerEl.innerHTML = `
           <div class='td-modal td-modal-tall'>
-            <div class='td-modal-head'><div class='td-modal-title'>检视 AI 世界书结果 (${acceptedList.length}/${(ai.results || []).length})</div><div class='td-modal-head-actions'><button type='button' class='td-btn xs ${onlyChanges ? 'primary' : ''}' data-action='ai-toggle-diff-only' title='切换只看改动或显示全文'>${onlyChanges ? '仅看改动' : '完整全文'}</button><button type='button' class='td-btn xs ${hasAiNotes ? 'warn' : ''}' data-action='ai-open-notes' title='查看 AI 返回的说明与指导信息'>${ICONS.help} 说明</button><button class='td-icon-btn' data-action='open-help' data-help-key='aiEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
+            <div class='td-modal-head'><div class='td-modal-title'>检视 AI 世界书结果 (${acceptedList.length}/${(ai.results || []).length})</div><div class='td-modal-head-actions'><button type='button' class='td-btn xs ${hasAiNotes ? 'warn' : ''}' data-action='ai-open-notes' title='查看 AI 返回的说明与指导信息'>${ICONS.help} 说明</button><button class='td-icon-btn' data-action='open-help' data-help-key='aiEdit' title='功能说明'>${ICONS.help}</button><button class='td-icon-btn' data-action='close-preview'>${ICONS.close}</button></div></div>
             <div class='td-modal-body td-picker-body'><div class='td-picker-list td-scroll'>${reviewRows}</div></div>
             <div class='td-modal-foot'><span style='display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--td-text-muted);margin-right:auto;'><input type='checkbox' class='td-checkbox sm' data-action='ai-toggle-backup-before-apply' ${backupBeforeApply ? 'checked' : ''} /><span>写回前自动备份</span></span><button class='td-btn' data-action='ai-back-setup'>返回修改需求</button><button class='td-btn primary' data-action='ai-apply-results'>${ICONS.check} 写回（改 ${modCnt} · 新增 ${addCnt}）</button></div>
           </div>`;
@@ -1388,12 +1385,6 @@ export const aiAssistantUiModule = {
           notify('info', `已删除指令模板「${tpl.name}」`);
         },
       });
-      return true;
-    }
-    if (action === 'ai-toggle-diff-only' && (state.previewCtx?.type === 'pmAiEdit' || state.previewCtx?.type === 'wbAiEdit')) {
-      state.previewCtx.diffOnlyChanges = state.previewCtx.diffOnlyChanges === false;
-      state.previewCtx._pendingScrollTop = previewLayerEl?.querySelector('.td-picker-list')?.scrollTop || 0;
-      uiCtx.renderPreviewModal();
       return true;
     }
     if (action === 'ai-toggle-backup-before-apply') {

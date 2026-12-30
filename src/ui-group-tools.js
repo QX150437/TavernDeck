@@ -169,8 +169,8 @@ function renderSceneManagerPopup(sp, selectLayerEl) {
               </div>
               <div class='td-mgr-row-actions'>
                 <button type='button' class='td-btn sm primary' data-action='gt-apply-scene' data-scene-id='${escapeHtml(sc.id)}' ${group ? `data-group-id='${escapeHtml(group.id)}'` : ''}>应用</button>
-                <button type='button' class='td-btn sm ${match === 'exact' ? '' : 'warn'}' data-action='gt-scene-overwrite' data-scene-id='${escapeHtml(sc.id)}' title='用当前开关状态更新覆盖此场景'>${ICONS.save} 更新</button>
-                <button type='button' class='td-btn sm icon-only' data-action='gt-scene-edit' data-scene-id='${escapeHtml(sc.id)}' title='编辑名称/颜色/状态'>${ICONS.edit}</button>
+                <button type='button' class='td-btn sm icon-only' data-action='gt-scene-overwrite' data-scene-id='${escapeHtml(sc.id)}' title='用当前状态覆盖'>${ICONS.save}</button>
+                <button type='button' class='td-btn sm icon-only' data-action='gt-scene-edit' data-scene-id='${escapeHtml(sc.id)}' title='编辑'>${ICONS.edit}</button>
                 <button type='button' class='td-btn sm icon-only danger' data-action='gt-scene-del' data-scene-id='${escapeHtml(sc.id)}' title='删除'>${ICONS.trash}</button>
               </div>
             </div>
@@ -189,19 +189,14 @@ function renderSceneManagerPopup(sp, selectLayerEl) {
   const editorHtml = editing
     ? `
       <div class='td-storage-card' style='gap:8px;'>
-        <div class='td-storage-card-head'><span>${editing.id ? '编辑并更新场景' : '记录当前状态为新场景'}</span></div>
+        <div class='td-storage-card-head'><span>${editing.id ? '编辑场景' : '记录当前状态为新场景'}</span></div>
         <input type='text' class='td-input' id='td-gt-scene-name' placeholder='例如：日常文风 / 战斗爽文 / 省Token' value='${escapeHtml(editing.name || '')}' style='height:34px;font-size:13px;' />
         <div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>
           <span class='td-label' style='font-size:11.5px;'>标签色</span>${colorDots}
         </div>
-        ${editing.id ? `
-          <label style='display:inline-flex;align-items:center;gap:6px;font-size:12px;'>
-            <input type='checkbox' class='td-checkbox sm' id='td-gt-scene-update-states' ${editing.updateStates ? 'checked' : ''} />
-            <span>同时用当前${group ? '本组' : '全方案'}开关状态覆盖更新该场景</span>
-          </label>` : ''}
         <div style='display:flex;gap:6px;justify-content:flex-end;'>
           <button type='button' class='td-btn sm' data-action='gt-scene-cancel-edit'>取消</button>
-          <button type='button' class='td-btn sm primary' data-action='gt-scene-save'>${ICONS.save} ${editing.id ? '保存更新' : '保存场景'}</button>
+          <button type='button' class='td-btn sm primary' data-action='gt-scene-save'>${ICONS.save} 保存场景</button>
         </div>
       </div>`
     : `<button type='button' class='td-btn primary' data-action='gt-scene-new' style='width:100%;'>${ICONS.plus} 记录当前${group ? '本组' : '全方案'}开关状态为场景</button>`;
@@ -1014,18 +1009,13 @@ export const groupToolsUiModule = {
     if (action === 'gt-scene-edit' && sp?.type === 'groupSceneManager') {
       const scheme = getActiveScheme();
       const sc = (sp.groupId ? (findGroupNode(scheme.groups, sp.groupId)?.group?.meta?.scenes || []) : (scheme.scenes || [])).find((x) => x.id === actionEl.getAttribute('data-scene-id'));
-      if (sc) {
-        sp.editing = { id: sc.id, name: sc.name, color: sc.color || '', states: sc.states, bindings: sc.bindings || null, updateStates: false };
-        uiCtx.renderSelectPopup();
-      }
+      if (sc) { sp.editing = { id: sc.id, name: sc.name, color: sc.color || '', states: sc.states }; uiCtx.renderSelectPopup(); }
       return true;
     }
     if (action === 'gt-scene-cancel-edit' && sp?.type === 'groupSceneManager') { sp.editing = null; uiCtx.renderSelectPopup(); return true; }
     if (action === 'gt-scene-pick-color' && sp?.type === 'groupSceneManager' && sp.editing) {
       const inp = selectLayerEl?.querySelector('#td-gt-scene-name');
       if (inp) sp.editing.name = inp.value;
-      const updCb = selectLayerEl?.querySelector('#td-gt-scene-update-states');
-      if (updCb) sp.editing.updateStates = !!updCb.checked;
       sp.editing.color = actionEl.getAttribute('data-color') || '';
       uiCtx.renderSelectPopup();
       return true;
@@ -1033,24 +1023,16 @@ export const groupToolsUiModule = {
     if (action === 'gt-scene-save' && sp?.type === 'groupSceneManager' && sp.editing) {
       const name = (selectLayerEl?.querySelector('#td-gt-scene-name')?.value || sp.editing.name || '').trim();
       if (!name) { notify('warning', '请输入场景名称'); return true; }
-      const updCb = selectLayerEl?.querySelector('#td-gt-scene-update-states');
-      const shouldUpdateStates = !sp.editing.id || !!updCb?.checked || !!sp.editing.updateStates;
-      const states = shouldUpdateStates ? captureStatesForScope(sp.groupId, true) : (sp.editing.states || {});
+      const states = sp.editing.id && sp.editing.states ? sp.editing.states : captureStatesForScope(sp.groupId, true);
       if (Object.keys(states).length === 0) { notify('warning', '当前范围内没有可记录的有效条目'); return true; }
-      const payload = {
-        id: sp.editing.id || genId(),
-        name,
-        color: sp.editing.color || '',
-        states,
-        ...(sp.editing.bindings ? { bindings: sp.editing.bindings } : {}),
-      };
+      const payload = { id: sp.editing.id || genId(), name, color: sp.editing.color || '', states };
       if (sp.groupId) saveGroupScene(sp.groupId, payload);
       else saveSchemeScene(payload);
       sp.editing = null;
       uiCtx.renderSelectPopup();
       if (state.panelOpen) uiCtx.renderMain();
       if (state.liteOpen) uiCtx.renderLitePanel();
-      notify('success', shouldUpdateStates && updCb ? `已保存并更新场景「${name}」状态` : `已保存场景「${name}」`);
+      notify('success', `已保存场景「${name}」`);
       return true;
     }
     if (action === 'gt-scene-overwrite' && sp?.type === 'groupSceneManager') {
