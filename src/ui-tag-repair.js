@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, computeLineDiff, hasTH, callTH, getST,
+  escapeHtml, notify, computeLineDiff, renderDiffLinesHtml, hasTH, callTH, getST,
   copyToClipboard, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
@@ -521,8 +521,11 @@ function renderTagRepairPreview(ctx, previewLayerEl) {
             <span class='td-meta-tag'>${unchanged ? '未检测到需要改动的内容' : '已生成差异，请确认未误改原文'}</span>
           </div>
           <div class='td-field'>
-            <label class='td-label'>原文 vs 修复后差异对比</label>
-            <div class='td-diff-box td-scroll' style='max-height:220px;'>${diffLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
+            <div class='td-ai-sec-row'>
+              <label class='td-label' style='margin:0;'>原文 vs 修复后差异对比</label>
+              <button type='button' class='td-chip sm ${ctx.onlyChanges !== false ? 'active' : ''}' data-action='tr-toggle-diff-only'>${ctx.onlyChanges !== false ? '仅看改动' : '完整全文'}</button>
+            </div>
+            <div class='td-diff-box td-scroll' style='max-height:220px;'>${renderDiffLinesHtml(diffLines, { onlyChanges: ctx.onlyChanges !== false })}</div>
           </div>
           <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:140px;'>
             <div class='td-ai-sec-row'>
@@ -788,6 +791,11 @@ export const tagRepairUiModule = {
     if (action === 'tr-goto-review' && ctx.repairedText) {
       saveSharedAiApiFieldsFromPreview(previewLayerEl);
       ctx.step = 'review';
+      uiCtx.renderPreviewModal();
+      return true;
+    }
+    if (action === 'tr-toggle-diff-only') {
+      ctx.onlyChanges = ctx.onlyChanges === false;
       uiCtx.renderPreviewModal();
       return true;
     }

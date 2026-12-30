@@ -702,7 +702,7 @@ export const presetVarsUiModule = {
         <div class='td-modal-body td-picker-body' style='gap:7px;'>
           <div class='td-pv-target-bar'>
             <span class='td-bar-label' style='width:auto;font-size:11.5px;' title='以此条目作为变量初始化的校验基准与写入目标'>写入</span>
-            <select class='td-select' id='td-pv-target-sel' style='height:30px;font-size:12px;'>${targetOpts}</select>
+            <select class='td-select' id='td-pv-target-sel'>${targetOpts}</select>
             ${report.stats.needInit > 0
               ? `<button type='button' class='td-btn sm warn' data-action='pv-reg-all'>一键初始化 (${report.stats.needInit})</button>
                  <button type='button' class='td-icon-btn' data-action='pv-copy-missing' title='复制全部缺失初始化宏' style='width:28px;height:28px;'>${ICONS.copy}</button>`

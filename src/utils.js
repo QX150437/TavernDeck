@@ -718,6 +718,71 @@ export function computeLineDiff(oldText, newText) {
   return lines;
 }
 
+export function getDiffStats(lines) {
+  let add = 0;
+  let del = 0;
+  let ctx = 0;
+  (Array.isArray(lines) ? lines : []).forEach((l) => {
+    if (l.type === 'add') add++;
+    else if (l.type === 'del') del++;
+    else ctx++;
+  });
+  return { add, del, ctx };
+}
+
+export function renderDiffLinesHtml(lines, opts = {}) {
+  const arr = Array.isArray(lines) ? lines : [];
+  if (arr.length === 0) return '';
+  const onlyChanges = opts.onlyChanges !== false;
+  const contextLines = typeof opts.contextLines === 'number' && opts.contextLines >= 0
+    ? Math.floor(opts.contextLines)
+    : 2;
+
+  const fmtLine = (l) => (
+    `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`
+  );
+
+  if (!onlyChanges) {
+    return arr.map(fmtLine).join('');
+  }
+
+  const hasAnyChange = arr.some((l) => l.type !== 'ctx');
+  if (!hasAnyChange) {
+    return `<div class='td-diff-empty'>内容完全一致，无改动</div>`;
+  }
+
+  const keep = new Uint8Array(arr.length);
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i].type !== 'ctx') {
+      const start = Math.max(0, i - contextLines);
+      const end = Math.min(arr.length - 1, i + contextLines);
+      for (let k = start; k <= end; k++) keep[k] = 1;
+    }
+  }
+
+  const out = [];
+  let i = 0;
+  while (i < arr.length) {
+    if (keep[i]) {
+      out.push(fmtLine(arr[i]));
+      i++;
+      continue;
+    }
+    const foldStart = i;
+    while (i < arr.length && !keep[i]) i++;
+    const foldCount = i - foldStart;
+    if (foldCount <= 1) {
+      out.push(fmtLine(arr[foldStart]));
+    } else {
+      const inner = arr.slice(foldStart, i).map(fmtLine).join('');
+      out.push(
+        `<details class='td-diff-fold'><summary class='td-diff-fold-head'>⋯ 已折叠 ${foldCount} 行未改动（点击展开）⋯</summary><div class='td-diff-fold-body'>${inner}</div></details>`,
+      );
+    }
+  }
+  return out.join('');
+}
+
 function mergeSpans(arr) {
   const out = [];
   arr.forEach((seg) => {

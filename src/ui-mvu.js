@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, computeLineDiff, hasTH, callTH, getST,
+  escapeHtml, notify, computeLineDiff, renderDiffLinesHtml, hasTH, callTH, getST,
   copyToClipboard, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
@@ -979,7 +979,7 @@ export const mvuUiModule = {
     if (state.previewCtx.type === 'mvuCmdEdit') {
       const c = state.previewCtx;
       const diffHtml = c.diffLines
-        ? `<div class='td-field'><label class='td-label'>变更预览（stat_data）</label><div class='td-diff-box td-scroll'>${c.diffLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div></div>`
+        ? `<div class='td-field'><div class='td-ai-sec-row'><label class='td-label' style='margin:0;'>变更预览（stat_data）</label><button type='button' class='td-chip sm ${c.onlyChanges !== false ? 'active' : ''}' data-action='mvu-toggle-diff-only'>${c.onlyChanges !== false ? '仅看改动' : '完整全文'}</button></div><div class='td-diff-box td-scroll'>${renderDiffLinesHtml(c.diffLines, { onlyChanges: c.onlyChanges !== false })}</div></div>`
         : '';
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
@@ -1016,7 +1016,7 @@ export const mvuUiModule = {
         const diffHtml = ai.parseError
           ? `<div class='td-attr-warn-banner'>解析提示：${escapeHtml(ai.parseError)}（可直接在上方编辑命令后点「重新解析」）</div>`
           : (ai.diffLines
-            ? `<div class='td-diff-box td-scroll'>${ai.diffLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`
+            ? `<div class='td-diff-box td-scroll'>${renderDiffLinesHtml(ai.diffLines, { onlyChanges: ai.onlyChanges !== false })}</div>`
             : '');
         previewLayerEl.classList.add('is-open');
         previewLayerEl.innerHTML = `
@@ -1049,7 +1049,10 @@ export const mvuUiModule = {
                 <div style='font-size:11px;color:var(--td-text-muted);' data-role='mvu-body-pos-hint'>${ai.writeToBody ? `写入方式：${escapeHtml(bodyPlan.actionDesc)}` : '仅写回变量数据，不修改楼层正文'}</div>
               </div>
               <div class='td-field' style='flex:1;min-height:120px;'>
-                <label class='td-label'>预演变更对比（stat_data）</label>
+                <div class='td-ai-sec-row'>
+                  <label class='td-label' style='margin:0;'>预演变更对比（stat_data）</label>
+                  ${ai.diffLines ? `<button type='button' class='td-chip sm ${ai.onlyChanges !== false ? 'active' : ''}' data-action='mvu-toggle-diff-only'>${ai.onlyChanges !== false ? '仅看改动' : '完整全文'}</button>` : ''}
+                </div>
                 ${diffHtml}
               </div>
             </div>
@@ -1574,6 +1577,11 @@ export const mvuUiModule = {
         uiCtx.renderPreviewModal();
         notify('warning', err.message || String(err));
       }), '解析中...');
+      return true;
+    }
+    if (action === 'mvu-toggle-diff-only' && (state.previewCtx?.type === 'mvuAiUpdate' || state.previewCtx?.type === 'mvuCmdEdit')) {
+      state.previewCtx.onlyChanges = state.previewCtx.onlyChanges === false;
+      uiCtx.renderPreviewModal();
       return true;
     }
     if (action === 'mvu-ai-back' && state.previewCtx?.type === 'mvuAiUpdate') {

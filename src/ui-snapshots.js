@@ -1,4 +1,4 @@
-import { escapeHtml, formatTime, genId, cloneWorldbookEntries, getST, hasTH, callTH, notify, logError } from './utils.js';
+import { escapeHtml, formatTime, genId, cloneWorldbookEntries, renderDiffLinesHtml, getST, hasTH, callTH, notify, logError } from './utils.js';
 import { state, saveStore, hasSnapshotPayload, getSnapshotPayloadSizeBytes, deleteSnapshotPayload, setSnapshotPayload } from './store.js';
 import { getPresetRegexes } from './preset-manager.js';
 import { isInActiveChat } from './worldbook-manager.js';
@@ -519,7 +519,7 @@ export const snapshotsUiModule = {
       const checked = sel.has(d.diffId);
       const isExp = expSet.has(d.diffId);
       const linesHtml = isExp && d.lineDiffs.length > 0
-        ? `<div class='td-diff-box td-scroll' style='margin-top:6px;'>${d.lineDiffs.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`
+        ? `<div class='td-diff-box td-scroll' style='margin-top:6px;'>${renderDiffLinesHtml(d.lineDiffs, { onlyChanges: dctx.onlyChanges !== false })}</div>`
         : '';
       return `
         <div class='td-diff-check-card'>
@@ -593,6 +593,7 @@ export const snapshotsUiModule = {
               ${diff.settingDiffs.length > 0 ? `<button type='button' class='td-chip' data-action='snap-diff-select' data-mode='setting'>仅选参数</button>` : ''}
               ${diff.contentDiffs.length > 0 ? `<button type='button' class='td-chip' data-action='snap-diff-select' data-mode='content'>仅选正文</button>` : ''}
               <button type='button' class='td-chip' data-action='snap-diff-select' data-mode='none'>全不选</button>
+              ${diff.contentDiffs.length > 0 ? `<button type='button' class='td-chip ${dctx.onlyChanges !== false ? 'active' : ''}' data-action='toggle-snap-diff-only'>${dctx.onlyChanges !== false ? '仅看改动' : '完整全文'}</button>` : ''}
             </div>` : ''}
           <div data-role='snap-diff-scroll' style='display:flex;flex-direction:column;gap:8px;flex:1;overflow-y:auto;'>${bodyDiffsHtml}</div>
         </div>
@@ -955,6 +956,11 @@ export const snapshotsUiModule = {
         logError('计算快照差异失败', err);
         notify('error', err.message || String(err));
       }), '计算中...');
+      return true;
+    }
+    if (action === 'toggle-snap-diff-only' && state.snapshotDetailCtx) {
+      state.snapshotDetailCtx.onlyChanges = state.snapshotDetailCtx.onlyChanges === false;
+      uiCtx.renderPreviewModal();
       return true;
     }
     if (action === 'toggle-snap-diff-expand' && state.snapshotDetailCtx) {

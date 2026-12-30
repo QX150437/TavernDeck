@@ -945,12 +945,7 @@
   box-shadow: none !important;
   overflow: hidden !important;
 }
-#qr--bar.td-qr-keep-open:not(.td-qr-all-hidden) {
-  display: flex !important;
-  visibility: visible !important;
-  opacity: 1 !important;
-  max-height: none !important;
-}
+
 /* 发送按钮左侧「更多」QR 图标按钮 */
 #td-qr-more-btn.td-qr-sendbar-btn {
   position: relative;
@@ -1507,6 +1502,20 @@
 .td-diff-line.add { background: rgba(16, 185, 129, 0.16); color: #34d399; }
 .td-diff-line.del { background: rgba(239, 68, 68, 0.16); color: #f87171; }
 .td-diff-line.ctx { color: var(--td-text-muted); opacity: 0.85; }
+.td-diff-empty {
+  padding: 8px 12px; font-size: 11.5px; color: var(--td-text-muted); text-align: center;
+}
+.td-diff-fold {
+  margin: 2px 6px; border-radius: 6px; border: 1px dashed var(--td-border-strong);
+  background: rgba(148, 163, 184, 0.08);
+}
+.td-diff-fold-head {
+  padding: 2px 8px; font-size: 10.5px; color: var(--td-text-dim); cursor: pointer;
+  user-select: none; list-style: none; text-align: center;
+}
+.td-diff-fold-head::-webkit-details-marker { display: none; }
+.td-diff-fold-head:hover { color: var(--td-accent); background: var(--td-accent-soft); border-radius: 5px; }
+.td-diff-fold-body { border-top: 1px dashed var(--td-border); }
 #tavern-deck-root[data-theme='light'] .td-diff-line.add,
 #tavern-deck-root[data-theme='parchment'] .td-diff-line.add { color: #047857; }
 #tavern-deck-root[data-theme='light'] .td-diff-line.del,
@@ -2427,11 +2436,16 @@
   display: flex; align-items: center; gap: 6px;
   padding: 5px 8px; border-radius: 9px;
   background: var(--td-surface); border: 1px solid var(--td-border-strong);
-  flex-shrink: 0;
+  flex-shrink: 0; min-width: 0; max-width: 100%; overflow: hidden;
 }
-.td-pv-target-bar .td-select,
-.td-pv-target-bar .td-btn.sm {
-  height: 30px; min-height: 30px;
+.td-pv-target-bar .td-select {
+  flex: 1 1 0; width: 0; min-width: 0; max-width: 100%;
+  height: 30px; min-height: 30px; overflow: hidden; text-overflow: ellipsis;
+}
+.td-pv-target-bar .td-btn.sm,
+.td-pv-target-bar .td-mode-tag,
+.td-pv-target-bar .td-icon-btn {
+  height: 30px; min-height: 30px; flex-shrink: 0;
 }
 .td-pv-seg {
   display: inline-flex; align-items: center; padding: 2px; border-radius: 8px;

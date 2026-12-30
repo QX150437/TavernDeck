@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, genId, hasTH, callTH, getST, computeLineDiff, logWarn, logError,
+  escapeHtml, notify, genId, hasTH, callTH, getST, computeLineDiff, renderDiffLinesHtml, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
@@ -662,8 +662,11 @@ export const personasUiModule = {
                 <textarea class='td-textarea td-scroll' id='td-per-ai-res-desc' style='min-height:150px;'>${escapeHtml(res.description || '')}</textarea>
               </div>
               <div class='td-field' style='flex:1;min-height:110px;display:flex;flex-direction:column;'>
-                <label class='td-label'>与原人设对比</label>
-                <div class='td-diff-box td-scroll' style='flex:1;max-height:none;'>${diffLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
+                <div class='td-ai-sec-row'>
+                  <label class='td-label' style='margin:0;'>与原人设对比</label>
+                  <button type='button' class='td-chip sm ${ai.onlyChanges !== false ? 'active' : ''}' data-action='per-ai-toggle-diff-only'>${ai.onlyChanges !== false ? '仅看改动' : '完整全文'}</button>
+                </div>
+                <div class='td-diff-box td-scroll' style='flex:1;max-height:none;'>${renderDiffLinesHtml(diffLines, { onlyChanges: ai.onlyChanges !== false })}</div>
               </div>
             </div>
             <div class='td-modal-foot'>
@@ -1166,6 +1169,11 @@ export const personasUiModule = {
             logError('AI 编辑人设失败', err);
             notify('error', ai.lastError.message);
           });
+        return true;
+      }
+      if (action === 'per-ai-toggle-diff-only') {
+        ai.onlyChanges = ai.onlyChanges === false;
+        uiCtx.renderPreviewModal();
         return true;
       }
       if (action === 'per-ai-back-setup') {
