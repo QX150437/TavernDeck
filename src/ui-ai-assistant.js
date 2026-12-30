@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, computeLineDiff, formatKeysInput, parseKeysInput,
+  escapeHtml, notify, computeLineDiff, renderDiffLinesHtml, formatKeysInput, parseKeysInput,
   hasTH, callTH, getST, genId, copyToClipboard, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
@@ -1045,7 +1045,7 @@ export const aiAssistantUiModule = {
                 ${!r.isAiNew ? `<button type='button' class='td-btn sm ${isAdd ? 'warn' : ''}' data-action='ai-toggle-write-mode' data-ridx='${rIdx}'>${isAdd ? '切换为覆盖原条目' : '新增条目写入'}</button>` : ''}
                 ${isAdd ? `<button type='button' class='td-btn sm' data-action='ai-toggle-target-list' data-ridx='${rIdx}'>目标: ${r.targetList === 'prompts_unused' ? '未添加池' : '主列表'}</button>` : ''}
               </div>
-              <div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
+              <div class='td-diff-box td-scroll'>${renderDiffLinesHtml(lines)}</div>
             </div>`;
         }).join('');
 
@@ -1116,7 +1116,7 @@ export const aiAssistantUiModule = {
                 <button type='button' class='td-btn sm' data-action='ai-edit-result-attrs' data-ridx='${rIdx}'>${ICONS.edit} 属性</button>
                 ${!r.isAiNew ? `<button type='button' class='td-btn sm ${isAdd ? 'warn' : ''}' data-action='ai-toggle-write-mode' data-ridx='${rIdx}'>${isAdd ? '切换为覆盖原条目' : '新增条目写入'}</button>` : ''}
               </div>
-              <div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
+              <div class='td-diff-box td-scroll'>${renderDiffLinesHtml(lines)}</div>
             </div>`;
         }).join('');
 

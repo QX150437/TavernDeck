@@ -702,11 +702,11 @@ export const presetVarsUiModule = {
         <div class='td-modal-body td-picker-body' style='gap:7px;'>
           <div class='td-pv-target-bar'>
             <span class='td-bar-label' style='width:auto;font-size:11.5px;' title='以此条目作为变量初始化的校验基准与写入目标'>写入</span>
-            <select class='td-select' id='td-pv-target-sel' style='height:30px;font-size:12px;'>${targetOpts}</select>
+            <select class='td-select' id='td-pv-target-sel' style='flex:1 1 0;width:0;min-width:0;height:30px;font-size:12px;'>${targetOpts}</select>
             ${report.stats.needInit > 0
-              ? `<button type='button' class='td-btn sm warn' data-action='pv-reg-all'>一键初始化 (${report.stats.needInit})</button>
-                 <button type='button' class='td-icon-btn' data-action='pv-copy-missing' title='复制全部缺失初始化宏' style='width:28px;height:28px;'>${ICONS.copy}</button>`
-              : "<span class='td-mode-tag ok'>✓ 均已初始化</span>"}
+              ? `<button type='button' class='td-btn sm warn' data-action='pv-reg-all' style='flex-shrink:0;'>一键初始化 (${report.stats.needInit})</button>
+                 <button type='button' class='td-icon-btn' data-action='pv-copy-missing' title='复制全部缺失初始化宏' style='width:28px;height:28px;flex-shrink:0;'>${ICONS.copy}</button>`
+              : "<span class='td-mode-tag ok' style='flex-shrink:0;'>✓ 均已初始化</span>"}
           </div>
 
           <div class='td-ai-sec-row' style='gap:6px;'>

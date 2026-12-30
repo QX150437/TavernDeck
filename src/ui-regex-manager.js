@@ -1,6 +1,6 @@
 import {
   escapeHtml, notify, hasTH, callTH, genId,
-  computeLineDiff, logWarn, logError,
+  computeLineDiff, renderDiffLinesHtml, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { refreshAllCatalogs } from './catalog.js';
@@ -482,7 +482,7 @@ function renderRmAiEditPreview(ai, previewLayerEl) {
             <button type='button' class='td-btn sm' data-action='rm-ai-test-regex' data-ridx='${rIdx}'>${ICONS.play} 测试预览</button>
             ${!r.isAiNew ? `<button type='button' class='td-btn sm ${isAdd ? 'warn' : ''}' data-action='rm-ai-toggle-mode' data-ridx='${rIdx}'>${isAdd ? '改为覆盖原条目' : '新增条目写入'}</button>` : ''}
           </div>
-          <div class='td-diff-box td-scroll'>${lines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
+          <div class='td-diff-box td-scroll'>${renderDiffLinesHtml(lines)}</div>
         </div>`;
     }).join('');
 

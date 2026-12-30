@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, genId, computeLineDiff, cloneWorldbookEntry,
+  escapeHtml, notify, genId, computeLineDiff, renderDiffLinesHtml, cloneWorldbookEntry,
   formatKeysInput, parseKeysInput,
 } from './utils.js';
 import { state, saveMergeDraft, clearMergeDraft } from './store.js';
@@ -278,7 +278,7 @@ export const mergeDialogsUiModule = {
             <div class='td-field' style='flex:1;min-height:140px;display:flex;flex-direction:column;'>
               <label class='td-label'>正文差异对比（- A 侧 / + B 侧）</label>
               ${hasContentDiff
-                ? `<div class='td-diff-box td-scroll' style='flex:1;max-height:none;'>${lineDiffs.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`
+                ? `<div class='td-diff-box td-scroll' style='flex:1;max-height:none;'>${renderDiffLinesHtml(lineDiffs)}</div>`
                 : "<div class='td-group-empty' style='border:1px solid var(--td-border);border-radius:9px;'>两侧正文内容完全一致</div>"}
             </div>
           </div>

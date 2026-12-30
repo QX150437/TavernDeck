@@ -1,4 +1,4 @@
-import { escapeHtml, formatTime, genId, cloneWorldbookEntries, getST, hasTH, callTH, notify, logError } from './utils.js';
+import { escapeHtml, formatTime, genId, cloneWorldbookEntries, renderDiffLinesHtml, getST, hasTH, callTH, notify, logError } from './utils.js';
 import { state, saveStore, hasSnapshotPayload, getSnapshotPayloadSizeBytes, deleteSnapshotPayload, setSnapshotPayload } from './store.js';
 import { getPresetRegexes } from './preset-manager.js';
 import { isInActiveChat } from './worldbook-manager.js';
@@ -519,7 +519,7 @@ export const snapshotsUiModule = {
       const checked = sel.has(d.diffId);
       const isExp = expSet.has(d.diffId);
       const linesHtml = isExp && d.lineDiffs.length > 0
-        ? `<div class='td-diff-box td-scroll' style='margin-top:6px;'>${d.lineDiffs.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`
+        ? `<div class='td-diff-box td-scroll' style='margin-top:6px;'>${renderDiffLinesHtml(d.lineDiffs)}</div>`
         : '';
       return `
         <div class='td-diff-check-card'>

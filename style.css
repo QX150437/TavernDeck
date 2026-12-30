@@ -945,12 +945,6 @@
   box-shadow: none !important;
   overflow: hidden !important;
 }
-#qr--bar.td-qr-keep-open:not(.td-qr-all-hidden) {
-  display: flex !important;
-  visibility: visible !important;
-  opacity: 1 !important;
-  max-height: none !important;
-}
 /* 发送按钮左侧「更多」QR 图标按钮 */
 #td-qr-more-btn.td-qr-sendbar-btn {
   position: relative;
@@ -1629,8 +1623,8 @@
 #tavern-deck-root .td-hl-line.is-mod-old { background: var(--td-hl-del-bg); }
 #tavern-deck-root .td-hl-line.is-add,
 #tavern-deck-root .td-hl-line.is-mod-new { background: var(--td-hl-add-bg); }
-#tavern-deck-root .td-hl-tok-del { background: var(--td-hl-del-tok); border-radius: 3px; }
-#tavern-deck-root .td-hl-tok-add { background: var(--td-hl-add-tok); border-radius: 3px; }
+#tavern-deck-root .td-hl-tok-del { background: var(--td-hl-del-tok); border-radius: 3px; padding: 0 1px; }
+#tavern-deck-root .td-hl-tok-add { background: var(--td-hl-add-tok); border-radius: 3px; padding: 0 1px; }
 
 /* 属性差异对比面板 */
 .td-attr-diff-box {
@@ -2424,14 +2418,16 @@
   flex-shrink: 0;
 }
 .td-pv-target-bar {
-  display: flex; align-items: center; gap: 6px;
+  display: flex; align-items: center; gap: 6px; min-width: 0;
   padding: 5px 8px; border-radius: 9px;
   background: var(--td-surface); border: 1px solid var(--td-border-strong);
   flex-shrink: 0;
 }
-.td-pv-target-bar .td-select,
+.td-pv-target-bar .td-select {
+  flex: 1 1 0; width: 0; min-width: 0; height: 30px; min-height: 30px;
+}
 .td-pv-target-bar .td-btn.sm {
-  height: 30px; min-height: 30px;
+  flex: 0 0 auto; height: 30px; min-height: 30px;
 }
 .td-pv-seg {
   display: inline-flex; align-items: center; padding: 2px; border-radius: 8px;

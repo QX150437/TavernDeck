@@ -125,18 +125,7 @@ export const HELP_TOPICS = {
       },
     ],
   },
-  pmDiffCompare: {
-    title: '自由正文 Diff 比对说明',
-    sections: [
-      {
-        heading: '多条目自由比对',
-        items: [
-          '可从「提示词主列表」与「未添加池」中任意勾选 2 个及以上条目，仅针对条目提示词正文进行逐行 Diff 比对。',
-          '选中 3 个及以上条目时，支持切换基准条目以 1 对多对照全部条目，或切换为「任意两条互比」。',
-        ],
-      },
-    ],
-  },
+
   pmVarCheck: {
     title: '变量初始化检测说明',
     sections: [
