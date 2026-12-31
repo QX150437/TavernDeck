@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, computeLineDiff, hasTH, callTH, getST,
+  escapeHtml, notify, computeLineDiff, renderDiffLinesHtml, hasTH, callTH, getST,
   copyToClipboard, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
@@ -979,7 +979,7 @@ export const mvuUiModule = {
     if (state.previewCtx.type === 'mvuCmdEdit') {
       const c = state.previewCtx;
       const diffHtml = c.diffLines
-        ? `<div class='td-field'><label class='td-label'>变更预览（stat_data）</label><div class='td-diff-box td-scroll'>${c.diffLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div></div>`
+        ? `<div class='td-field'><label class='td-label'>变更预览（stat_data）</label><div class='td-diff-box td-scroll'>${renderDiffLinesHtml(c.diffLines)}</div></div>`
         : '';
       previewLayerEl.classList.add('is-open');
       previewLayerEl.innerHTML = `
@@ -1016,7 +1016,7 @@ export const mvuUiModule = {
         const diffHtml = ai.parseError
           ? `<div class='td-attr-warn-banner'>解析提示：${escapeHtml(ai.parseError)}（可直接在上方编辑命令后点「重新解析」）</div>`
           : (ai.diffLines
-            ? `<div class='td-diff-box td-scroll'>${ai.diffLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>`
+            ? `<div class='td-diff-box td-scroll'>${renderDiffLinesHtml(ai.diffLines)}</div>`
             : '');
         previewLayerEl.classList.add('is-open');
         previewLayerEl.innerHTML = `

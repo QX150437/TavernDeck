@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, computeLineDiff, hasTH, callTH, getST,
+  escapeHtml, notify, computeLineDiff, renderDiffLinesHtml, hasTH, callTH, getST,
   copyToClipboard, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
@@ -522,7 +522,7 @@ function renderTagRepairPreview(ctx, previewLayerEl) {
           </div>
           <div class='td-field'>
             <label class='td-label'>原文 vs 修复后差异对比</label>
-            <div class='td-diff-box td-scroll' style='max-height:220px;'>${diffLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
+            <div class='td-diff-box td-scroll' style='max-height:220px;'>${renderDiffLinesHtml(diffLines)}</div>
           </div>
           <div class='td-field' style='flex:1;display:flex;flex-direction:column;min-height:140px;'>
             <div class='td-ai-sec-row'>

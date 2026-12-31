@@ -7,7 +7,6 @@ const QR_POPUP_ID = 'td-qr-overflow-popup';
 const QR_HIDDEN_CLS = 'td-qr-hidden';
 const QR_GROUP_EMPTY_CLS = 'td-qr-group-empty';
 const QR_ALL_HIDDEN_CLS = 'td-qr-all-hidden';
-const QR_KEEP_OPEN_CLS = 'td-qr-keep-open';
 const QR_STYLED_CLS = 'td-qr-styled';
 const QR_COMPACT_ROW_CLS = 'td-qr-compact-row';
 
@@ -230,8 +229,6 @@ function closeQrPopup() {
     popup.classList.remove('is-open');
     popup.innerHTML = '';
   }
-  const qrBar = getQrBarEl();
-  qrBar?.classList.remove(QR_KEEP_OPEN_CLS);
   const moreBtn = typeof document !== 'undefined' ? document.getElementById(QR_MORE_BTN_ID) : null;
   moreBtn?.classList.remove('is-open');
 }
@@ -365,10 +362,6 @@ function toggleQrPopup() {
   if (lastOverflowEntries.length === 0) return;
   qrPopupOpen = true;
   qrPopupSearch = '';
-  const qrBar = getQrBarEl();
-  if (qrBar && !qrBar.classList.contains(QR_ALL_HIDDEN_CLS)) {
-    qrBar.classList.add(QR_KEEP_OPEN_CLS);
-  }
   document.getElementById(QR_MORE_BTN_ID)?.classList.add('is-open');
   const popup = ensureQrPopupEl();
   popup.innerHTML = buildQrPopupInnerHtml();
@@ -397,7 +390,7 @@ function cleanupQrBarEffects() {
   removeMoreBtn();
   const qrBar = getQrBarEl();
   if (qrBar) {
-    qrBar.classList.remove(QR_KEEP_OPEN_CLS, QR_STYLED_CLS, QR_COMPACT_ROW_CLS, QR_ALL_HIDDEN_CLS);
+    qrBar.classList.remove(QR_STYLED_CLS, QR_COMPACT_ROW_CLS, QR_ALL_HIDDEN_CLS);
     qrBar.removeAttribute('data-td-qr-theme');
     collectQrButtons(qrBar).forEach((b) => setQrBtnHidden(b, false));
     clearQrEmptyContainers(qrBar);
@@ -460,7 +453,6 @@ export function syncQrHelperDom() {
       clearQrEmptyContainers(qrBar);
       lastOverflowEntries = [];
       removeMoreBtn();
-      qrBar.classList.remove(QR_KEEP_OPEN_CLS);
       if (qrPopupOpen) closeQrPopup();
       return;
     }
@@ -491,7 +483,6 @@ export function syncQrHelperDom() {
 
     syncQrEmptyContainers(qrBar, visibleShownCount);
     lastOverflowEntries = overflow;
-    qrBar.classList.toggle(QR_KEEP_OPEN_CLS, qrPopupOpen && visibleShownCount > 0);
 
     if (overflow.length === 0) {
       removeMoreBtn();

@@ -831,6 +831,45 @@ export function computeSideLineDiffs(oldText, newText) {
   return { oldLines, newLines };
 }
 
+export function renderDiffLinesHtml(lineDiffs) {
+  const ops = Array.isArray(lineDiffs) ? lineDiffs : [];
+  const out = [];
+  let idx = 0;
+  const renderOne = (line, spans) => {
+    const prefix = line.type === 'add' ? '+ ' : (line.type === 'del' ? '- ' : '  ');
+    const tokCls = line.type === 'del' ? 'td-hl-tok-del' : 'td-hl-tok-add';
+    const inner = Array.isArray(spans)
+      ? spans.map((sp) => (sp.changed ? `<span class='${tokCls}'>${escapeHtml(sp.text)}</span>` : escapeHtml(sp.text))).join('')
+      : escapeHtml(line.text);
+    return `<div class='td-diff-line ${line.type}'>${prefix}${inner}</div>`;
+  };
+  while (idx < ops.length) {
+    if (ops[idx].type === 'ctx') {
+      out.push(renderOne(ops[idx], null));
+      idx++;
+      continue;
+    }
+    const dels = [];
+    const adds = [];
+    while (idx < ops.length && ops[idx].type !== 'ctx') {
+      if (ops[idx].type === 'del') dels.push(ops[idx]);
+      else adds.push(ops[idx]);
+      idx++;
+    }
+    const pairCount = Math.min(dels.length, adds.length);
+    const delSpans = new Array(dels.length).fill(null);
+    const addSpans = new Array(adds.length).fill(null);
+    for (let k = 0; k < pairCount; k++) {
+      const { oldSpans, newSpans } = computeInlineTokenDiff(dels[k].text, adds[k].text);
+      delSpans[k] = oldSpans;
+      addSpans[k] = newSpans;
+    }
+    for (let k = 0; k < dels.length; k++) out.push(renderOne(dels[k], delSpans[k]));
+    for (let k = 0; k < adds.length; k++) out.push(renderOne(adds[k], addSpans[k]));
+  }
+  return out.join('');
+}
+
 function cloneWithRegExp(val) {
   if (val instanceof RegExp) return new RegExp(val.source, val.flags);
   if (Array.isArray(val)) return val.map(cloneWithRegExp);

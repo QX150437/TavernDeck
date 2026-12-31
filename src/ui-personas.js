@@ -1,5 +1,5 @@
 import {
-  escapeHtml, notify, genId, hasTH, callTH, getST, computeLineDiff, logWarn, logError,
+  escapeHtml, notify, genId, hasTH, callTH, getST, computeLineDiff, renderDiffLinesHtml, logWarn, logError,
 } from './utils.js';
 import { state, saveStore } from './store.js';
 import { isInActiveChat } from './worldbook-manager.js';
@@ -663,7 +663,7 @@ export const personasUiModule = {
               </div>
               <div class='td-field' style='flex:1;min-height:110px;display:flex;flex-direction:column;'>
                 <label class='td-label'>与原人设对比</label>
-                <div class='td-diff-box td-scroll' style='flex:1;max-height:none;'>${diffLines.map((l) => `<div class='td-diff-line ${l.type}'>${l.type === 'add' ? '+ ' : (l.type === 'del' ? '- ' : '  ')}${escapeHtml(l.text)}</div>`).join('')}</div>
+                <div class='td-diff-box td-scroll' style='flex:1;max-height:none;'>${renderDiffLinesHtml(diffLines)}</div>
               </div>
             </div>
             <div class='td-modal-foot'>
