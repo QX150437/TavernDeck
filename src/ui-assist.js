@@ -847,6 +847,16 @@ export const assistUiModule = {
     if (action === 'assist-toggle-sec' && state.modal?.type === 'assistCenter') {
       const sec = actionEl.getAttribute('data-sec');
       if (sec) state.modal[sec] = !state.modal[sec];
+      // 移动端原生 <details> 展开后触发一次滚动层高度重算，避免无法上下滚动
+      setTimeout(() => {
+        uiCtx.syncOverlayBounds?.();
+        const body = modalLayerEl?.querySelector('.td-modal-body');
+        if (body) {
+          body.style.overflowY = 'hidden';
+          void body.offsetHeight;
+          body.style.overflowY = 'auto';
+        }
+      }, 20);
       return true;
     }
     if (action === 'toggle-browser-fs-lock-portrait') {

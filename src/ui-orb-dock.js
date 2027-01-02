@@ -212,13 +212,17 @@ function resolveDockedElement(item) {
   return null;
 }
 
+const ORB_DOCK_FIRING_CLS = 'td-orb-docked-firing';
+
 function setElDockedHidden(el, hidden, itemId) {
   if (!el) return;
   if (hidden) {
+    el.classList.remove(ORB_DOCK_FIRING_CLS);
     el.classList.add(ORB_DOCK_HIDDEN_CLS);
     el.setAttribute(ORB_DOCK_ATTR, itemId || '1');
   } else {
     el.classList.remove(ORB_DOCK_HIDDEN_CLS);
+    el.classList.remove(ORB_DOCK_FIRING_CLS);
     if (el.getAttribute(ORB_DOCK_ATTR) === itemId || !itemId) {
       el.removeAttribute(ORB_DOCK_ATTR);
     }
@@ -227,10 +231,23 @@ function setElDockedHidden(el, hidden, itemId) {
 
 function clearAllDockedHiddenEffects() {
   if (typeof document === 'undefined') return;
-  document.querySelectorAll(`.${ORB_DOCK_HIDDEN_CLS}`).forEach((el) => {
-    el.classList.remove(ORB_DOCK_HIDDEN_CLS);
+  document.querySelectorAll(`.${ORB_DOCK_HIDDEN_CLS}, .${ORB_DOCK_FIRING_CLS}`).forEach((el) => {
+    el.classList.remove(ORB_DOCK_HIDDEN_CLS, ORB_DOCK_FIRING_CLS);
     el.removeAttribute(ORB_DOCK_ATTR);
   });
+}
+
+function resolveInteractiveTarget(el) {
+  if (!el || el.nodeType !== 1) return el;
+  const tag = el.tagName;
+  if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || el.getAttribute('role') === 'button') {
+    return el;
+  }
+  const inner = el.querySelector("button, a, [role='button'], [onclick], [tabindex]:not([tabindex='-1'])");
+  if (inner && inner.nodeType === 1) {
+    return inner;
+  }
+  return el;
 }
 
 function getDockButtonAnchor() {
@@ -318,27 +335,64 @@ export function fireDockedOrb(itemId) {
     notify('warning', `未在当前界面找到「${item.label}」对应的悬浮球`);
     return false;
   }
-  const rect = el.getBoundingClientRect();
-  const cx = Math.round(rect.left + Math.max(1, rect.width) / 2);
-  const cy = Math.round(rect.top + Math.max(1, rect.height) / 2);
-  const baseEvt = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
-
-  try {
-    if (typeof PointerEvent === 'function') {
-      el.dispatchEvent(new PointerEvent('pointerdown', { ...baseEvt, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
-    }
-    el.dispatchEvent(new MouseEvent('mousedown', baseEvt));
-    if (typeof PointerEvent === 'function') {
-      el.dispatchEvent(new PointerEvent('pointerup', { ...baseEvt, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
-    }
-    el.dispatchEvent(new MouseEvent('mouseup', baseEvt));
-    if (typeof el.click === 'function') el.click();
-    else el.dispatchEvent(new MouseEvent('click', baseEvt));
-  } catch (e) {
-    try { el.click(); } catch (e2) {}
-  }
-
   if (!cfg.keepOpenOnFire && dockPopupOpen) closeDockPopup();
+
+  // 延迟到当前点击冒泡结束后再派发，避免与收纳弹窗的关闭/外部点击监听冲突
+  setTimeout(() => {
+    const curEl = resolveDockedElement(item);
+    if (!curEl) return;
+    const wasHidden = curEl.classList.contains(ORB_DOCK_HIDDEN_CLS);
+    if (wasHidden) {
+      curEl.classList.remove(ORB_DOCK_HIDDEN_CLS);
+      curEl.classList.add(ORB_DOCK_FIRING_CLS);
+    }
+
+    const target = resolveInteractiveTarget(curEl);
+    const rect = (target || curEl).getBoundingClientRect();
+    const cx = Math.round(rect.left + Math.max(1, rect.width) / 2);
+    const cy = Math.round(rect.top + Math.max(1, rect.height) / 2);
+    const baseEvt = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: cx,
+      clientY: cy,
+      button: 0,
+      buttons: 1,
+    };
+    const upEvt = { ...baseEvt, buttons: 0 };
+
+    const safeDispatch = (node, ev) => {
+      if (!node) return;
+      try { node.dispatchEvent(ev); } catch (e) {}
+    };
+
+    if (typeof PointerEvent === 'function') {
+      safeDispatch(target, new PointerEvent('pointerdown', { ...baseEvt, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    }
+    safeDispatch(target, new MouseEvent('mousedown', baseEvt));
+    if (typeof PointerEvent === 'function') {
+      safeDispatch(target, new PointerEvent('pointerup', { ...upEvt, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    }
+    safeDispatch(target, new MouseEvent('mouseup', upEvt));
+    try {
+      if (typeof target.click === 'function') target.click();
+      else safeDispatch(target, new MouseEvent('click', upEvt));
+    } catch (e) {
+      safeDispatch(curEl, new MouseEvent('click', upEvt));
+    }
+
+    if (wasHidden) {
+      setTimeout(() => {
+        if (!tempShownIds.has(item.id) && curEl.classList.contains(ORB_DOCK_FIRING_CLS)) {
+          curEl.classList.remove(ORB_DOCK_FIRING_CLS);
+          curEl.classList.add(ORB_DOCK_HIDDEN_CLS);
+        }
+      }, 220);
+    }
+  }, 16);
+
   return true;
 }
 

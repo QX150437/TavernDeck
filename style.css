@@ -904,6 +904,7 @@
 .td-rule-prev-head b { color: var(--td-accent); font-weight: 700; }
 .td-rule-prev-list {
   display: flex; flex-direction: column; gap: 3px; max-height: 170px; overflow-y: auto;
+  -webkit-overflow-scrolling: touch; touch-action: pan-y;
 }
 .td-rule-prev-row {
   display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px;
@@ -1359,7 +1360,7 @@
   line-height: 1.35;
   vertical-align: 1px;
 }
-.td-modal-body { padding: 13px 14px; overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1 1 auto; display: flex; flex-direction: column; gap: 11px; min-height: 0; }
+.td-modal-body { padding: 13px 14px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior-y: contain; flex: 1 1 auto; display: flex; flex-direction: column; gap: 11px; min-height: 0; }
 .td-modal-body.td-picker-body { overflow: hidden; padding-bottom: 10px; }
 .td-modal-foot {
   padding: 10px 14px; border-top: 1px solid var(--td-border); display: flex; align-items: center;
@@ -2120,6 +2121,9 @@
   display: flex; flex-direction: column; gap: 7px; padding: 11px 12px; flex-shrink: 0;
   border-radius: 13px; background: var(--td-surface); border: 1px solid var(--td-border-strong);
 }
+details.td-storage-card.td-storage-module {
+  display: block;
+}
 .td-storage-card-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   font-size: 13.5px; font-weight: 700; color: var(--td-text);
@@ -2140,6 +2144,7 @@
 .td-storage-module-body {
   display: flex; flex-direction: column; gap: 7px;
   padding-top: 8px; margin-top: 7px; border-top: 1px dashed var(--td-border);
+  touch-action: pan-y;
 }
 .td-storage-row.is-ignored { opacity: 0.76; border-style: dashed; }
 .td-storage-row.checked { background: var(--td-accent-soft); border-color: rgba(99, 102, 241, 0.45); }
@@ -3798,6 +3803,11 @@ html.td-browser-fs-notch-safe #tavern-deck-root .td-help-layer {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+.td-orb-docked-firing {
+  opacity: 0 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
 }
 
 #tavern-deck-root.is-orb-picking .td-panel,
