@@ -904,7 +904,6 @@
 .td-rule-prev-head b { color: var(--td-accent); font-weight: 700; }
 .td-rule-prev-list {
   display: flex; flex-direction: column; gap: 3px; max-height: 170px; overflow-y: auto;
-  -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
 }
 .td-rule-prev-row {
   display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px;
@@ -1360,7 +1359,7 @@
   line-height: 1.35;
   vertical-align: 1px;
 }
-.td-modal-body { padding: 13px 14px; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; flex: 1 1 0; display: flex; flex-direction: column; gap: 11px; min-height: 0; }
+.td-modal-body { padding: 13px 14px; overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1 1 auto; display: flex; flex-direction: column; gap: 11px; min-height: 0; }
 .td-modal-body.td-picker-body { overflow: hidden; padding-bottom: 10px; }
 .td-modal-foot {
   padding: 10px 14px; border-top: 1px solid var(--td-border); display: flex; align-items: center;
@@ -2137,12 +2136,6 @@
 }
 .td-storage-module[open] > .td-storage-module-head .td-storage-module-title::before {
   transform: rotate(90deg);
-}
-details.td-storage-module {
-  display: block;
-}
-details.td-storage-module:not([open]) > .td-storage-module-body {
-  display: none;
 }
 .td-storage-module-body {
   display: flex; flex-direction: column; gap: 7px;
