@@ -15,14 +15,32 @@ import {
 } from './sound-notify.js';
 import {
   initQrHelper, destroyQrHelper, renderAssistQrSectionHtml, registerQrAssistRenderer,
-  handleQrAssistClick, handleQrAssistInput,
+  handleQrAssistClick, handleQrAssistInput, syncQrHelperDom, registerQrOrbDockBridge,
 } from './ui-qr-helper.js';
+import {
+  initOrbDock, destroyOrbDock, renderAssistOrbDockSectionHtml,
+  registerOrbDockAssistRenderer, registerOrbDockQrSync,
+  handleOrbDockAssistClick, handleOrbDockAssistChange,
+  getOrbDockConfig, getDockedOrbsForQrMore,
+  fireDockedOrb, toggleTempShowDockedOrb, releaseDockedOrb,
+} from './ui-orb-dock.js';
 
 registerSoundAssistRenderer(() => {
   if (state.modal?.type === 'assistCenter') uiCtx.renderModal();
 });
 registerQrAssistRenderer(() => {
   if (state.modal?.type === 'assistCenter') uiCtx.renderModal();
+});
+registerOrbDockAssistRenderer(() => {
+  if (state.modal?.type === 'assistCenter') uiCtx.renderModal();
+});
+registerOrbDockQrSync(() => syncQrHelperDom());
+registerQrOrbDockBridge({
+  getItems: () => getDockedOrbsForQrMore(),
+  shouldKeepOpen: () => !!getOrbDockConfig().keepOpenOnFire,
+  onFire: (id) => fireDockedOrb(id),
+  onTempShow: (id) => toggleTempShowDockedOrb(id),
+  onRelease: (id) => releaseDockedOrb(id),
 });
 
 let fsGuardBound = false;
@@ -253,6 +271,7 @@ function onOrientationChanged() {
 
 export function initBrowserFullscreenGuard() {
   initQrHelper();
+  initOrbDock();
   if (fsGuardBound || typeof document === 'undefined') return;
   fsGuardBound = true;
   document.addEventListener('fullscreenchange', onBrowserFsChange);
@@ -270,6 +289,7 @@ export function initBrowserFullscreenGuard() {
 }
 
 export function destroyBrowserFullscreenGuard() {
+  destroyOrbDock();
   destroyQrHelper();
   if (!fsGuardBound || typeof document === 'undefined') return;
   fsGuardBound = false;
@@ -445,6 +465,35 @@ function renderToastRulesBoxHtml(ch, s, visible = true) {
         <span>报错（error）不自动消失，仅点击 × 关闭（防误关、不被新通知挤掉）</span>
       </div>
     </div>`;
+}
+
+let assistScrollFixTimer = null;
+
+function refreshAssistBodyScroll(modalLayerEl) {
+  const bodyEl = modalLayerEl?.querySelector?.('.td-modal-body');
+  if (!bodyEl) return;
+  const prevTop = bodyEl.scrollTop;
+  const prevOverflowY = bodyEl.style.overflowY;
+  bodyEl.style.overflowY = 'hidden';
+  void bodyEl.offsetHeight;
+  bodyEl.style.overflowY = prevOverflowY;
+  void bodyEl.scrollHeight;
+  if (bodyEl.scrollTop !== prevTop) {
+    bodyEl.scrollTop = prevTop;
+  }
+}
+
+function scheduleAssistScrollRefresh(modalLayerEl) {
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => refreshAssistBodyScroll(modalLayerEl));
+  } else {
+    refreshAssistBodyScroll(modalLayerEl);
+  }
+  if (assistScrollFixTimer) clearTimeout(assistScrollFixTimer);
+  assistScrollFixTimer = setTimeout(() => {
+    assistScrollFixTimer = null;
+    if (state.modal?.type === 'assistCenter') refreshAssistBodyScroll(modalLayerEl);
+  }, 80);
 }
 
 function syncToastRulesDom(modalLayerEl, p, s) {
@@ -787,6 +836,8 @@ export const assistUiModule = {
 
           ${renderAssistQrSectionHtml(m)}
 
+          ${renderAssistOrbDockSectionHtml(m)}
+
           <div class='td-setting-row' style='background:var(--td-surface);border-color:var(--td-border-strong);'>
             <div>
               <div class='td-setting-title'>插件深度健康自检 / 诊断</div>
@@ -815,6 +866,7 @@ export const assistUiModule = {
 
     if (handleSoundAssistClick(e, actionEl, action, modalLayerEl)) return true;
     if (handleQrAssistClick(e, actionEl, action, modalLayerEl)) return true;
+    if (handleOrbDockAssistClick(e, actionEl, action)) return true;
 
     if (action === 'open-assist-center') {
       state.modal = { type: 'assistCenter' };
@@ -824,6 +876,7 @@ export const assistUiModule = {
     if (action === 'assist-toggle-sec' && state.modal?.type === 'assistCenter') {
       const sec = actionEl.getAttribute('data-sec');
       if (sec) state.modal[sec] = !state.modal[sec];
+      scheduleAssistScrollRefresh(modalLayerEl);
       return true;
     }
     if (action === 'toggle-browser-fs-lock-portrait') {
@@ -1185,6 +1238,7 @@ export const assistUiModule = {
 
   handleChange(e) {
     if (handleSoundAssistChange(e, uiCtx.getModalLayer())) return true;
+    if (handleOrbDockAssistChange(e)) return true;
     const el = e?.target?.closest?.("[data-action='change-toast-dedupe']");
     if (el) {
       const p = el.getAttribute('data-channel') === 'native' ? 'native' : 'td';

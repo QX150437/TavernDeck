@@ -399,6 +399,13 @@ export function createDefaultStore() {
       apiAutoRetryOn429: false,
       apiAutoRetryOnTimeout: false,
       apiChannelQuotas: {},
+      orbDock: {
+        enabled: false,
+        position: 'qrMore',
+        showBadge: true,
+        keepOpenOnFire: false,
+        items: [],
+      },
       companionConfig: {
         enabled: true,
         mode: 'local',
@@ -757,6 +764,14 @@ export function loadStore() {
     settings.apiAutoRetryMinChars = (!Number.isNaN(rawRetryMinChars) && rawRetryMinChars >= 1 && rawRetryMinChars <= 2000) ? Math.round(rawRetryMinChars) : 50;
     settings.apiAutoRetryOn429 = !!raw.settings?.apiAutoRetryOn429;
     settings.apiAutoRetryOnTimeout = !!raw.settings?.apiAutoRetryOnTimeout;
+    const rawOd = (raw.settings && raw.settings.orbDock && typeof raw.settings.orbDock === 'object') ? raw.settings.orbDock : {};
+    settings.orbDock = {
+      enabled: !!rawOd.enabled,
+      position: ['qrMore', 'standalone', 'hidden'].includes(rawOd.position) ? rawOd.position : 'qrMore',
+      showBadge: rawOd.showBadge !== false,
+      keepOpenOnFire: !!rawOd.keepOpenOnFire,
+      items: Array.isArray(rawOd.items) ? rawOd.items.filter((x) => x && typeof x === 'object' && (x.selector || x.domId)) : [],
+    };
     const rawComp = (raw.settings && raw.settings.companionConfig) || {};
     const compPlayMin = Number(rawComp.careLongPlayMin);
     const compThr = Number(rawComp.autoCompressThreshold);
