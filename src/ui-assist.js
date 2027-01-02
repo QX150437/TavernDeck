@@ -467,6 +467,35 @@ function renderToastRulesBoxHtml(ch, s, visible = true) {
     </div>`;
 }
 
+let assistScrollFixTimer = null;
+
+function refreshAssistBodyScroll(modalLayerEl) {
+  const bodyEl = modalLayerEl?.querySelector?.('.td-modal-body');
+  if (!bodyEl) return;
+  const prevTop = bodyEl.scrollTop;
+  const prevOverflowY = bodyEl.style.overflowY;
+  bodyEl.style.overflowY = 'hidden';
+  void bodyEl.offsetHeight;
+  bodyEl.style.overflowY = prevOverflowY;
+  void bodyEl.scrollHeight;
+  if (bodyEl.scrollTop !== prevTop) {
+    bodyEl.scrollTop = prevTop;
+  }
+}
+
+function scheduleAssistScrollRefresh(modalLayerEl) {
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => refreshAssistBodyScroll(modalLayerEl));
+  } else {
+    refreshAssistBodyScroll(modalLayerEl);
+  }
+  if (assistScrollFixTimer) clearTimeout(assistScrollFixTimer);
+  assistScrollFixTimer = setTimeout(() => {
+    assistScrollFixTimer = null;
+    if (state.modal?.type === 'assistCenter') refreshAssistBodyScroll(modalLayerEl);
+  }, 80);
+}
+
 function syncToastRulesDom(modalLayerEl, p, s) {
   if (!modalLayerEl) return;
   const infoEl = modalLayerEl.querySelector(`#td-${p}-toast-info-sec`);
@@ -847,6 +876,7 @@ export const assistUiModule = {
     if (action === 'assist-toggle-sec' && state.modal?.type === 'assistCenter') {
       const sec = actionEl.getAttribute('data-sec');
       if (sec) state.modal[sec] = !state.modal[sec];
+      scheduleAssistScrollRefresh(modalLayerEl);
       return true;
     }
     if (action === 'toggle-browser-fs-lock-portrait') {
