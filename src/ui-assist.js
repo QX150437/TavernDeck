@@ -847,6 +847,11 @@ export const assistUiModule = {
     if (action === 'assist-toggle-sec' && state.modal?.type === 'assistCenter') {
       const sec = actionEl.getAttribute('data-sec');
       if (sec) state.modal[sec] = !state.modal[sec];
+      requestAnimationFrame(() => {
+        uiCtx.syncOverlayBounds?.();
+        const bodyEl = uiCtx.getModalLayer()?.querySelector('.td-modal-body');
+        if (bodyEl) void bodyEl.scrollHeight;
+      });
       return true;
     }
     if (action === 'toggle-browser-fs-lock-portrait') {
